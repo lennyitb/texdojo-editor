@@ -464,3 +464,5 @@ button.ol-file.dir:hover { background: var(--panel); }
 .ol-file.ro { color: var(--mute); font-style: italic; }
 .drop-target { outline: 2px dashed var(--accent); outline-offset: -4px; }
 .agent-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; margin-top: 6px; font-size: 11px; }
+.empty-inner .row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 4px; }
+#empty-hint { margin-top: 14px; font-size: 12px; }

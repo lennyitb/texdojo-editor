@@ -207,6 +207,8 @@ export interface Bridge {
   pdfAt(docId: string, rev: string): Promise<Uint8Array | null>;
   /** Copies files from disk into the document as one commit (or into a chat's session). */
   addFiles(docId: string, paths: string[], sessionId?: string): Promise<{ added: string[]; commit?: string }>;
+  /** Asks for files or folders to add; empty when cancelled. */
+  pickFiles(): Promise<string[]>;
   /** Disk path of a dropped File (Electron's webUtils). */
   pathForFile(f: File): string;
   volumes(docId: string): Promise<Volume[]>;

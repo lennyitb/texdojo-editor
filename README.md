@@ -47,8 +47,8 @@ and LaTeX text objects (`ie`/`ae` environments, `ic`/`ac` commands, `i$`/`a$` ma
 | `␣a` | Accept edits ⇄ manual for the chat on screen. Accept edits merges each turn into main and pulls it; manual keeps turns on the chat's branch |
 | ⏎, ⇧⏎ in the chat box | Send; new line. The box is vim: it opens in insert mode, Esc gives normal mode, a second Esc goes back to the source |
 | ⌘. (or ⌃C while Claude works) | Stop Claude's current turn. Escape never does |
-| Drop files on the window | Copied into the document as one commit. Dropped on a chat, they go into that chat's workspace only. ⌥-drop a folder to attach it instead |
-| `attach folder` under Files (`␣o`) | Attach a local folder read-only at `/volumes/<name>` for Claude and builds. It stays in step while the editor runs, is never committed, and ejects (⏏) when the editor closes |
+| Drop files on the window, or File › Add Files… | Copied into the document as one commit. Dropped on a chat, they go into that chat's workspace only. ⌥-drop a folder to attach it instead |
+| `␣v`, File › Attach Folder Read-Only…, or `attach folder` under Files (`␣o`) | Attach a local folder read-only at `/volumes/<name>` for Claude and builds. It stays in step while the editor runs, is never committed, and ejects (⏏) when the editor closes |
 | `␣e`, `␣p` | Move to the editor / the PDF, from any pane (Esc leaves the chat box for the editor) |
 | `␣t`, ⌘⇧T | Paper or terminal theme |
 

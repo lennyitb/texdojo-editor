@@ -33,8 +33,14 @@
           <div id="empty-source" class="empty">
             <div class="empty-inner">
               <h1>TeX dojo</h1>
-              <p>Open a document from the server to start.</p>
-              <button id="open-docs" class="btn primary">Documents <span class="mono">⌘O</span></button>
+              <p id="empty-text">Open a document from the server to start.</p>
+              <div class="row">
+                <button id="open-docs" class="btn primary">Documents <span class="mono">⌘O</span></button>
+                <button id="empty-add" class="btn" hidden>Add files…</button>
+                <button id="empty-attach" class="btn" hidden>Attach folder… <span class="mono">␣v</span></button>
+                <button id="empty-outline" class="btn" hidden>Files <span class="mono">␣o</span></button>
+              </div>
+              <p id="empty-hint" class="muted" hidden>Or drop files here. Space keys work here too: ␣c Claude · ␣o files · ␣v attach a folder.</p>
             </div>
           </div>
         </section>

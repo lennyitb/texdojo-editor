@@ -45,6 +45,7 @@ const bridge: Bridge = {
   revertTurn: inv("revertTurn") as Bridge["revertTurn"],
   pdfAt: inv("pdfAt") as Bridge["pdfAt"],
   addFiles: inv("addFiles") as Bridge["addFiles"],
+  pickFiles: inv("pickFiles") as Bridge["pickFiles"],
   pathForFile: (f) => webUtils.getPathForFile(f),
   volumes: inv("volumes") as Bridge["volumes"],
   attachVolume: inv("attachVolume") as Bridge["attachVolume"],
