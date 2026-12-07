@@ -94,6 +94,10 @@ export interface Bridge {
   listDocuments(q?: string, archived?: boolean): Promise<DocumentInfo[]>;
   createDocument(req: { title: string; slug?: string; template?: string; engine?: string }): Promise<DocumentInfo>;
   updateDocument(id: string, patch: { title?: string; slug?: string; tags?: string[]; archived?: boolean }): Promise<DocumentInfo>;
+  /** Saves a document's PDF, or its source as a zip or a folder, where the user picks. Null when cancelled. */
+  exportDoc(id: string, what: "pdf" | "zip" | "folder", overrides?: Record<string, string>): Promise<string | null>;
+  /** Starts dragging document files out of the window (call from dragstart). */
+  dragOut(id: string, paths: string[], texts: Record<string, string>): void;
   /** The last kept PDF of a document, for thumbnails; null when it has none. */
   thumbnail(id: string): Promise<Uint8Array | null>;
   allSessions(status?: string): Promise<Session[]>;

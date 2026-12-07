@@ -1,12 +1,13 @@
 // Electron main process: the window, the server connection and every network call.
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, normalize, sep } from "node:path";
 import { gunzipSync } from "node:zlib";
 import type { BuildOutputs, Connection, OpenedDocument, Prefs, StreamEvent } from "../shared/types.js";
 import { Api } from "./api.js";
+import { writeZip } from "./zip.js";
 
 let api: Api | null = null;
 let connection: Connection = { url: "", connected: false };
@@ -130,6 +131,104 @@ async function outputs(id: string, main: string): Promise<BuildOutputs> {
   return { pdf: pdf ? new Uint8Array(pdf) : null, synctex, log: log?.toString("utf8") ?? null };
 }
 
+// ------------------------------------------------------------------ export to disk
+
+/** A server path made safe to join under a folder: no absolute paths, no "..". */
+function safeRel(p: string): string | null {
+  const n = normalize(p).replace(/^([/\\])+/, "");
+  if (!n || n === "." || n.split(/[/\\]/).includes("..")) return null;
+  return n;
+}
+
+function freePath(p: string): string {
+  if (!existsSync(p)) return p;
+  for (let i = 2; ; i++) {
+    const q = `${p}-${i}`;
+    if (!existsSync(q)) return q;
+  }
+}
+
+/**
+ * Writes a document to the local disk: its PDF, or its source as a zip or a folder. The
+ * source is the server's saved version, with `overrides` (the editor's unsaved text) on top,
+ * so what lands on disk is what the editor shows. Returns the path, or null if cancelled.
+ */
+async function exportDoc(id: string, what: "pdf" | "zip" | "folder", overrides: Record<string, string> = {}): Promise<string | null> {
+  const a = need();
+  const doc = await a.document(id);
+  const downloads = app.getPath("downloads");
+  if (what === "pdf") {
+    const pdf = await a.pdf(id);
+    if (!pdf) throw new Error("This document has no PDF yet: build it first");
+    const r = await dialog.showSaveDialog(win!, { title: "Export PDF", defaultPath: join(downloads, `${doc.slug}.pdf`), filters: [{ name: "PDF", extensions: ["pdf"] }] });
+    if (r.canceled || !r.filePath) return null;
+    writeFileSync(r.filePath, pdf);
+    shell.showItemInFolder(r.filePath);
+    return r.filePath;
+  }
+  const { entries } = await a.archive(id);
+  const files = new Map(entries.filter((e) => !e.path.startsWith(".texdojo/")).map((e) => [e.path, e.data] as const));
+  for (const [p, t] of Object.entries(overrides)) if (!p.startsWith(".texdojo/")) files.set(p, Buffer.from(t, "utf8"));
+  const list = [...files].map(([path, data]) => ({ path: safeRel(path), data })).filter((e): e is { path: string; data: Buffer } => !!e.path);
+  if (what === "zip") {
+    const r = await dialog.showSaveDialog(win!, { title: "Export Source as Zip", defaultPath: join(downloads, `${doc.slug}.zip`), filters: [{ name: "Zip archive", extensions: ["zip"] }] });
+    if (r.canceled || !r.filePath) return null;
+    writeFileSync(r.filePath, writeZip(list.map((e) => ({ path: `${doc.slug}/${e.path.split(sep).join("/")}`, data: e.data }))));
+    shell.showItemInFolder(r.filePath);
+    return r.filePath;
+  }
+  const r = await dialog.showOpenDialog(win!, { title: "Export Source to Folder", message: `A folder named ${doc.slug} is made inside the one you pick.`, defaultPath: downloads, buttonLabel: "Export Here", properties: ["openDirectory", "createDirectory"] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const root = freePath(join(r.filePaths[0], doc.slug));
+  for (const e of list) {
+    const p = join(root, e.path);
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, e.data);
+  }
+  shell.showItemInFolder(join(root, list.find((e) => e.path === doc.main)?.path ?? list[0]?.path ?? ""));
+  return root;
+}
+
+// ------------------------------------------------------------------ drag out
+
+/** A 32×32 page with a folded corner, for the drag image. */
+const dragIcon = (() => {
+  const n = 32;
+  const px = Buffer.alloc(n * n * 4);
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      const inPage = x >= 6 && x <= 25 && y >= 3 && y <= 28 && !(x > 18 && y < 3 + (x - 18));
+      const edge = inPage && (x === 6 || x === 25 || y === 3 || y === 28 || x - 18 === y - 3 || (x > 18 && y === 3 + (x - 18)));
+      const fold = x >= 19 && x <= 25 && y >= 3 && y <= 10 && x - 19 <= y - 3 && (x === 19 || y === 10);
+      const line = inPage && !edge && x >= 10 && x <= 21 && y >= 14 && y <= 24 && y % 3 === 2;
+      const i = (y * n + x) * 4; // BGRA
+      const c = edge || fold ? [90, 90, 90, 255] : line ? [170, 160, 150, 255] : inPage ? [250, 250, 250, 255] : [0, 0, 0, 0];
+      px[i] = c[0];
+      px[i + 1] = c[1];
+      px[i + 2] = c[2];
+      px[i + 3] = c[3];
+    }
+  return nativeImage.createFromBitmap(px, { width: n, height: n });
+})();
+
+/** Starts an OS drag of document files: written to a temp folder first, as Finder needs a path. */
+function dragOut(e: Electron.IpcMainEvent, id: string, paths: string[], texts: Record<string, string>) {
+  const o = opened.get(id);
+  const root = join(app.getPath("temp"), "texdojo-drag", id.slice(0, 12));
+  const files: string[] = [];
+  for (const p of paths) {
+    const rel = safeRel(p);
+    const data = texts[p] !== undefined ? Buffer.from(texts[p], "utf8") : o?.files.get(p);
+    if (!rel || !data) continue;
+    const f = join(root, rel);
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, data);
+    files.push(f);
+  }
+  if (!files.length) return;
+  e.sender.startDrag(files.length === 1 ? { file: files[0], icon: dragIcon } : { file: files[0], files, icon: dragIcon });
+}
+
 // ------------------------------------------------------------------ IPC
 
 function handle(name: string, fn: (...args: any[]) => unknown) {
@@ -197,6 +296,8 @@ function setupIpc() {
     writeFileSync(prefsFile(), JSON.stringify(next, null, 2));
     return next;
   });
+  handle("exportDoc", (id: string, what: "pdf" | "zip" | "folder", overrides?: Record<string, string>) => exportDoc(id, what, overrides));
+  ipcMain.on("dragOut", (e, id: string, paths: string[], texts: Record<string, string>) => dragOut(e, id, paths, texts));
   ipcMain.on("clipboardRead", (e) => (e.returnValue = clipboard.readText()));
   ipcMain.on("clipboardWrite", (_e, t: string) => clipboard.writeText(t));
 }
@@ -216,6 +317,15 @@ function menu() {
         { label: "Find and Replace", accelerator: "CmdOrCtrl+F", click: send("find") },
         { label: "Save and Build", accelerator: "CmdOrCtrl+S", click: send("save") },
         { label: "Pull from Server", accelerator: "CmdOrCtrl+Shift+P", click: send("pull") },
+        { type: "separator" },
+        {
+          label: "Export",
+          submenu: [
+            { label: "PDF…", accelerator: "CmdOrCtrl+Shift+E", click: send("export-pdf") },
+            { label: "Source as Zip…", click: send("export-zip") },
+            { label: "Source to Folder…", click: send("export-folder") },
+          ],
+        },
         { type: "separator" },
         { role: "close" },
       ],

@@ -14,6 +14,8 @@ export interface HomeHost {
   message(text: string, kind?: "info" | "error"): void;
   serverLabel(): string;
   lastDocument(): string | null;
+  /** Saves a document's PDF or source to the local disk. */
+  exportDoc(d: DocumentInfo, what: "pdf" | "zip" | "folder"): void;
 }
 
 type View = "welcome" | "documents";
@@ -67,7 +69,13 @@ export class Home {
     this.render();
   }
 
+  /** The document selected in the documents view, if that view is showing. */
+  selected(): DocumentInfo | null {
+    return this.visible && this.view === "documents" ? (this.filtered()[this.sel] ?? null) : null;
+  }
+
   hide() {
+    this.closeMenu();
     this.visible = false;
     this.el.hidden = true;
     this.closeForm();
@@ -262,6 +270,20 @@ export class Home {
         h("span", { text: d.last_editor ?? "—" }),
         buildBadge(d),
         h("span", { class: "muted", text: this.sessionsOf(d).map((s) => (s.status === "review" ? "Review ready" : "Working")).join(", ") || "—" }),
+        h("span", {
+          class: "row-menu",
+          role: "button",
+          title: "More (.)",
+          "aria-label": `More for ${d.title}`,
+          text: "⋯",
+          onclick: (e: MouseEvent) => {
+            e.stopPropagation();
+            this.sel = i;
+            this.render();
+            this.openMenu(d, e.currentTarget as HTMLElement);
+          },
+          ondblclick: (e: MouseEvent) => e.stopPropagation(),
+        }),
       ),
     );
 
@@ -291,9 +313,9 @@ export class Home {
           search,
           h("button", { class: "btn primary big", onclick: () => this.newDocument() }, "New document", h("span", { class: "mono kbd", text: "n" })),
         ),
-        h("div", { class: "doc-row head" }, ...["Title", "Tags", "Last edit", "By", "Build", "Agent"].map((t) => h("span", { text: t }))),
+        h("div", { class: "doc-row head" }, ...["Title", "Tags", "Last edit", "By", "Build", "Agent", ""].map((t) => h("span", { text: t }))),
         h("div", { class: "doc-rows" }, ...(rows.length ? rows : [h("div", { class: "muted empty-row", text: this.query ? "No document matches." : "Nothing here yet." })])),
-        h("div", { class: "docs-foot mono", text: "j/k move · ⏎ open · / search · n new · d duplicate · A archive or restore · ⎋ back" }),
+        h("div", { class: "docs-foot mono", text: "j/k move · ⏎ open · / search · n new · d duplicate · A archive or restore · . more · ⎋ back" }),
       ),
       cur ? this.preview(cur) : h("aside", { class: "docs-preview" }),
     );
@@ -324,6 +346,7 @@ export class Home {
         h("button", { class: "btn primary big grow", text: "Open  ⏎", onclick: () => this.host.open(d.id) }),
         h("button", { class: "btn big", text: "Duplicate", onclick: () => this.newDocument(d) }),
         h("button", { class: "btn big", text: d.archived ? "Restore" : "Archive", onclick: () => this.archive(d) }),
+        h("button", { class: "btn big more", title: "More (.)", "aria-label": "More", text: "⋯", onclick: (e: MouseEvent) => this.openMenu(d, e.currentTarget as HTMLElement) }),
       ),
     );
   }
@@ -360,6 +383,66 @@ export class Home {
   }
 
   // ------------------------------------------------------------------ actions
+
+  private menu: HTMLElement | null = null;
+
+  /** The ⋯ menu of a document: open, duplicate, archive and export. Keys work in it too. */
+  openMenu(d: DocumentInfo, anchor: HTMLElement) {
+    this.closeMenu();
+    const items: ([string, string, () => void] | null)[] = [
+      ["Open", "⏎", () => this.host.open(d.id)],
+      ["Duplicate…", "d", () => this.newDocument(d)],
+      [d.archived ? "Restore" : "Archive", "A", () => this.archive(d)],
+      null,
+      ["Export PDF…", "p", () => this.host.exportDoc(d, "pdf")],
+      ["Export source as zip…", "z", () => this.host.exportDoc(d, "zip")],
+      ["Export source to folder…", "f", () => this.host.exportDoc(d, "folder")],
+    ];
+    const run = (fn: () => void) => {
+      this.closeMenu(true);
+      fn();
+    };
+    let sel = 0;
+    const buttons: HTMLButtonElement[] = [];
+    const m = h(
+      "div",
+      { class: "pop-menu", role: "menu" },
+      ...items.map((it) => {
+        if (!it) return h("div", { class: "sep" });
+        const b = h("button", { role: "menuitem", onclick: () => run(it[2]) }, h("span", { text: it[0] }), h("span", { class: "mono muted", text: it[1] })) as HTMLButtonElement;
+        buttons.push(b);
+        return b;
+      }),
+    );
+    const focus = () => buttons[sel]?.focus();
+    m.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      const hit = items.find((it) => it && it[1] === e.key);
+      if (e.key === "Escape") this.closeMenu(true);
+      else if (e.key === "j" || e.key === "ArrowDown") (sel = (sel + 1) % buttons.length), focus();
+      else if (e.key === "k" || e.key === "ArrowUp") (sel = (sel + buttons.length - 1) % buttons.length), focus();
+      else if (e.key === "Enter") buttons[sel]?.click();
+      else if (hit) run(hit[2]);
+      else return;
+      e.preventDefault();
+    });
+    const r = anchor.getBoundingClientRect();
+    m.style.top = `${Math.min(r.bottom + 4, window.innerHeight - 250)}px`;
+    m.style.left = `${Math.max(8, Math.min(r.right - 230, window.innerWidth - 240))}px`;
+    document.body.appendChild(m);
+    this.menu = m;
+    focus();
+    const away = (e: MouseEvent) => {
+      if (!m.contains(e.target as Node)) this.closeMenu();
+    };
+    setTimeout(() => window.addEventListener("mousedown", away, { once: true }));
+  }
+
+  private closeMenu(refocus = false) {
+    this.menu?.remove();
+    this.menu = null;
+    if (refocus) this.el.focus();
+  }
 
   private async archive(d: DocumentInfo) {
     try {
@@ -485,6 +568,10 @@ export class Home {
       else if (k === "/") this.el.querySelector<HTMLInputElement>(".doc-search")?.focus();
       else if (k === "d" && cur) this.newDocument(cur);
       else if (k === "A" && cur) this.archive(cur);
+      else if (k === "." && cur) {
+        const row = this.el.querySelector<HTMLElement>(".doc-row.sel .row-menu");
+        if (row) this.openMenu(cur, row);
+      }
       else handled = false;
     }
     if (handled) e.preventDefault();

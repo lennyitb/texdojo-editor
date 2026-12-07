@@ -32,6 +32,8 @@ const bridge: Bridge = {
   sessionDiscard: inv("sessionDiscard") as Bridge["sessionDiscard"],
   agentAvailable: inv("agentAvailable") as Bridge["agentAvailable"],
   agentSend: inv("agentSend") as Bridge["agentSend"],
+  exportDoc: inv("exportDoc") as Bridge["exportDoc"],
+  dragOut: (id, paths, texts) => ipcRenderer.send("dragOut", id, paths, texts),
   onStream(cb) {
     const f = (_e: unknown, id: string, ev: StreamEvent) => cb(id, ev);
     ipcRenderer.on("stream", f);
