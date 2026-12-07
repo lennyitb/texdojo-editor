@@ -34,6 +34,8 @@ export interface Range {
   linewise: boolean;
   /** Block selection: columns [left, right) on each line, right = Infinity for $. */
   block?: { left: number; right: number };
+  /** Made by a doubled operator (dd, yss, gcc). */
+  doubled?: boolean;
 }
 
 export interface MotionCtx {
@@ -59,12 +61,16 @@ interface MotionDef {
   kind: "motion";
   fn: MotionFn;
   args?: ArgSpec;
+  /** Called when the command starts waiting for args and after each arg key. */
+  onArgs?: (e: VimEngine, args: string[]) => void;
 }
 interface ObjectDef {
   kind: "object";
   fn: TextObjectFn;
   inner: boolean;
   args?: ArgSpec;
+  /** Called when the command starts waiting for args and after each arg key. */
+  onArgs?: (e: VimEngine, args: string[]) => void;
 }
 interface OperatorDef {
   kind: "operator";
@@ -76,12 +82,15 @@ interface OperatorDef {
   args?: ArgSpec;
   /** Reads these args after the motion, not before. */
   argsAfterMotion?: ArgSpec;
+  onArgs?: (e: VimEngine, args: string[]) => void;
 }
 interface ActionDef {
   kind: "action";
   fn: ActionFn;
   change: boolean;
   args?: ArgSpec;
+  /** Called when the command starts waiting for args and after each arg key. */
+  onArgs?: (e: VimEngine, args: string[]) => void;
   /** Can follow an operator key (e.g. ds, cs, ys in op-pending). */
   afterOp?: string[];
 }
@@ -164,7 +173,7 @@ export class VimEngine {
   private count2 = ""; // count after operator
   private reg: string | null = null;
   private op: { name: string; def: OperatorDef; args: string[]; keys: string[] } | null = null;
-  private pendingArgs: { def: Def; name: string; args: string[]; spec: ArgSpec; afterMotion?: boolean } | null = null;
+  private pendingArgs: { def: Def; name: string; args: string[]; spec: ArgSpec; afterMotion?: boolean; onArgs?: (e: VimEngine, args: string[]) => void } | null = null;
   private awaitingReg = false;
   private changeKeys: string[] = []; // raw keys of the command being built, for .
   private replaying = 0;
@@ -186,8 +195,8 @@ export class VimEngine {
 
   // ---------------------------------------------------------------- plugin API
 
-  defineMotion(keys: string, fn: MotionFn, o: { args?: ArgSpec; normal?: boolean; visual?: boolean; op?: boolean } = {}) {
-    const def: MotionDef = { kind: "motion", fn, args: o.args };
+  defineMotion(keys: string, fn: MotionFn, o: { args?: ArgSpec; normal?: boolean; visual?: boolean; op?: boolean; onArgs?: (e: VimEngine, args: string[]) => void } = {}) {
+    const def: MotionDef = { kind: "motion", fn, args: o.args, onArgs: o.onArgs };
     const k = this.k(keys);
     if (o.normal !== false) this.normal.set(k, def);
     if (o.visual !== false) this.visual.set(k, def);
@@ -199,15 +208,15 @@ export class VimEngine {
     this.visual.set(k, { kind: "object", fn, inner, args: o.args });
     this.opPending.set(k, { kind: "object", fn, inner, args: o.args });
   }
-  defineOperator(keys: string, fn: OperatorFn, o: { change?: boolean; lineKeys?: string[]; visual?: boolean; args?: ArgSpec; argsAfterMotion?: ArgSpec } = {}) {
+  defineOperator(keys: string, fn: OperatorFn, o: { change?: boolean; lineKeys?: string[]; visual?: boolean; args?: ArgSpec; argsAfterMotion?: ArgSpec; onArgs?: (e: VimEngine, args: string[]) => void } = {}) {
     const k = this.k(keys);
-    const def: OperatorDef = { kind: "operator", fn, change: o.change ?? true, lineKeys: o.lineKeys?.map((x) => this.k(x)), args: o.args, argsAfterMotion: o.argsAfterMotion };
+    const def: OperatorDef = { kind: "operator", fn, change: o.change ?? true, lineKeys: o.lineKeys?.map((x) => this.k(x)), args: o.args, argsAfterMotion: o.argsAfterMotion, onArgs: o.onArgs };
     this.normal.set(k, def);
     if (o.visual !== false) this.visual.set(k, def);
   }
-  defineAction(keys: string, fn: ActionFn, o: { change?: boolean; args?: ArgSpec; modes?: ("n" | "v")[]; afterOp?: string[] } = {}) {
+  defineAction(keys: string, fn: ActionFn, o: { change?: boolean; args?: ArgSpec; modes?: ("n" | "v")[]; afterOp?: string[]; onArgs?: (e: VimEngine, args: string[]) => void } = {}) {
     const k = this.k(keys);
-    const def: ActionDef = { kind: "action", fn, change: o.change ?? false, args: o.args, afterOp: o.afterOp };
+    const def: ActionDef = { kind: "action", fn, change: o.change ?? false, args: o.args, afterOp: o.afterOp, onArgs: o.onArgs };
     for (const m of o.modes ?? ["n"]) (m === "n" ? this.normal : this.visual).set(k, def);
     if (o.afterOp) this.opPending.set(k, def);
   }
@@ -361,6 +370,26 @@ export class VimEngine {
     this.awaitingReg = false;
     if (!this.insertState) this.changeKeys = [];
     if (this.mode === "operator-pending") this.mode = "normal";
+    this.clearLabels();
+  }
+
+  // ---------------------------------------------------------------- jump labels (easymotion)
+
+  labels: { pos: Pos; label: string }[] = [];
+  showLabels(labels: { pos: Pos; label: string }[], dim: { from: number; to: number } | null) {
+    this.labels = labels;
+    this.host.showLabels?.(labels, dim);
+  }
+  clearLabels() {
+    if (!this.labels.length) return;
+    this.labels = [];
+    this.host.clearLabels?.();
+  }
+
+  /** Keys typed so far for the pending command, for a 'showcmd' area. */
+  get showcmd(): string {
+    const parts = [this.reg ? '"' + this.reg : "", this.count, this.op ? this.op.keys.join("") : "", this.count2, this.keys.join(""), this.pendingArgs ? this.pendingArgs.args.join("") : ""];
+    return parts.join("").replace(/\u0000/g, "");
   }
 
   private get table(): Table {
@@ -386,7 +415,8 @@ export class VimEngine {
         this.pendingArgs = null;
         if (p.afterMotion) this.finishOperatorArgs(p.args);
         else this.execute(p.def, p.name, p.args);
-      }
+      } else if (p.onArgs) p.onArgs(this, p.args);
+      else if ("onArgs" in p.def && p.def.onArgs) p.def.onArgs(this, p.args);
       return;
     }
     if (key === "<Esc>" || key === "<C-c>") {
@@ -459,6 +489,7 @@ export class VimEngine {
     const spec = def.args;
     if (spec !== undefined && spec !== 0) {
       this.pendingArgs = { def, name, args: [], spec };
+      if ("onArgs" in def && def.onArgs) def.onArgs(this, []);
       return;
     }
     this.execute(def, name, []);
@@ -559,8 +590,7 @@ export class VimEngine {
     const { count } = this.totalCount;
     const start = this.cursor.line;
     const end = Math.min(this.doc.lines - 1, start + count - 1);
-    if (start + count - 1 > this.doc.lines - 1 && this.op!.name !== this.k("c") && count > 1 && false) return;
-    const range: Range = { from: { line: start, ch: 0 }, to: { line: end, ch: 0 }, linewise: true };
+    const range: Range = { from: { line: start, ch: 0 }, to: { line: end, ch: 0 }, linewise: true, doubled: true };
     this.finishOp(range);
   }
 
@@ -596,12 +626,14 @@ export class VimEngine {
     if (op.def.argsAfterMotion !== undefined) {
       this.pendingOpRange = range;
       this.pendingArgs = { def: op.def, name: op.name, args: [], spec: op.def.argsAfterMotion, afterMotion: true };
+      op.def.onArgs?.(this, []);
       return;
     }
     this.runOp(range, op.args);
   }
 
   private pendingOpRange: Range | null = null;
+  private pendingVisualMode: Mode | null = null;
 
   private finishOperatorArgs(args: string[]) {
     const range = this.pendingOpRange!;
@@ -621,7 +653,9 @@ export class VimEngine {
     this.reg = null;
     this.mode = "normal";
     if (op.def.change) this.startChange();
-    const r = op.def.fn(this, range, { count, reg, args, visualMode: null });
+    const visualMode = this.pendingVisualMode;
+    this.pendingVisualMode = null;
+    const r = op.def.fn(this, range, { count, reg, args, visualMode });
     if (r) this.setCursor(r);
     this.setMarkRaw("[", range.from);
     if (op.def.change) {
@@ -646,7 +680,9 @@ export class VimEngine {
     if (def.argsAfterMotion !== undefined) {
       this.op = { name, def, args, keys: [] };
       this.pendingOpRange = range;
+      this.pendingVisualMode = mode;
       this.pendingArgs = { def, name, args: [], spec: def.argsAfterMotion, afterMotion: true };
+      def.onArgs?.(this, []);
       return;
     }
     if (def.change) this.startChange();
