@@ -91,8 +91,13 @@ export interface Connection {
 export interface Bridge {
   connection(): Promise<Connection>;
   login(url: string, token: string): Promise<Connection>;
-  listDocuments(q?: string): Promise<DocumentInfo[]>;
-  createDocument(title: string, template?: string): Promise<DocumentInfo>;
+  listDocuments(q?: string, archived?: boolean): Promise<DocumentInfo[]>;
+  createDocument(req: { title: string; slug?: string; template?: string; engine?: string }): Promise<DocumentInfo>;
+  updateDocument(id: string, patch: { title?: string; slug?: string; tags?: string[]; archived?: boolean }): Promise<DocumentInfo>;
+  /** The last kept PDF of a document, for thumbnails; null when it has none. */
+  thumbnail(id: string): Promise<Uint8Array | null>;
+  allSessions(status?: string): Promise<Session[]>;
+  whoami(): Promise<{ id: string; name: string; kind: string } | null>;
   open(id: string): Promise<OpenedDocument>;
   pull(id: string): Promise<OpenedDocument>;
   save(id: string, files: Record<string, string>, deleted: string[], message?: string): Promise<SaveResult>;

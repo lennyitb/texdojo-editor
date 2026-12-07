@@ -25,8 +25,15 @@ and LaTeX text objects (`ie`/`ae` environments, `ic`/`ac` commands, `i$`/`a$` ma
 | --- | --- |
 | `:w`, `␣b`, ⌘S | Save to the server (one commit) and build |
 | `:e`, `:pull`, ⌘⇧P | Pull the server's head; unsaved edits are kept |
-| `␣d`, ⌘O | Documents |
-| `␣f` / `␣o` | Files / outline (sections and labels across `\input`s) |
+| `␣w`, ⌘⇧H, click TeX dojo | Welcome screen (Esc goes back to the editor) |
+| `␣d`, ⌘O | All documents, full screen (`j`/`k`, Enter, `/`, `n` new, `d` duplicate, `A` archive) |
+| ⌘N, `:New` | New document |
+| `/`, `?`, ⌘F | Find and replace tab: Tab to the replace field, Enter replaces one, ⌘Enter all, Esc cancels |
+| `␣f` / `␣o` | Files / outline panel (sections, figures, tables, labels with their pages) |
+| `␣m` | Comment on the line or the visual selection (saved in `.texdojo/comments.json` with `:w`) |
+| `]t` `[t`, `␣C` | Next and previous comment, comments panel |
+| `gj` `gk`, `g0` `g$` | Move by display line on wrapped lines |
+| Mouse drag | Visual selection; double click a word, triple click a line, shift click extends |
 | `␣j` | Show the cursor's word in the PDF |
 | double-click or ⌘-click in the PDF | Jump to the source word |
 | `␣L` | Toggle scroll latching |

@@ -5,6 +5,11 @@ import type { Bridge, DocumentInfo, OpenedDocument, Prefs, Session, StreamEvent,
 import { SourceEditor } from "./editor.js";
 import { parseLog, relPath, type Diagnostic } from "./log.js";
 import { PdfPane } from "./pdf.js";
+import { Home } from "./home.js";
+import { SearchTab } from "./search.js";
+import { OutlinePanel } from "./outline.js";
+import { Comments, COMMENTS_PATH, type Thread } from "./comments.js";
+import type { ChangeSet, Text } from "@codemirror/state";
 
 declare global {
   interface Window {
@@ -56,6 +61,7 @@ const S = {
   message: "",
   messageKind: "info" as "info" | "error",
   agentOpen: false,
+  sideTab: "claude" as "claude" | "comments",
   agentAvailable: false,
   sessions: [] as Session[],
   session: null as Session | null,
@@ -66,6 +72,11 @@ const S = {
 const sharedRegisters = new Map();
 
 let pdf: PdfPane;
+let home: Home;
+let search: SearchTab;
+let outline: OutlinePanel;
+const comments = new Comments();
+let me = "Lenny";
 
 // ------------------------------------------------------------------ boot
 
@@ -86,24 +97,79 @@ async function boot() {
     onLatchScroll: (file, line) => {
       const f = S.current;
       if (!f || f.path !== file) return;
-      latchFromPdf = performance.now() + 150;
-      f.editor.scrollTo(Math.max(0, line - 1), "top");
+      f.editor.scrollLineTo(line, 0.3);
     },
     onStatus: renderPdfInfo,
   });
   pdf.latched = S.prefs.latch;
+  home = new Home(document.getElementById("app")!, {
+    td,
+    open: (id) => openDocument(id).catch((e) => message(`Open failed: ${e.message}`, "error")),
+    hasDocument: () => !!S.doc,
+    backToEditor: () => hideHome(),
+    message: (t, k) => message(t, k),
+    serverLabel: () => serverLabel,
+    lastDocument: () => S.prefs.lastDocument,
+  });
+  search = new SearchTab(
+    $("panes"),
+    () => {
+      const panes = $("panes").getBoundingClientRect();
+      const src = $("source-pane").getBoundingClientRect();
+      const em = parseFloat(getComputedStyle(document.body).fontSize) || 13;
+      return { left: src.right - panes.left, top: 34 + Math.round(1.5 * em) };
+    },
+    () => renderStatus(),
+    (t, k) => message(t, k),
+  );
+  outline = new OutlinePanel($("source-pane"), {
+    textOf: (p) => S.files.get(p)?.editor.text ?? S.texts[p],
+    main: () => S.doc?.main ?? null,
+    files: () => ({ text: Object.keys(S.texts), binary: S.binary }),
+    currentFile: () => S.current?.path ?? null,
+    cursorLine: () => S.current?.editor.vim.cursor.line ?? 0,
+    isDirty: (p) => {
+      const f = S.files.get(p);
+      return !!f && f.editor.text !== f.saved;
+    },
+    pageOf: (file, line) => pdf.pageOf(file, line),
+    jump: (file, line) => {
+      closeOutline();
+      openFile(file).then(() => S.current?.editor.goto(line, S.current.editor.vim.doc.firstNonBlank(line), true));
+    },
+    openFile: (p) => {
+      closeOutline();
+      openFile(p);
+    },
+    close: () => closeOutline(),
+  });
   wireUi();
   const c = await td.connection();
   if (!c.connected) showLogin(c.error);
   else {
+    serverLabel = c.url.replace(/^https?:\/\//, "");
+    me = c.name ?? me;
     message(`Connected to ${c.url} as ${c.name}`);
-    if (S.prefs.lastDocument) openDocument(S.prefs.lastDocument).catch(() => showDocuments());
-    else showDocuments();
+    showHome("welcome");
   }
   td.agentAvailable().then((a) => {
     S.agentAvailable = a;
     renderAgent();
   });
+  render();
+}
+
+let serverLabel = "";
+
+function showHome(view: "welcome" | "documents") {
+  if (search.open) search.close(false);
+  closeOutline();
+  home.show(view);
+}
+
+function hideHome() {
+  home.hide();
+  refocus();
   render();
 }
 
@@ -119,6 +185,14 @@ async function openDocument(id: string) {
   if (dirtyFiles().length && S.doc && S.doc.id !== id && !confirm("Unsaved changes in this document will be lost. Open anyway?")) return;
   message("Opening…");
   const o = await td.open(id);
+  home.hide();
+  S.diagnostics = [];
+  S.buildState = "none";
+  S.log = "";
+  S.review = null;
+  S.session = null;
+  chat.length = 0;
+  pdf.clear();
   loadOpened(o, true);
   S.prefs = await td.setPrefs({ lastDocument: o.doc.slug });
   message(`${o.doc.title} at ${o.commit.slice(0, 7)}`);
@@ -139,6 +213,8 @@ function loadOpened(o: OpenedDocument, fresh: boolean) {
   S.commit = o.commit;
   S.texts = o.text;
   S.binary = o.binary;
+  if (fresh || !comments.dirty) comments.load(o.text[COMMENTS_PATH]);
+  else comments.saved = o.text[COMMENTS_PATH] ?? "";
   // files already open: take the server text unless edited here
   for (const [p, f] of S.files) {
     const t = o.text[p];
@@ -148,7 +224,7 @@ function loadOpened(o: OpenedDocument, fresh: boolean) {
       f.saved = t;
     } else f.saved = t; // keep local edits; they now diff against the new base
   }
-  const main = o.text[o.doc.main] !== undefined ? o.doc.main : Object.keys(o.text).find((p) => p.endsWith(".tex")) ?? Object.keys(o.text)[0];
+  const main = o.text[o.doc.main] !== undefined ? o.doc.main : Object.keys(o.text).find((p) => p.endsWith(".tex")) ?? Object.keys(o.text).find((p) => !p.startsWith(".texdojo/"));
   const target = (!fresh && current && o.text[current] !== undefined ? current : main) ?? null;
   if (target) openFile(target, keepCursor.get(target));
   render();
@@ -193,7 +269,27 @@ function editorCallbacks(file: () => OpenFile) {
       renderDirty();
     },
     onCursor: () => {
-      if (S.current === file()) renderStatus();
+      if (S.current === file()) {
+        renderStatus();
+        markComments();
+      }
+    },
+    onEdit: (changes: ChangeSet, before: Text) => {
+      const f = file();
+      if (!f || !comments.in(f.path).length) return;
+      const after = f.editor.view.state.doc;
+      comments.remap(f.path, (line, end) => {
+        if (line > before.lines) return after.lines;
+        const l = before.line(Math.max(1, line));
+        return after.lineAt(changes.mapPos(end ? l.to : l.from, end ? -1 : 1)).number;
+      });
+      markComments();
+    },
+    openSearch: (forward: boolean) => {
+      const f = file();
+      if (!f) return false;
+      search.show(f.editor, forward);
+      return true;
     },
     clipboardRead: () => td.clipboardRead(),
     clipboardWrite: (t: string) => td.clipboardWrite(t),
@@ -204,23 +300,35 @@ function dirtyFiles(): OpenFile[] {
   return [...S.files.values()].filter((f) => f.editor.text !== f.saved);
 }
 
+function hasUnsaved() {
+  return dirtyFiles().length > 0 || comments.dirty;
+}
+
 // ------------------------------------------------------------------ save & build
 
 async function save(): Promise<boolean> {
   if (!S.doc) return false;
   const dirty = dirtyFiles();
-  if (!dirty.length) return true;
+  const cdirty = comments.dirty;
+  if (!dirty.length && !cdirty) return true;
   const files: Record<string, string> = {};
   for (const f of dirty) files[f.path] = f.editor.text;
+  const cjson = cdirty ? comments.serialize() : null;
+  if (cjson !== null) files[COMMENTS_PATH] = cjson;
+  const names = [...dirty.map((f) => f.path), ...(cdirty ? ["comments"] : [])];
   try {
     message("Saving…");
-    const r = await td.save(S.doc.id, files, [], `Edit ${dirty.map((f) => f.path).join(", ")}`);
+    const r = await td.save(S.doc.id, files, [], `Edit ${names.join(", ")}`);
     for (const f of dirty) {
       f.saved = files[f.path];
       S.texts[f.path] = files[f.path];
     }
+    if (cjson !== null) {
+      comments.saved = cjson;
+      S.texts[COMMENTS_PATH] = cjson;
+    }
     S.commit = r.commit;
-    message(r.committed ? `Saved ${dirty.length} file${dirty.length > 1 ? "s" : ""} as ${r.commit.slice(0, 7)}` : "Nothing to save");
+    message(r.committed ? `Saved ${names.length} file${names.length > 1 ? "s" : ""} as ${r.commit.slice(0, 7)}` : "Nothing to save");
     loadHistory();
     render();
     return true;
@@ -359,6 +467,19 @@ function exCommand(cmd: string, args: string, _bang: boolean): boolean {
     case "Documents":
       showDocuments();
       return true;
+    case "Home":
+    case "Welcome":
+      showHome("welcome");
+      return true;
+    case "New":
+      home.newDocument();
+      return true;
+    case "Comment":
+      newComment(false, args.trim() || undefined);
+      return true;
+    case "Comments":
+      toggleSidebar("comments");
+      return true;
     case "Files":
       showFiles();
       return true;
@@ -369,7 +490,7 @@ function exCommand(cmd: string, args: string, _bang: boolean): boolean {
       toggleTheme();
       return true;
     case "Claude":
-      toggleAgent();
+      toggleSidebar("claude");
       return true;
     case "cn":
     case "cnext":
@@ -391,9 +512,14 @@ function installLeaderKeys(f: OpenFile) {
   const act = (keys: string, fn: () => void) => e.defineAction(keys, () => fn());
   act("<leader>b", saveAndBuild);
   act("<leader>d", showDocuments);
+  act("<leader>w", () => showHome("welcome"));
   act("<leader>f", showFiles);
   act("<leader>o", showOutline);
-  act("<leader>c", toggleAgent);
+  act("<leader>c", () => toggleSidebar("claude"));
+  act("<leader>C", () => toggleSidebar("comments"));
+  e.defineAction("<leader>m", (eng) => newComment(eng.mode.startsWith("visual")), { modes: ["n", "v"] });
+  act("]t", () => nextThread(1));
+  act("[t", () => nextThread(-1));
   act("<leader>l", () => toggleDrawer("log"));
   act("<leader>q", () => toggleDrawer("problems"));
   act("<leader>h", () => toggleDrawer("history"));
@@ -538,40 +664,8 @@ function fuzzy(items: PaletteItem[], q: string): PaletteItem[] {
     .map((x) => x.it);
 }
 
-async function showDocuments() {
-  let docs: DocumentInfo[] = [];
-  try {
-    docs = await td.listDocuments();
-  } catch (e) {
-    message(`Could not list documents: ${(e as Error).message}`, "error");
-    return;
-  }
-  const status = (d: DocumentInfo) => d.last_build?.status;
-  const items: PaletteItem[] = docs
-    .filter((d) => !d.archived)
-    .sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1))
-    .map((d) => ({
-      label: d.title,
-      sub: `${d.slug}${d.tags.length ? " · " + d.tags.join(", ") : ""}`,
-      meta: ago(d.updated_at) + (d.last_editor ? ` · ${d.last_editor}` : ""),
-      badge: status(d) ? { text: status(d) === "ok" ? "built" : status(d)!, cls: status(d) === "ok" ? "ok" : status(d) === "running" ? "" : "bad" } : undefined,
-      run: () => openDocument(d.id).catch((e) => message(`Open failed: ${e.message}`, "error")),
-    }));
-  const create: PaletteItem = {
-    label: "New document…",
-    sub: "From the article template",
-    run: async () => {
-      const title = prompt("Title of the new document");
-      if (!title) return;
-      try {
-        const d = await td.createDocument(title);
-        openDocument(d.id);
-      } catch (e) {
-        message(`Create failed: ${(e as Error).message}`, "error");
-      }
-    },
-  };
-  openPalette("Documents", "↑↓ or ⌃n ⌃p · ⏎ open · ⎋ close", (q) => [...fuzzy(items, q), create], `${docs.length} on the server`, "Filter by title, slug or tag");
+function showDocuments() {
+  showHome("documents");
 }
 
 function showFiles() {
@@ -587,35 +681,14 @@ function showFiles() {
 
 function showOutline() {
   if (!S.doc) return;
-  const items: PaletteItem[] = [];
-  const counters = [0, 0, 0];
-  const visit = (path: string, seen: Set<string>) => {
-    if (seen.has(path)) return;
-    seen.add(path);
-    const text = S.files.get(path)?.editor.text ?? S.texts[path];
-    if (text === undefined) return;
-    text.split("\n").forEach((line, i) => {
-      const code = line.replace(/(^|[^\\])%.*$/, "$1");
-      const sec = /\\(section|subsection|subsubsection|chapter)\*?\s*(?:\[[^\]]*\])?\{(.*)\}/.exec(code);
-      if (sec) {
-        const depth = { chapter: 0, section: 0, subsection: 1, subsubsection: 2 }[sec[1]] ?? 0;
-        counters[depth]++;
-        for (let k = depth + 1; k < 3; k++) counters[k] = 0;
-        const num = counters.slice(0, depth + 1).join(".");
-        items.push({ label: sec[2].replace(/\\[a-zA-Z]+\{?|[{}]/g, ""), num, pad: depth, meta: `${path}:${i + 1}`, run: () => openFile(path).then(() => S.current?.editor.goto(i, 0, true)) });
-      }
-      const lab = /\\label\{([^}]*)\}/.exec(code);
-      if (lab && !sec) items.push({ label: lab[1], num: "label", pad: 1, meta: `${path}:${i + 1}`, run: () => openFile(path).then(() => S.current?.editor.goto(i, 0, true)) });
-      const inc = /\\(?:input|include|subfile)\{([^}]*)\}/.exec(code);
-      if (inc) {
-        let p = inc[1];
-        if (!/\.tex$/.test(p)) p += ".tex";
-        visit(relPath(p), seen);
-      }
-    });
-  };
-  visit(S.doc.main, new Set());
-  openPalette("Outline", "⏎ jump · ⎋ close", items, "", "Filter sections and labels");
+  if (outline.open) return closeOutline();
+  outline.show();
+}
+
+function closeOutline() {
+  if (!outline?.open) return;
+  outline.hide();
+  S.current?.editor.focus();
 }
 
 // ------------------------------------------------------------------ drawer
@@ -716,11 +789,240 @@ function diffView(diff: string) {
 // ------------------------------------------------------------------ Claude panel
 
 function toggleAgent() {
-  S.agentOpen = !S.agentOpen;
-  if (S.agentOpen) loadSessions();
+  toggleSidebar("claude");
+}
+
+/** The right sidebar: Claude and Comments tabs. Pressing the open tab's key closes it. */
+function toggleSidebar(tab: typeof S.sideTab, force?: boolean) {
+  const open = force ?? !(S.agentOpen && S.sideTab === tab);
+  S.agentOpen = open;
+  S.sideTab = tab;
+  if (open && tab === "claude") loadSessions();
   renderAgent();
-  if (S.agentOpen) setFocus("agent");
+  renderComments();
+  markComments();
+  if (open && tab === "claude") setFocus("agent");
+  else if (S.focus === "agent") setFocus("source");
   else refocus();
+  search?.reposition();
+}
+
+// ------------------------------------------------------------------ comments
+
+/** A comment being written: anchored before it is added. */
+let composing: { file: string; from: number; to: number; quote: string } | null = null;
+let replyOpen = "";
+let showResolved = false;
+
+function newComment(fromVisual: boolean, text?: string) {
+  const f = S.current;
+  if (!f) return;
+  const v = f.editor.vim;
+  let a = v.cursor.line;
+  let b = a;
+  if (fromVisual) {
+    a = Math.min(v.anchor.line, v.cursor.line);
+    b = Math.max(v.anchor.line, v.cursor.line);
+    v.feed("<Esc>");
+  }
+  const doc = f.editor.view.state.doc;
+  const quote = Array.from({ length: b - a + 1 }, (_, i) => doc.line(a + i + 1).text).join("\n");
+  if (text) {
+    const t = comments.add(f.path, a + 1, b + 1, quote, me, text);
+    afterCommentChange(t);
+    return;
+  }
+  composing = { file: f.path, from: a + 1, to: b + 1, quote };
+  toggleSidebar("comments", true);
+  const ta = document.querySelector<HTMLTextAreaElement>("#comments-body .composer textarea");
+  ta?.focus();
+}
+
+function afterCommentChange(t?: Thread) {
+  markComments();
+  renderComments();
+  renderDirty();
+  if (t) message(`Comment on ${t.file}:${t.from}${t.to > t.from ? "–" + t.to : ""} · :w saves it with the document`);
+}
+
+/** Line decorations for the current file, and the active thread under the cursor. */
+function markComments() {
+  const f = S.current;
+  if (!f) return;
+  const active = comments.at(f.path, f.editor.vim.cursor.line + 1);
+  const marks = comments
+    .in(f.path)
+    .filter((t) => t.status === "open")
+    .map((t) => ({ from: t.from - 1, to: t.to - 1, active: t === active }));
+  const bg = S.agentOpen && S.sideTab === "comments";
+  const key = JSON.stringify([marks, bg]);
+  if ((f as OpenFile & { markKey?: string }).markKey !== key) {
+    (f as OpenFile & { markKey?: string }).markKey = key;
+    f.editor.comments = marks;
+    f.editor.showCommentBg = bg;
+    f.editor.decorate();
+  }
+  if (bg) {
+    const id = active?.id ?? "";
+    if (id !== activeThread) {
+      activeThread = id;
+      renderComments();
+    }
+  }
+}
+let activeThread = "";
+
+function nextThread(dir: 1 | -1) {
+  const f = S.current;
+  if (!f) return;
+  const all = comments.open().filter((t) => S.texts[t.file] !== undefined || S.files.has(t.file));
+  if (!all.length) return message("No open comments");
+  const here = { file: f.path, line: f.editor.vim.cursor.line + 1 };
+  const cmp = (t: Thread) => (t.file === here.file ? t.from - here.line : t.file < here.file ? -1e9 : 1e9);
+  const pick = dir > 0 ? all.find((t) => cmp(t) > 0) ?? all[0] : [...all].reverse().find((t) => cmp(t) < 0) ?? all[all.length - 1];
+  gotoThread(pick);
+}
+
+function gotoThread(t: Thread) {
+  openFile(t.file).then(() => {
+    const e = S.current?.editor;
+    if (!e) return;
+    const line = Math.min(t.from - 1, e.view.state.doc.lines - 1);
+    e.goto(line, e.vim.doc.firstNonBlank(line), true);
+    markComments();
+  });
+}
+
+function renderComments() {
+  const body = $("comments-body");
+  const shown = S.agentOpen && S.sideTab === "comments";
+  body.hidden = !shown;
+  $("tab-claude").classList.toggle("on", S.sideTab === "claude");
+  $("tab-comments").classList.toggle("on", S.sideTab === "comments");
+  $("comment-count").textContent = comments.open().length ? String(comments.open().length) : "";
+  $("comments-btn").classList.toggle("on", shown);
+  if (!shown) return;
+  const kids: (HTMLElement | null)[] = [];
+  if (composing) {
+    const c = composing;
+    const ta = h("textarea", { rows: "3", placeholder: "Write a comment · ⌘⏎ adds it · ⎋ cancels" }) as HTMLTextAreaElement;
+    const add = () => {
+      const text = ta.value.trim();
+      if (!text) return;
+      composing = null;
+      const t = comments.add(c.file, c.from, c.to, c.quote, me, text);
+      afterCommentChange(t);
+      S.current?.editor.focus();
+    };
+    const cancel = () => {
+      composing = null;
+      renderComments();
+      S.current?.editor.focus();
+    };
+    ta.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        add();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        cancel();
+      }
+    });
+    kids.push(
+      h(
+        "div",
+        { class: "thread composer active" },
+        h("div", { class: "th-where mono", text: `${c.file}:${c.from}${c.to > c.from ? "–" + c.to : ""}` }),
+        h("div", { class: "th-quote mono", text: c.quote }),
+        ta,
+        h("div", { class: "row" }, h("button", { class: "btn small primary", text: "Comment", onclick: add }), h("button", { class: "btn small", text: "Cancel", onclick: cancel })),
+      ),
+    );
+  }
+  const list = comments.threads.filter((t) => showResolved || t.status === "open");
+  for (const t of list) kids.push(threadCard(t));
+  if (!list.length && !composing)
+    kids.push(h("div", { class: "notice", text: "No comments yet. Put the cursor on a line, or select some lines in visual mode, and press ␣m. Comments are saved with the document in .texdojo/comments.json." }));
+  const resolved = comments.threads.length - comments.open().length;
+  body.replaceChildren(
+    h(
+      "div",
+      { class: "comments-head" },
+      h("span", { class: "muted small", text: "␣m comment · ]t [t next/prev" }),
+      h("div", { class: "grow" }),
+      resolved ? h("button", { class: "link small", text: showResolved ? "Hide resolved" : `Show resolved (${resolved})`, onclick: () => ((showResolved = !showResolved), renderComments()) }) : null,
+    ),
+    ...kids.filter((k): k is HTMLElement => !!k),
+  );
+  body.querySelector(".thread.active:not(.composer)")?.scrollIntoView({ block: "nearest" });
+}
+
+function threadCard(t: Thread): HTMLElement {
+  const active = t.id === activeThread;
+  const reply = h("textarea", { rows: "2", placeholder: "Reply · ⌘⏎ sends" }) as HTMLTextAreaElement;
+  const send = () => {
+    const text = reply.value.trim();
+    if (!text) return;
+    comments.reply(t, me, text);
+    replyOpen = "";
+    afterCommentChange();
+  };
+  reply.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      send();
+    } else if (e.key === "Escape") {
+      replyOpen = "";
+      renderComments();
+      S.current?.editor.focus();
+    }
+  });
+  const setStatus = (st: Thread["status"]) => {
+    t.status = st;
+    afterCommentChange();
+  };
+  const del = () => {
+    if (!confirm("Delete this comment thread?")) return;
+    comments.threads = comments.threads.filter((x) => x !== t);
+    afterCommentChange();
+  };
+  const open = replyOpen === t.id;
+  return h(
+    "div",
+    { class: "thread" + (active ? " active" : "") + (t.status === "resolved" ? " resolved" : "") },
+    h(
+      "button",
+      { class: "th-where mono", title: "Go to the lines", onclick: () => gotoThread(t) },
+      `${t.file}:${t.from}${t.to > t.from ? "–" + t.to : ""}`,
+      t.status === "resolved" ? h("span", { class: "muted", text: " · resolved" }) : null,
+    ),
+    t.quote ? h("div", { class: "th-quote mono", text: t.quote }) : null,
+    ...t.messages.map((m) => h("div", { class: "th-msg" }, h("div", { class: "th-who" }, h("b", { text: m.who }), h("span", { class: "muted small", text: " · " + ago(m.when) })), h("div", { class: "th-text", text: m.text }))),
+    open ? reply : null,
+    h(
+      "div",
+      { class: "row" },
+      open
+        ? h("button", { class: "btn small primary", text: "Reply", onclick: send })
+        : h(
+            "button",
+            {
+              class: "btn small",
+              text: "Reply",
+              onclick: () => {
+                replyOpen = t.id;
+                renderComments();
+                document.querySelector<HTMLTextAreaElement>("#comments-body .thread textarea")?.focus();
+              },
+            },
+          ),
+      t.status === "open" ? h("button", { class: "btn small", text: "Resolve", onclick: () => setStatus("resolved") }) : h("button", { class: "btn small", text: "Reopen", onclick: () => setStatus("open") }),
+      h("div", { class: "grow" }),
+      h("button", { class: "btn small danger", text: "Delete", onclick: del }),
+    ),
+  );
 }
 
 async function loadSessions() {
@@ -737,8 +1039,12 @@ const chat: { role: "user" | "agent" | "tool"; text: string }[] = [];
 
 function renderAgent() {
   $("agent").hidden = !S.agentOpen;
-  $("claude-btn").classList.toggle("on", S.agentOpen);
-  if (!S.agentOpen) return;
+  const claude = S.agentOpen && S.sideTab === "claude";
+  $("claude-btn").classList.toggle("on", claude);
+  $("agent-body").hidden = !claude;
+  $("agent-input-wrap").hidden = !claude;
+  $("agent-refresh").hidden = !claude;
+  if (!claude) return;
   const body = $("agent-body");
   const kids: HTMLElement[] = [];
   if (!S.agentAvailable)
@@ -902,9 +1208,10 @@ function renderDirty() {
     dirtyCount = n;
     renderTabs();
   }
+  const cd = comments.dirty;
   const d = $("dirty");
-  d.hidden = !n;
-  d.textContent = n ? `${n} edited · :w saves and builds` : "";
+  d.hidden = !n && !cd;
+  d.textContent = n || cd ? `${n ? `${n} edited` : "comments edited"} · :w saves and builds` : "";
 }
 
 function buildSummary() {
@@ -959,7 +1266,7 @@ function renderPdfInfo() {
   l.textContent = pdf.latched ? "Latched to source" : "Free scroll";
   l.classList.toggle("on", pdf.latched);
   $("status-latch").textContent = pdf.latched ? "synctex: latched" : "synctex: free";
-  $("pdf-note").textContent = pdf.message || (pdf.pageCount ? "double-click or ⌘-click the page to jump to the source · ␣j shows the cursor here" : "");
+  $("pdf-note").textContent = pdf.message || "";
   if (S.focus === "pdf") renderStatus();
 }
 
@@ -967,6 +1274,11 @@ function renderPdfInfo() {
 
 function wireUi() {
   $("doc-btn").onclick = showDocuments;
+  $("brand-btn").onclick = () => showHome("welcome");
+  $("comments-btn").onclick = () => toggleSidebar("comments");
+  $("tab-claude").onclick = () => toggleSidebar("claude", true);
+  $("tab-comments").onclick = () => toggleSidebar("comments", true);
+  window.addEventListener("resize", () => search.reposition());
   $("open-docs").onclick = showDocuments;
   $("theme-btn").onclick = toggleTheme;
   $("claude-btn").onclick = toggleAgent;
@@ -1039,7 +1351,9 @@ function wireUi() {
     if (!c.connected) $("login-error").textContent = c.error ?? "Could not connect";
     else {
       $("login").hidden = true;
-      showDocuments();
+      serverLabel = c.url.replace(/^https?:\/\//, "");
+      me = c.name ?? me;
+      showHome("welcome");
     }
   });
 
@@ -1051,8 +1365,10 @@ function wireUi() {
     const move = (ev: MouseEvent) => {
       const w = Math.max(260, Math.min(panes.width - 300, panes.right - ev.clientX));
       $("pdf-pane").style.width = `${w}px`;
+      search.reposition();
     };
     const up = () => {
+      search.reposition();
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
     };
@@ -1062,6 +1378,11 @@ function wireUi() {
 
   window.texdojoCommands.on((cmd) => {
     if (cmd === "documents") showDocuments();
+    else if (cmd === "home") showHome("welcome");
+    else if (cmd === "new") home.newDocument();
+    else if (cmd === "find") {
+      if (S.current && !home.visible) search.show(S.current.editor, true);
+    }
     else if (cmd === "save") saveAndBuild();
     else if (cmd === "pull") pull();
     else if (cmd === "theme") toggleTheme();
@@ -1070,7 +1391,7 @@ function wireUi() {
   });
 
   window.addEventListener("beforeunload", (e) => {
-    if (dirtyFiles().length) e.returnValue = "unsaved";
+    if (hasUnsaved()) e.returnValue = "unsaved";
   });
   setInterval(renderBuild, 30_000);
 }

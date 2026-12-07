@@ -10,13 +10,15 @@
 <div id="app">
   <header id="titlebar">
     <div class="traffic-space"></div>
-    <button id="doc-btn" class="title-doc" title="Documents (␣ d)"><b>TeX dojo</b><span id="doc-title">No document</span><span class="chev">⌄</span></button>
+    <button id="brand-btn" class="brand" title="Home (␣ w, ⌘⇧H)">TeX dojo</button>
+    <button id="doc-btn" class="title-doc" title="Documents (␣ d, ⌘O)"><span id="doc-title">No document</span><span class="chev">⌄</span></button>
     <span id="commit" class="chip mono" hidden></span>
     <span id="dirty" class="dirty" hidden>edited</span>
     <div class="grow drag"></div>
     <span id="build-status" class="build-status"><span class="dot"></span><span class="txt">Not built</span></span>
     <button id="theme-btn" class="btn" title="Theme (␣ t)">Terminal</button>
-    <button id="claude-btn" class="btn"><span class="dot"></span>Claude</button>
+    <button id="comments-btn" class="btn" title="Comments (␣ C)">Comments</button>
+    <button id="claude-btn" class="btn" title="Claude (␣ c)"><span class="dot"></span>Claude</button>
   </header>
   <main id="main">
     <section id="center">
@@ -25,7 +27,7 @@
           <div class="pane-head">
             <div id="file-tabs" class="file-tabs"></div>
             <div class="grow"></div>
-            <span class="hint mono">␣f files · ␣o outline · ␣␣ jump</span>
+            <span class="hint mono">␣f files · ␣o outline · ␣␣ jump · ␣j highlight in preview</span>
           </div>
           <div id="editors"></div>
           <div id="empty-source" class="empty">
@@ -64,11 +66,13 @@
     </section>
     <aside id="agent" hidden>
       <div class="pane-head">
-        <span class="pane-title">Claude</span>
+        <button id="tab-claude" class="side-tab">Claude</button>
+        <button id="tab-comments" class="side-tab">Comments <span id="comment-count" class="count"></span></button>
         <div class="grow"></div>
         <button id="agent-refresh" class="btn small">Refresh</button>
       </div>
       <div id="agent-body"></div>
+      <div id="comments-body" hidden></div>
       <div id="agent-input-wrap">
         <textarea id="agent-input" rows="3" placeholder="Ask Claude to change the document"></textarea>
         <div class="agent-foot muted"><span id="agent-state"></span><span>⏎ send · ⇧⏎ newline</span></div>
