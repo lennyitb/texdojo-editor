@@ -561,8 +561,9 @@ function installLeaderKeys(f: OpenFile) {
   act("<leader>w", () => showHome("welcome"));
   act("<leader>f", showFiles);
   act("<leader>o", showOutline);
-  act("<leader>c", () => toggleSidebar("claude"));
-  act("<leader>C", () => toggleSidebar("comments"));
+  act("<leader>c", () => sidebarKey("claude"));
+  act("<leader>C", () => sidebarKey("comments"));
+  act("<leader>e", () => setFocus("source"));
   e.defineAction("<leader>m", (eng) => newComment(eng.mode.startsWith("visual")), { modes: ["n", "v"] });
   act("]t", () => nextThread(1));
   act("[t", () => nextThread(-1));
@@ -578,9 +579,6 @@ function installLeaderKeys(f: OpenFile) {
   act("<C-w>l", () => setFocus("pdf"));
   act("<C-w><C-l>", () => setFocus("pdf"));
   act("<C-w>w", () => setFocus("pdf"));
-  // the sidebar is the rightmost pane: ⌃w L (or ⌃w a) goes there without closing anything
-  act("<C-w>L", () => S.agentOpen && setFocus("agent"));
-  act("<C-w>a", () => S.agentOpen && setFocus("agent"));
 }
 
 async function forwardSync() {
@@ -839,6 +837,46 @@ function diffView(diff: string) {
 
 function toggleAgent() {
   toggleSidebar("claude");
+}
+
+/**
+ * ␣c and ␣C: open that sidebar tab and move into it. From the editor or the PDF they only move
+ * focus when the tab is already open; pressed in the sidebar itself, they close it.
+ */
+function sidebarKey(tab: typeof S.sideTab) {
+  if (S.agentOpen && S.sideTab === tab && S.focus !== "agent") return setFocus("agent");
+  toggleSidebar(tab);
+  if (S.agentOpen) setFocus("agent");
+}
+
+/**
+ * Space as the leader in the panes that aren't the editor (the PDF, and the sidebar when you
+ * aren't typing in a box): ␣e editor, ␣p PDF, ␣c Claude, ␣C comments. Returns true when the
+ * key was taken.
+ */
+let paneLeader = false;
+function paneLeaderKey(e: KeyboardEvent): boolean {
+  if (e.metaKey || e.ctrlKey || e.altKey) return false;
+  if (!paneLeader) {
+    if (e.key !== " " || e.shiftKey) return false;
+    paneLeader = true;
+    showPaneLeader(true);
+    e.preventDefault();
+    return true;
+  }
+  paneLeader = false;
+  showPaneLeader(false);
+  e.preventDefault();
+  if (e.key === "e" || e.key === "Escape") setFocus(e.key === "e" ? "source" : S.focus);
+  else if (e.key === "p") setFocus("pdf");
+  else if (e.key === "c") sidebarKey("claude");
+  else if (e.key === "C") sidebarKey("comments");
+  else if (e.key === "j" && S.focus === "pdf") forwardSync();
+  else message(`␣${e.key === " " ? "␣" : e.key} does nothing here: ␣e editor · ␣p PDF · ␣c Claude · ␣C comments`);
+  return true;
+}
+function showPaneLeader(on: boolean) {
+  $("showcmd").textContent = on ? "␣" : "";
 }
 
 /** The right sidebar: Claude and Comments tabs. Pressing the open tab's key closes it. */
@@ -1348,6 +1386,7 @@ function wireUi() {
   // the sidebar: Escape or ⌃w h (or a click in the text) goes back to the editor, open or not
   $("agent").addEventListener("keydown", (e) => {
     const inText = (e.target as HTMLElement).tagName === "TEXTAREA" || (e.target as HTMLElement).tagName === "INPUT";
+    if (!inText && paneLeaderKey(e)) return;
     if (e.ctrlKey && e.key === "w") {
       agentW = true;
       e.preventDefault();
@@ -1370,6 +1409,13 @@ function wireUi() {
   });
 
   // panes: Ctrl-w h/l from the PDF and the agent box, Escape back to the source
+  pdf.scroller.addEventListener(
+    "keydown",
+    (e) => {
+      if (paneLeaderKey(e)) e.stopImmediatePropagation();
+    },
+    true,
+  );
   pdf.scroller.addEventListener("keydown", (e) => {
     if (e.ctrlKey && e.key === "w") {
       wPending = true;
