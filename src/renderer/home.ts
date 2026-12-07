@@ -154,7 +154,7 @@ export class Home {
       h(
         "div",
         { class: "welcome-left" },
-        h("div", {}, h("h1", { class: "welcome-title", text: "TeX dojo" }), h("div", { class: "muted", text: `Connected to ${this.host.serverLabel()} · ${this.docs.length} document${this.docs.length === 1 ? "" : "s"}` })),
+        h("div", {}, h("h1", { class: "welcome-title", "aria-label": "TeX dojo" }, texLogo(), " dojo"), h("div", { class: "muted", text: `Connected to ${this.host.serverLabel()} · ${this.docs.length} document${this.docs.length === 1 ? "" : "s"}` })),
         h(
           "div",
           { class: "actions" },
@@ -646,4 +646,9 @@ function shellEscape(v: unknown): string {
     return o.approved ? "on" : o.requested ? "requested, not approved" : "off";
   }
   return v ? "on" : "off";
+}
+
+/** The TeX logo as \TeX sets it: T, then E lowered half an ex and kerned in on both sides, then X. */
+function texLogo(): HTMLElement {
+  return h("span", { class: "tex-logo", "aria-hidden": "true" }, "T", h("span", { class: "tex-e", text: "E" }), "X");
 }

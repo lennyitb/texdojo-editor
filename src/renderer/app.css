@@ -392,3 +392,5 @@ button.th-where:hover { text-decoration: underline; }
 .card-menu { position: absolute; top: 6px; right: 6px; width: 26px; height: 22px; display: flex; align-items: center; justify-content: center; border-radius: 5px; background: var(--panel); color: var(--ink); box-shadow: 0 1px 3px var(--shadow); font-size: 15px; opacity: 0; transition: opacity .12s; }
 .recent-card:hover .card-menu, .recent-card.sel .card-menu, .card-menu:focus { opacity: 1; }
 .card-menu:hover { background: var(--accent-soft); }
+.tex-logo { white-space: nowrap; }
+.tex-e { position: relative; top: .5ex; margin: 0 -.125em 0 -.1667em; }
