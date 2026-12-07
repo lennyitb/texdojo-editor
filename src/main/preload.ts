@@ -57,6 +57,8 @@ const bridge: Bridge = {
   },
   notify: (title, body) => ipcRenderer.send("notify", title, body),
   exportDoc: inv("exportDoc") as Bridge["exportDoc"],
+  pickFolder: inv("pickFolder") as Bridge["pickFolder"],
+  createFromFolder: inv("createFromFolder") as Bridge["createFromFolder"],
   dragOut: (id, paths, texts) => ipcRenderer.send("dragOut", id, paths, texts),
   onStream(cb) {
     const f = (_e: unknown, id: string, ev: StreamEvent | RunEvent) => cb(id, ev);

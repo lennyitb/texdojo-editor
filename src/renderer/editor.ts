@@ -428,7 +428,7 @@ export class SourceEditor implements VimHost {
 
   private onKey(e: KeyboardEvent): boolean {
     if (e.isComposing) return false;
-    if (e.metaKey) return false; // app shortcuts
+    if (e.metaKey && !/^(Arrow|Backspace$|Delete$)/.test(e.key)) return false; // app shortcuts
     const k = keyFromEvent(e);
     if (!k) return false;
     e.preventDefault();

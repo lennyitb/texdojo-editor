@@ -48,9 +48,11 @@ export function normalizeKey(tok: string): string | null {
   const inner = tok.slice(1, -1);
   const lower = inner.toLowerCase();
   if (NAMED[lower]) return NAMED[lower];
-  const m = /^([CSAMD])-(.+)$/i.exec(inner);
+  const m = /^((?:[CSAMD]-)+)(.+)$/i.exec(inner);
   if (m) {
-    const mod = m[1].toUpperCase();
+    // canonical modifier order C, S, M (A is M), D: <S-M-Left>, <S-D-BS>
+    const set = new Set(m[1].toUpperCase().split("-").filter(Boolean).map((x) => (x === "A" ? "M" : x)));
+    const mod = ["C", "S", "M", "D"].filter((x) => set.has(x)).join("-");
     let key = m[2];
     if (key.length > 1) {
       const named = NAMED[key.toLowerCase()];
@@ -89,6 +91,9 @@ export function keyFromEvent(e: { key: string; ctrlKey: boolean; altKey: boolean
     const base = special[k] ? special[k].slice(1, -1) : k.length === 1 ? k.toLowerCase() : null;
     return base ? `<C-${base}>` : null;
   }
+  // macOS text navigation: ⌥ and ⌘ with arrows, ⌫ and ⌦ (src/vim/mac.ts gives them meaning)
+  const nav = k.startsWith("Arrow") || k === "Backspace" || k === "Delete";
+  if ((e.metaKey || e.altKey) && nav) return `<${e.shiftKey ? "S-" : ""}${e.metaKey ? "D" : "M"}-${special[k].slice(1, -1)}>`;
   if (e.metaKey) return null; // Cmd shortcuts belong to the app
   if (special[k]) return e.shiftKey && k === "Tab" ? "<S-Tab>" : special[k];
   if (k.length === 1) return k;

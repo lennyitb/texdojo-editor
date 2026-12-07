@@ -28,6 +28,7 @@ and LaTeX text objects (`ie`/`ae` environments, `ic`/`ac` commands, `i$`/`a$` ma
 | `␣w`, ⌘⇧H, click TeX dojo | Welcome screen (Esc goes back to the editor) |
 | `␣d`, ⌘O | All documents, full screen (`j`/`k`, Enter, `/`, `n` new, `d` duplicate, `A` archive) |
 | ⌘N, `:New` | New document |
+| ⌘⇧N, `f` on the welcome screen, `F` in All documents | New document from a local folder: copies its source files (not build output or hidden files) and picks the main file |
 | `/`, `?`, ⌘F | Find and replace tab: Tab to the replace field, Enter replaces one, ⌘Enter all, Esc cancels |
 | `␣f` / `␣o`, click the current file's tab | Files / outline panel (sections, figures, tables, labels with their pages) |
 | `␣m` | Comment on the line or the visual selection (saved in `.texdojo/comments.json` with `:w`) |
@@ -36,6 +37,8 @@ and LaTeX text objects (`ie`/`ae` environments, `ic`/`ac` commands, `i$`/`a$` ma
 | ⌘⇧E, File › Export, `:Export pdf\|zip\|folder` | Save the PDF, or the source as a zip or a folder, to your disk |
 | `.` or ⋯ in All documents | Document menu: open, duplicate, archive, export |
 | Drag a file tab or a file in the `␣o` panel | Drops a copy in Finder or another app |
+| ⌥← ⌥→, ⌘← ⌘→, ⌘↑ ⌘↓, ⌥↑ ⌥↓ | macOS moves (word, line, document, paragraph) in every mode; with ⇧ they select in visual mode |
+| ⌥⌫ ⌘⌫, ⌥⌦ ⌘⌦ | Delete a word, or to the line start or end, back or forward |
 | Mouse drag | Visual selection; double click a word, triple click a line, shift click extends |
 | `␣j` | Show the cursor's word in the PDF |
 | double-click or ⌘-click in the PDF | Jump to the source word |
