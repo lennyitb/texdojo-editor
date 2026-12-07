@@ -1,0 +1,46 @@
+# TeX dojo editor
+
+Desktop client for a [TeX dojo](https://github.com/lennyitb/texdojo) server: a vim editor with
+our own engine, a PDF.js viewer with accurate SyncTeX, and a Claude panel for server-side agent
+sessions. Documents always come from the server; nothing is kept on disk.
+
+## Run
+
+```
+npm install
+npm start
+```
+
+The app signs in with the CLI's login (`texdojo login`, read from
+`~/Library/Application Support/texdojo/login.toml`), or asks for a server and token and keeps
+them in the system keychain. `TEXDOJO_URL` and `TEXDOJO_TOKEN` override both.
+
+## Keys
+
+Leader is Space. In the source pane everything is vim (the engine in `src/vim`, tested
+against `nvim --headless`), plus surround, commentary, sneak (`s`), easymotion (`␣␣w`, `␣␣f`…)
+and LaTeX text objects (`ie`/`ae` environments, `ic`/`ac` commands, `i$`/`a$` math).
+
+| Keys | Does |
+| --- | --- |
+| `:w`, `␣b`, ⌘S | Save to the server (one commit) and build |
+| `:e`, `:pull`, ⌘⇧P | Pull the server's head; unsaved edits are kept |
+| `␣d`, ⌘O | Documents |
+| `␣f` / `␣o` | Files / outline (sections and labels across `\input`s) |
+| `␣j` | Show the cursor's word in the PDF |
+| double-click or ⌘-click in the PDF | Jump to the source word |
+| `␣L` | Toggle scroll latching |
+| `␣p`, `⌃w l` / `⌃w h`, Esc | Focus the PDF / back to the source |
+| `]q` `[q`, `␣q` | Next and previous problem, problems list |
+| `␣l`, `␣h` | Build log, history |
+| `␣c`, ⌘J | Claude panel |
+| `␣t`, ⌘⇧T | Paper or terminal theme |
+
+In the PDF: `j` `k`, `⌃d` `⌃u`, `J` `K` by page, `gg` `G`, `+` `-` `0` zoom.
+
+## Tests
+
+`npm test` runs the SyncTeX tests (Lab 08 ground truth) and the vim tests (the neovim oracle
+is cached in `test/vim/oracle.json`; delete it to re-run nvim). `node scripts/smoke.mjs <doc>
+<outdir>` drives the built app with Playwright against the configured server; it compiles the
+document if it has no build yet, and changes nothing on the server.

@@ -1,0 +1,489 @@
+// The PDF pane: pdf.js pages, SyncTeX both ways with the word check, scroll latching and
+// reloads that swap pages only once the new ones are drawn.
+
+import * as pdfjs from "pdfjs-dist";
+import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
+import { AnchorMap, buildIndex, findTag, forward, lineMap, parseSyncTeX, reverse, type LineIndex, type LineMap, type SyncTeX } from "../synctex/index.js";
+import { contextAt, locateWord, refineWithWords, runsToWords, sourceContextAt, type PdfWord, type TextRun } from "../synctex/words.js";
+
+pdfjs.GlobalWorkerOptions.workerSrc = new URL("./pdf.worker.min.mjs", import.meta.url).toString();
+
+export interface ReverseTarget {
+  file: string;
+  /** 1-based. */
+  line: number;
+  col: number | null;
+  approximate: boolean;
+}
+
+export interface PdfCallbacks {
+  /** Source text of a file as it is now, for word checks. */
+  sourceOf(file: string): string | null;
+  onReverse(t: ReverseTarget): void;
+  /** PDF scrolled by the user while latched: the source should follow. */
+  onLatchScroll(file: string, line: number): void;
+  onStatus(): void;
+}
+
+interface PageView {
+  n: number;
+  div: HTMLDivElement;
+  canvas: HTMLCanvasElement | null;
+  overlay: HTMLDivElement;
+  width: number; // points
+  height: number;
+  rendered: number; // scale it was rendered at, 0 when not
+  words: PdfWord[] | null;
+}
+
+const MIN_SCALE = 0.4;
+const MAX_SCALE = 4;
+
+export class PdfPane {
+  readonly scroller: HTMLDivElement;
+  private pagesEl: HTMLDivElement;
+  private doc: PDFDocumentProxy | null = null;
+  private task: ReturnType<typeof pdfjs.getDocument> | null = null;
+  private pages: PageView[] = [];
+  private st: SyncTeX | null = null;
+  private idx: LineIndex | null = null;
+  private anchors = new Map<number, AnchorMap>();
+  /** Source text of each file when the PDF was built, for mapping lines after edits. */
+  private builtText = new Map<string, string>();
+  private maps = new Map<string, { text: string; map: LineMap }>();
+  scale = 1;
+  fitWidth = true;
+  latched = true;
+  private quietUntil = 0;
+  private renderQueue = new Set<number>();
+  private observer: IntersectionObserver;
+  currentPage = 1;
+  message = "";
+
+  constructor(
+    parent: HTMLElement,
+    private cb: PdfCallbacks,
+  ) {
+    this.scroller = document.createElement("div");
+    this.scroller.className = "pdf-scroll";
+    this.scroller.tabIndex = 0;
+    this.pagesEl = document.createElement("div");
+    this.pagesEl.className = "pdf-pages";
+    this.scroller.appendChild(this.pagesEl);
+    parent.appendChild(this.scroller);
+    this.observer = new IntersectionObserver((es) => es.forEach((e) => e.isIntersecting && this.queue(Number((e.target as HTMLElement).dataset.page))), {
+      root: this.scroller,
+      rootMargin: "800px 0px",
+    });
+    this.scroller.addEventListener("scroll", () => this.onScroll());
+    this.scroller.addEventListener("dblclick", (e) => this.onClick(e));
+    this.scroller.addEventListener("click", (e) => (e.metaKey || e.ctrlKey) && this.onClick(e));
+    this.scroller.addEventListener("keydown", (e) => this.onKey(e));
+    new ResizeObserver(() => this.fitWidth && this.doc && this.relayout()).observe(this.scroller);
+  }
+
+  get pageCount() {
+    return this.pages.length;
+  }
+
+  // ------------------------------------------------------------------ loading
+
+  /**
+   * Shows a new build. The old pages stay up until the new ones around the current view are
+   * drawn, then everything swaps in one frame at the same reading position.
+   */
+  async load(pdf: Uint8Array, synctex: string | null, sources: Record<string, string>) {
+    const keep = this.position();
+    const task = pdfjs.getDocument({ data: pdf });
+    const doc = await task.promise;
+    const views: PageView[] = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const p = await doc.getPage(n);
+      const [x0, y0, x1, y1] = p.view;
+      views.push({ n, div: null as unknown as HTMLDivElement, canvas: null, overlay: null as unknown as HTMLDivElement, width: x1 - x0, height: y1 - y0, rendered: 0, words: null });
+    }
+    const scale = this.fitWidth ? this.fitScale(views) : this.scale;
+    // draw the pages that will be visible before swapping
+    const visible = this.pagesNear(keep, views, scale);
+    const fresh = new Map<number, HTMLCanvasElement>();
+    await Promise.all(visible.map(async (n) => fresh.set(n, await this.draw(await doc.getPage(n), scale))));
+
+    const old = this.task;
+    this.task = task;
+    this.doc = doc;
+    this.scale = scale;
+    this.pages = views;
+    this.observer.disconnect();
+    this.pagesEl.replaceChildren(...views.map((v) => this.pageDiv(v)));
+    for (const [n, c] of fresh) this.attachCanvas(views[n - 1], c, scale);
+    this.restore(keep);
+    for (const v of views) this.observer.observe(v.div);
+    old?.destroy();
+
+    this.st = synctex ? parseSyncTeX(synctex) : null;
+    this.idx = this.st ? buildIndex(this.st) : null;
+    this.anchors.clear();
+    this.maps.clear();
+    this.builtText = new Map(Object.entries(sources));
+    this.message = this.st ? "" : "No SyncTeX in this build";
+    this.cb.onStatus();
+  }
+
+  clear() {
+    this.task?.destroy();
+    this.task = null;
+    this.doc = null;
+    this.pages = [];
+    this.pagesEl.replaceChildren();
+    this.st = null;
+    this.idx = null;
+  }
+
+  private fitScale(views: PageView[]) {
+    const w = Math.max(...views.map((v) => v.width), 1);
+    return Math.max(MIN_SCALE, Math.min(MAX_SCALE, (this.scroller.clientWidth - 36) / w));
+  }
+
+  private pageDiv(v: PageView) {
+    const d = document.createElement("div");
+    d.className = "pdf-page";
+    d.dataset.page = String(v.n);
+    d.style.width = `${v.width * this.scale}px`;
+    d.style.height = `${v.height * this.scale}px`;
+    const o = document.createElement("div");
+    o.className = "pdf-overlay";
+    d.appendChild(o);
+    v.div = d;
+    v.overlay = o;
+    return d;
+  }
+
+  private async draw(page: PDFPageProxy, scale: number): Promise<HTMLCanvasElement> {
+    const dpr = window.devicePixelRatio || 1;
+    const vp = page.getViewport({ scale: scale * dpr });
+    const c = document.createElement("canvas");
+    c.width = Math.ceil(vp.width);
+    c.height = Math.ceil(vp.height);
+    await page.render({ canvas: c, viewport: vp }).promise;
+    return c;
+  }
+
+  private attachCanvas(v: PageView, c: HTMLCanvasElement, scale: number) {
+    c.style.width = `${v.width * scale}px`;
+    c.style.height = `${v.height * scale}px`;
+    if (v.canvas) v.canvas.replaceWith(c);
+    else v.div.insertBefore(c, v.overlay);
+    v.canvas = c;
+    v.rendered = scale;
+  }
+
+  private queue(n: number) {
+    const v = this.pages[n - 1];
+    if (!v || v.rendered === this.scale || this.renderQueue.has(n) || !this.doc) return;
+    this.renderQueue.add(n);
+    const doc = this.doc;
+    const scale = this.scale;
+    doc
+      .getPage(n)
+      .then((p) => this.draw(p, scale))
+      .then((c) => {
+        if (this.doc === doc && this.scale === scale) this.attachCanvas(v, c, scale);
+      })
+      .catch(() => {})
+      .finally(() => this.renderQueue.delete(n));
+  }
+
+  private relayout() {
+    const keep = this.position();
+    if (this.fitWidth) this.scale = this.fitScale(this.pages);
+    for (const v of this.pages) {
+      v.div.style.width = `${v.width * this.scale}px`;
+      v.div.style.height = `${v.height * this.scale}px`;
+      if (v.canvas) {
+        v.canvas.style.width = v.div.style.width;
+        v.canvas.style.height = v.div.style.height;
+      }
+    }
+    this.restore(keep);
+    for (const v of this.pages) if (this.isNear(v)) this.queue(v.n);
+    this.cb.onStatus();
+  }
+
+  zoom(f: number | "fit") {
+    if (f === "fit") this.fitWidth = true;
+    else {
+      this.fitWidth = false;
+      this.scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, this.scale * f));
+    }
+    this.relayout();
+  }
+
+  private isNear(v: PageView) {
+    const top = v.div.offsetTop;
+    const s = this.scroller;
+    return top + v.div.offsetHeight > s.scrollTop - 800 && top < s.scrollTop + s.clientHeight + 800;
+  }
+
+  // ------------------------------------------------------------------ positions
+
+  /** The reading position: page and point offset at the top of the view. */
+  position(): { page: number; y: number } {
+    if (!this.pages.length) return { page: 1, y: 0 };
+    const top = this.scroller.scrollTop;
+    for (const v of this.pages) {
+      if (v.div.offsetTop + v.div.offsetHeight > top) return { page: v.n, y: Math.max(0, (top - v.div.offsetTop) / this.scale) };
+    }
+    return { page: this.pages.length, y: 0 };
+  }
+
+  private restore(p: { page: number; y: number }) {
+    const v = this.pages[Math.min(p.page, this.pages.length) - 1];
+    if (!v) return;
+    this.quiet();
+    this.scroller.scrollTop = v.div.offsetTop + p.y * this.scale;
+  }
+
+  private pagesNear(p: { page: number; y: number }, views: PageView[], scale: number): number[] {
+    const h = this.scroller.clientHeight / scale;
+    const out: number[] = [];
+    let acc = -p.y;
+    for (let n = p.page; n <= views.length && acc < h + 100; n++) {
+      out.push(n);
+      acc += views[n - 1].height + 12 / scale;
+    }
+    return out.length ? out : views.length ? [1] : [];
+  }
+
+  /** Scrolls so that (page, y in points) sits `frac` of the way down the view. */
+  scrollToPoint(page: number, y: number, frac = 0.3, smooth = false) {
+    const v = this.pages[page - 1];
+    if (!v) return;
+    this.quiet();
+    const top = v.div.offsetTop + y * this.scale - this.scroller.clientHeight * frac;
+    this.scroller.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
+  }
+
+  private quiet(ms = 120) {
+    this.quietUntil = performance.now() + ms;
+  }
+
+  private onScroll() {
+    const p = this.position();
+    if (p.page !== this.currentPage) {
+      this.currentPage = p.page;
+      this.cb.onStatus();
+    }
+    if (performance.now() < this.quietUntil || !this.latched || !this.latchFile) return;
+    const line = this.lineAtView(this.latchFile);
+    if (line != null) this.cb.onLatchScroll(this.latchFile, line);
+  }
+
+  // ------------------------------------------------------------------ SyncTeX
+
+  /** The file the latch follows: the one open in the source pane. */
+  latchFile: string | null = null;
+
+  private map(file: string): LineMap | null {
+    const now = this.cb.sourceOf(file);
+    const then = this.builtText.get(file);
+    if (now == null || then == null || now === then) return null;
+    const m = this.maps.get(file);
+    if (m && m.text === now) return m.map;
+    const map = lineMap(then, now);
+    this.maps.set(file, { text: now, map });
+    return map;
+  }
+  /** Current 1-based line -> line in the build. */
+  private toBuilt(file: string, line: number): number {
+    const m = this.map(file);
+    if (!m) return line;
+    return m.toOld(line);
+  }
+  /** Line in the build -> current 1-based line. */
+  private fromBuilt(file: string, line: number): number {
+    const m = this.map(file);
+    if (!m) return line;
+    return m.toNew(line);
+  }
+
+  private anchorMap(file: string): AnchorMap | null {
+    if (!this.st || !this.idx) return null;
+    const tag = findTag(this.st, file);
+    if (tag === undefined) return null;
+    let a = this.anchors.get(tag);
+    if (!a) {
+      a = AnchorMap.build(this.idx, tag, (page) => this.pages[page - 1]?.height ?? 792);
+      this.anchors.set(tag, a);
+    }
+    return a;
+  }
+
+  /** Latching: show the PDF position of a (fractional, current) source line at the top third. */
+  follow(file: string, line: number) {
+    if (!this.latched) return;
+    const a = this.anchorMap(file);
+    if (!a) return;
+    const p = a.toPdf(this.toBuilt(file, Math.round(line)) + (line % 1));
+    if (p) this.scrollToPoint(p.page, p.y, 0.3);
+  }
+
+  private lineAtView(file: string): number | null {
+    const a = this.anchorMap(file);
+    if (!a) return null;
+    const top = this.scroller.scrollTop + this.scroller.clientHeight * 0.3;
+    const v = this.pages.find((pv) => pv.div.offsetTop + pv.div.offsetHeight > top);
+    if (!v) return null;
+    const l = a.toLine({ page: v.n, y: (top - v.div.offsetTop) / this.scale });
+    return l == null ? null : this.fromBuilt(file, Math.round(l));
+  }
+
+  /** Forward search: highlight the word at (line, col) of file and bring it into view. */
+  async forwardSync(file: string, line: number, col: number): Promise<boolean> {
+    if (!this.st || !this.idx) return false;
+    const tag = findTag(this.st, file);
+    if (tag === undefined) {
+      this.message = `${file} is not in this PDF`;
+      this.cb.onStatus();
+      return false;
+    }
+    const built = this.toBuilt(file, line);
+    const hit = forward(this.idx, tag, built);
+    if (!hit || !hit.rects.length) {
+      this.message = "Nothing on the page for this line";
+      this.cb.onStatus();
+      return false;
+    }
+    const src = this.cb.sourceOf(file);
+    const ctx = src ? sourceContextAt(src.split("\n"), line, col) : null;
+    let word: { page: number; x: number; y: number; w: number; h: number } | null = null;
+    if (ctx) {
+      for (const r of hit.rects) {
+        const words = await this.wordsOf(r.page);
+        const w = locateWord(words, r, ctx);
+        if (w) {
+          word = { page: r.page, x: w.x, y: w.y, w: w.w, h: w.h };
+          break;
+        }
+      }
+    }
+    const first = hit.rects[0];
+    const target = word ?? first;
+    this.scrollToPoint(target.page, target.y, 0.35, true);
+    this.highlight(word ? [word] : hit.rects, word ? "word" : "line");
+    this.message = word ? "" : hit.approximate ? "Nearest typeset line" : "";
+    this.cb.onStatus();
+    return true;
+  }
+
+  private highlight(rects: { page: number; x: number; y: number; w: number; h: number }[], kind: "word" | "line") {
+    for (const v of this.pages) v.overlay.replaceChildren();
+    for (const r of rects) {
+      const v = this.pages[r.page - 1];
+      if (!v) continue;
+      const d = document.createElement("div");
+      d.className = `pdf-hl pdf-hl-${kind}`;
+      const pad = kind === "word" ? 2 : 3;
+      d.style.left = `${(r.x - pad) * this.scale}px`;
+      d.style.top = `${(r.y - pad) * this.scale}px`;
+      d.style.width = `${(r.w + 2 * pad) * this.scale}px`;
+      d.style.height = `${(r.h + 2 * pad) * this.scale}px`;
+      v.overlay.appendChild(d);
+      setTimeout(() => d.classList.add("fade"), 1400);
+      setTimeout(() => d.remove(), 2600);
+    }
+  }
+
+  private async wordsOf(n: number): Promise<PdfWord[]> {
+    const v = this.pages[n - 1];
+    if (!v || !this.doc) return [];
+    if (v.words) return v.words;
+    const page = await this.doc.getPage(n);
+    const tc = await page.getTextContent();
+    const [x0, , , y1] = page.view;
+    const runs: TextRun[] = [];
+    for (const it of tc.items) {
+      if (!("str" in it) || !it.str) continue;
+      const [, , c, d, e, f] = it.transform as number[];
+      const h = it.height || Math.hypot(c, d);
+      runs.push({ str: it.str, x: e - x0, y: y1 - f - h * 0.8, w: it.width, h });
+    }
+    v.words = runsToWords(runs);
+    return v.words;
+  }
+
+  private async onClick(e: MouseEvent) {
+    const div = (e.target as HTMLElement).closest(".pdf-page") as HTMLDivElement | null;
+    if (!div || !this.st) return;
+    e.preventDefault();
+    const n = Number(div.dataset.page);
+    const r = div.getBoundingClientRect();
+    const x = (e.clientX - r.left) / this.scale;
+    const y = (e.clientY - r.top) / this.scale;
+    const hit = reverse(this.st, n, x, y);
+    if (!hit) return;
+    let line = hit.line;
+    let col: number | null = null;
+    const src = this.cb.sourceOf(hit.file);
+    if (src) {
+      const ctx = contextAt(await this.wordsOf(n), x, y);
+      if (ctx) {
+        const lines = src.split("\n");
+        const cur = this.fromBuilt(hit.file, line);
+        const w = refineWithWords(lines, cur, ctx);
+        if (w && w.confident) {
+          this.cb.onReverse({ file: hit.file, line: w.line, col: w.col, approximate: false });
+          this.mark(n, x, y);
+          return;
+        }
+      }
+      line = this.fromBuilt(hit.file, line);
+    }
+    this.cb.onReverse({ file: hit.file, line, col, approximate: hit.approximate });
+    this.mark(n, x, y);
+  }
+
+  private mark(n: number, x: number, y: number) {
+    const v = this.pages[n - 1];
+    if (!v) return;
+    const d = document.createElement("div");
+    d.className = "pdf-click";
+    d.style.left = `${x * this.scale - 6}px`;
+    d.style.top = `${y * this.scale - 6}px`;
+    v.overlay.appendChild(d);
+    setTimeout(() => d.remove(), 700);
+  }
+
+  // ------------------------------------------------------------------ keyboard
+
+  private pending = "";
+  private onKey(e: KeyboardEvent) {
+    if (e.metaKey) return;
+    const s = this.scroller;
+    const step = 60;
+    const k = e.key;
+    const page = () => this.pages[0]?.div.offsetHeight ?? s.clientHeight;
+    const by = (dy: number) => s.scrollBy({ top: dy });
+    let handled = true;
+    if (this.pending === "g" && k === "g") s.scrollTop = 0;
+    else if (k === "j" || k === "ArrowDown") by(step);
+    else if (k === "k" || k === "ArrowUp") by(-step);
+    else if (k === "d" && e.ctrlKey) by(s.clientHeight / 2);
+    else if (k === "u" && e.ctrlKey) by(-s.clientHeight / 2);
+    else if (k === "f" && e.ctrlKey) by(s.clientHeight - 40);
+    else if (k === "b" && e.ctrlKey) by(-(s.clientHeight - 40));
+    else if (k === " ") by(e.shiftKey ? -(s.clientHeight - 40) : s.clientHeight - 40);
+    else if (k === "J") by(page() + 12);
+    else if (k === "K") by(-(page() + 12));
+    else if (k === "G") s.scrollTop = s.scrollHeight;
+    else if (k === "+" || k === "=") this.zoom(1.15);
+    else if (k === "-") this.zoom(1 / 1.15);
+    else if (k === "0") this.zoom("fit");
+    else if (k === "g") {
+      this.pending = "g";
+      e.preventDefault();
+      return;
+    } else handled = false;
+    this.pending = "";
+    if (handled) e.preventDefault();
+  }
+}
