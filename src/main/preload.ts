@@ -1,7 +1,7 @@
 // The renderer's only door to the outside: window.texdojo.
 
-import { contextBridge, ipcRenderer } from "electron";
-import type { Bridge, StreamEvent } from "../shared/types.js";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
+import type { Bridge, RunEvent, StreamEvent, Volume } from "../shared/types.js";
 
 const inv =
   (name: string) =>
@@ -30,12 +30,35 @@ const bridge: Bridge = {
   sessionEnd: inv("sessionEnd") as Bridge["sessionEnd"],
   sessionMerge: inv("sessionMerge") as Bridge["sessionMerge"],
   sessionDiscard: inv("sessionDiscard") as Bridge["sessionDiscard"],
-  agentAvailable: inv("agentAvailable") as Bridge["agentAvailable"],
-  agentSend: inv("agentSend") as Bridge["agentSend"],
+  agentStatus: inv("agentStatus") as Bridge["agentStatus"],
+  runs: inv("runs") as Bridge["runs"],
+  run: inv("run") as Bridge["run"],
+  startRun: inv("startRun") as Bridge["startRun"],
+  followRun: inv("followRun") as Bridge["followRun"],
+  unfollowRun: (id) => ipcRenderer.send("unfollowRun", id),
+  runMessage: inv("runMessage") as Bridge["runMessage"],
+  runInterrupt: inv("runInterrupt") as Bridge["runInterrupt"],
+  runStop: inv("runStop") as Bridge["runStop"],
+  runModel: inv("runModel") as Bridge["runModel"],
+  runAccept: inv("runAccept") as Bridge["runAccept"],
+  runTurns: inv("runTurns") as Bridge["runTurns"],
+  revertTurn: inv("revertTurn") as Bridge["revertTurn"],
+  pdfAt: inv("pdfAt") as Bridge["pdfAt"],
+  addFiles: inv("addFiles") as Bridge["addFiles"],
+  pathForFile: (f) => webUtils.getPathForFile(f),
+  volumes: inv("volumes") as Bridge["volumes"],
+  attachVolume: inv("attachVolume") as Bridge["attachVolume"],
+  ejectVolume: inv("ejectVolume") as Bridge["ejectVolume"],
+  onVolumes(cb) {
+    const f = (_e: unknown, doc: string, vols: Volume[]) => cb(doc, vols);
+    ipcRenderer.on("volumes", f);
+    return () => ipcRenderer.off("volumes", f);
+  },
+  notify: (title, body) => ipcRenderer.send("notify", title, body),
   exportDoc: inv("exportDoc") as Bridge["exportDoc"],
   dragOut: (id, paths, texts) => ipcRenderer.send("dragOut", id, paths, texts),
   onStream(cb) {
-    const f = (_e: unknown, id: string, ev: StreamEvent) => cb(id, ev);
+    const f = (_e: unknown, id: string, ev: StreamEvent | RunEvent) => cb(id, ev);
     ipcRenderer.on("stream", f);
     return () => ipcRenderer.off("stream", f);
   },
