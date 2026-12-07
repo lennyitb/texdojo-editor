@@ -335,14 +335,27 @@ export class ChatPanel {
       }
     }
     const opts = c ?? this.draft;
-    const run = await this.td.startRun(doc.id, {
-      prompt: text,
-      model: opts.model || undefined,
-      effort: opts.effort || undefined,
-      accept: opts.accept,
-      session: c ? c.session : "new",
-    });
+    const start = (session: string) =>
+      this.td.startRun(doc.id, {
+        prompt: text,
+        model: opts.model || undefined,
+        effort: opts.effort || undefined,
+        accept: opts.accept,
+        session,
+      });
+    let run: AgentRun;
     let chat = c;
+    try {
+      run = await start(c ? c.session : "new");
+    } catch (e) {
+      const msg = String((e as Error).message ?? e);
+      if (!c || !/not an open agent session|no such session|has ended/.test(msg)) throw e;
+      // that chat's session ended (merged, reviewed or closed): carry on in a new chat
+      run = await start("new");
+      chat = null;
+      this.draft = { model: c.model, effort: c.effort, accept: c.accept };
+      this.host.message("That chat's session has ended, so this went to a new chat");
+    }
     if (!chat) {
       chat = newChat(run.session, run);
       chat.model = this.draft.model;

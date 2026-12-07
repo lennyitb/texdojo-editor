@@ -313,6 +313,20 @@ async function attachVolume(path?: string) {
   }
 }
 
+async function addFilesDialog() {
+  if (!S.doc) return message("Open a document first", "error");
+  const paths = await td.pickFiles();
+  if (!paths.length) return;
+  try {
+    const r = await td.addFiles(S.doc.id, paths);
+    if (!r.added.length) return;
+    message(`Added ${r.added.length === 1 ? r.added[0] : `${r.added.length} files`} to the document`);
+    await pull();
+  } catch (e) {
+    message(`Adding files failed: ${(e as Error).message}`, "error");
+  }
+}
+
 async function ejectVolume(name: string) {
   if (!S.doc) return;
   try {
@@ -701,6 +715,7 @@ function installLeaderKeys(f: OpenFile) {
   act("<leader>c", () => sidebarKey("claude"));
   act("<leader>n", newChatKey);
   act("<leader>a", acceptKey);
+  act("<leader>v", () => attachVolume());
   act("<leader>C", () => sidebarKey("comments"));
   act("<leader>e", () => setFocus("source"));
   e.defineAction("<leader>m", (eng) => newComment(eng.mode.startsWith("visual")), { modes: ["n", "v"] });
@@ -1013,6 +1028,10 @@ function paneLeaderKey(e: KeyboardEvent): boolean {
   else if (e.key === "n") newChatKey();
   else if (e.key === "a") acceptKey();
   else if (e.key === "j" && S.focus === "pdf") forwardSync();
+  else if (e.key === "o") showOutline();
+  else if (e.key === "f") showFiles();
+  else if (e.key === "v") attachVolume();
+  else if (e.key === "d") showDocuments();
   else message(`␣${e.key === " " ? "␣" : e.key} does nothing here: ␣e editor · ␣p PDF · ␣c Claude · ␣C comments · ␣n new chat · ␣a accept edits`);
   return true;
 }
@@ -1403,6 +1422,10 @@ function render() {
   c.hidden = !S.commit;
   c.textContent = S.commit ? `main · ${S.commit.slice(0, 7)}` : "";
   $("empty-source").hidden = !!S.current;
+  // a document with no text files yet: ways in that don't need an open file
+  const emptyDoc = !S.current && !!S.doc;
+  $("empty-text").textContent = emptyDoc ? `${S.doc!.title} has no text files yet.` : "Open a document from the server to start.";
+  for (const id of ["empty-add", "empty-attach", "empty-outline", "empty-hint"]) $(id).hidden = !emptyDoc;
   renderTabs();
   renderDirty();
   renderBuild();
@@ -1502,6 +1525,16 @@ function wireUi() {
   $("tab-comments").onclick = () => toggleSidebar("comments", true);
   window.addEventListener("resize", () => search.reposition());
   $("open-docs").onclick = showDocuments;
+  $("empty-add").onclick = () => addFilesDialog();
+  $("empty-attach").onclick = () => attachVolume();
+  $("empty-outline").onclick = () => showOutline();
+  // with no file open, space keys still work from the empty source pane
+  document.addEventListener("keydown", (e) => {
+    if (S.current || !S.doc || home.visible || !$("overlay").hidden) return;
+    const t = e.target as HTMLElement;
+    if (t.closest("#agent, #pdf-pane, input, textarea, [contenteditable]")) return;
+    paneLeaderKey(e);
+  });
   $("theme-btn").onclick = toggleTheme;
   $("claude-btn").onclick = toggleAgent;
   $("agent-refresh").onclick = () => {
@@ -1635,6 +1668,9 @@ function wireUi() {
     else if (cmd === "pull") pull();
     else if (cmd === "theme") toggleTheme();
     else if (cmd === "agent") toggleAgent();
+    else if (cmd === "attach") attachVolume();
+    else if (cmd === "outline") showOutline();
+    else if (cmd === "add-files") addFilesDialog();
     else if (cmd === "log") toggleDrawer("log");
   });
 
