@@ -1,7 +1,7 @@
 // The app shell: documents from the server, the source and PDF panes, the build drawer,
 // the Claude panel, palettes and the status line.
 
-import type { Bridge, DocumentInfo, OpenedDocument, Prefs, Session, StreamEvent, Version } from "../shared/types.js";
+import type { Bridge, DocumentInfo, OpenedDocument, Prefs, Session, StreamEvent, Version, Volume } from "../shared/types.js";
 import { SourceEditor } from "./editor.js";
 import { parseLog, relPath, type Diagnostic } from "./log.js";
 import { PdfPane } from "./pdf.js";
@@ -9,6 +9,8 @@ import { Home } from "./home.js";
 import { SearchTab } from "./search.js";
 import { OutlinePanel } from "./outline.js";
 import { Comments, COMMENTS_PATH, type Thread } from "./comments.js";
+import { ChatPanel } from "./chat.js";
+import { ChatBox } from "./chatbox.js";
 import type { ChangeSet, Text } from "@codemirror/state";
 
 declare global {
@@ -62,16 +64,20 @@ const S = {
   messageKind: "info" as "info" | "error",
   agentOpen: false,
   sideTab: "claude" as "claude" | "comments",
-  agentAvailable: false,
   sessions: [] as Session[],
   session: null as Session | null,
-  review: null as { session: Session; diff: string } | null,
+  review: null as { session: Session | null; title: string; diff: string } | null,
+  /** A chat turn's PDF shown in the PDF pane instead of the document's last build. */
+  turnPdf: null as string | null,
+  volumes: [] as Volume[],
 };
 
 /** One register set shared by every file's engine. */
 const sharedRegisters = new Map();
 
 let pdf: PdfPane;
+let chats: ChatPanel;
+let chatBox: ChatBox;
 let home: Home;
 let search: SearchTab;
 let outline: OutlinePanel;
@@ -144,8 +150,58 @@ async function boot() {
       openFile(p);
     },
     close: () => closeOutline(),
+    volumes: () => S.volumes,
+    attachVolume: () => attachVolume(),
+    ejectVolume: (name) => ejectVolume(name),
   });
+  td.onVolumes((doc, vols) => {
+    if (doc !== S.doc?.id) return;
+    S.volumes = vols;
+    outline.refreshFiles();
+  });
+  chats = new ChatPanel({
+    td,
+    doc: () => S.doc,
+    message: (t, k) => message(t, k),
+    pull: () => pull(),
+    showTurnPdf: (rev, banner) => showTurnPdf(rev, banner),
+    showDiff: (title, diff) => {
+      S.review = { session: null, title, diff };
+      openDrawer("review");
+    },
+    review: (s) => reviewSession(s),
+    focusSource: () => setFocus("source"),
+    render: () => renderAgent(),
+  });
+  chatBox = new ChatBox(
+    $("agent-input"),
+    {
+      send: (t) => chats.send(t).catch((err) => message(`Claude: ${err.message}`, "error")),
+      leave: () => setFocus("source"),
+      interrupt: () => {
+        if (!chats.live()) return false;
+        chats.interrupt().catch((err) => message(`Interrupt failed: ${err.message}`, "error"));
+        return true;
+      },
+      onState: () => renderStatus(),
+      message: (t, k) => message(t, k),
+      clipboardRead: () => td.clipboardRead(),
+      clipboardWrite: (t) => td.clipboardWrite(t),
+    },
+    S.prefs.vimrc,
+  );
+  {
+    const v = chatBox.vim;
+    const act = (keys: string, fn: () => void) => v.defineAction(keys, () => fn());
+    act("<leader>e", () => setFocus("source"));
+    act("<leader>p", () => setFocus("pdf"));
+    act("<leader>c", () => sidebarKey("claude"));
+    act("<leader>C", () => sidebarKey("comments"));
+    act("<leader>n", newChatKey);
+    act("<leader>a", acceptKey);
+  }
   wireUi();
+  wireDrop();
   const c = await td.connection();
   if (!c.connected) showLogin(c.error);
   else {
@@ -154,10 +210,6 @@ async function boot() {
     message(`Connected to ${c.url} as ${c.name}`);
     showHome("welcome");
   }
-  td.agentAvailable().then((a) => {
-    S.agentAvailable = a;
-    renderAgent();
-  });
   render();
 }
 
@@ -225,7 +277,7 @@ async function openDocument(id: string) {
   S.log = "";
   S.review = null;
   S.session = null;
-  chat.length = 0;
+  S.turnPdf = null;
   pdf.clear();
   loadOpened(o, true);
   S.prefs = await td.setPrefs({ lastDocument: o.doc.slug });
@@ -233,6 +285,91 @@ async function openDocument(id: string) {
   refreshOutputs();
   loadHistory();
   loadSessions();
+  chats.load(o.doc.id);
+  loadVolumes();
+}
+
+// ------------------------------------------------------------------ files: drop in, attach folders
+
+async function loadVolumes() {
+  if (!S.doc) return;
+  try {
+    S.volumes = await td.volumes(S.doc.id);
+  } catch {
+    S.volumes = [];
+  }
+  outline.refreshFiles();
+}
+
+async function attachVolume(path?: string) {
+  if (!S.doc) return message("Open a document first", "error");
+  try {
+    const v = await td.attachVolume(S.doc.id, path);
+    if (!v) return;
+    message(`Attached ${v.name} read-only at /volumes/${v.name} (${v.files} files). It stays in step while the editor is open.`);
+    await loadVolumes();
+  } catch (e) {
+    message(`Attach failed: ${(e as Error).message}`, "error");
+  }
+}
+
+async function ejectVolume(name: string) {
+  if (!S.doc) return;
+  try {
+    await td.ejectVolume(S.doc.id, name);
+    message(`Ejected ${name}`);
+    await loadVolumes();
+  } catch (e) {
+    message(`Eject failed: ${(e as Error).message}`, "error");
+  }
+}
+
+/**
+ * Files dropped on the window: copied into the document as one commit. Dropped on a chat,
+ * they go into that chat's session only. With ⌥ held, a dropped folder is attached
+ * read-only instead of copied.
+ */
+function wireDrop() {
+  const hasFiles = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+  let target: HTMLElement | null = null;
+  const mark = (el: HTMLElement | null) => {
+    target?.classList.remove("drop-target");
+    target = el;
+    target?.classList.add("drop-target");
+  };
+  window.addEventListener("dragover", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer!.dropEffect = "copy";
+    const overChat = !!(e.target as HTMLElement).closest?.("#agent") && S.sideTab === "claude" && !!chats.current;
+    mark(overChat ? $("agent") : $("center"));
+  });
+  window.addEventListener("dragleave", (e) => {
+    if (!e.relatedTarget) mark(null);
+  });
+  window.addEventListener("drop", async (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    const overChat = target === $("agent");
+    mark(null);
+    if (!S.doc) return message("Open a document first", "error");
+    const paths = [...e.dataTransfer!.files].map((f) => td.pathForFile(f)).filter(Boolean);
+    if (!paths.length) return;
+    if (e.altKey && paths.length === 1) return attachVolume(paths[0]);
+    try {
+      if (overChat && chats.current) {
+        const r = await td.addFiles(S.doc.id, paths, chats.current.session);
+        message(`Copied ${r.added.length} file${r.added.length === 1 ? "" : "s"} into this chat's workspace only`);
+      } else {
+        const r = await td.addFiles(S.doc.id, paths);
+        if (!r.added.length) return;
+        message(`Added ${r.added.length === 1 ? r.added[0] : `${r.added.length} files`} to the document`);
+        await pull();
+      }
+    } catch (err) {
+      message(`Adding files failed: ${(err as Error).message}`, "error");
+    }
+  });
 }
 
 function loadOpened(o: OpenedDocument, fresh: boolean) {
@@ -379,7 +516,7 @@ async function save(): Promise<boolean> {
 
 let streamSeq = 0;
 const streams = new Map<string, (ev: StreamEvent) => void>();
-td.onStream((id, ev) => streams.get(id)?.(ev));
+td.onStream((id, ev) => streams.get(id)?.(ev as StreamEvent));
 
 async function saveAndBuild() {
   if (!S.doc || S.building) return;
@@ -440,7 +577,7 @@ async function refreshOutputs(sources = snapshotSources()) {
       S.diagnostics = parseLog(o.log);
       applyDiagnostics();
     }
-    if (o.pdf) {
+    if (o.pdf && !S.turnPdf) {
       await pdf.load(o.pdf, o.synctex, sources);
       if (S.buildState === "none") S.buildState = "ok";
     } else if (S.buildState === "none") message("No build yet: :w or ␣b builds");
@@ -562,6 +699,8 @@ function installLeaderKeys(f: OpenFile) {
   act("<leader>f", showFiles);
   act("<leader>o", showOutline);
   act("<leader>c", () => sidebarKey("claude"));
+  act("<leader>n", newChatKey);
+  act("<leader>a", acceptKey);
   act("<leader>C", () => sidebarKey("comments"));
   act("<leader>e", () => setFocus("source"));
   e.defineAction("<leader>m", (eng) => newComment(eng.mode.startsWith("visual")), { modes: ["n", "v"] });
@@ -808,7 +947,7 @@ function renderDrawer() {
       ),
     );
   } else if (S.drawerTab === "review" && S.review) {
-    body.replaceChildren(diffView(S.review.diff));
+    body.replaceChildren(h("div", { class: "muted review-title", text: S.review.title }), diffView(S.review.diff));
   }
 }
 
@@ -871,8 +1010,10 @@ function paneLeaderKey(e: KeyboardEvent): boolean {
   else if (e.key === "p") setFocus("pdf");
   else if (e.key === "c") sidebarKey("claude");
   else if (e.key === "C") sidebarKey("comments");
+  else if (e.key === "n") newChatKey();
+  else if (e.key === "a") acceptKey();
   else if (e.key === "j" && S.focus === "pdf") forwardSync();
-  else message(`␣${e.key === " " ? "␣" : e.key} does nothing here: ␣e editor · ␣p PDF · ␣c Claude · ␣C comments`);
+  else message(`␣${e.key === " " ? "␣" : e.key} does nothing here: ␣e editor · ␣p PDF · ␣c Claude · ␣C comments · ␣n new chat · ␣a accept edits`);
   return true;
 }
 function showPaneLeader(on: boolean) {
@@ -1122,65 +1263,80 @@ async function loadSessions() {
   renderAgent();
 }
 
-const chat: { role: "user" | "agent" | "tool"; text: string }[] = [];
-
 function renderAgent() {
   $("agent").hidden = !S.agentOpen;
   const claude = S.agentOpen && S.sideTab === "claude";
   $("claude-btn").classList.toggle("on", claude);
+  $("claude-btn").classList.toggle("working", !!chats?.chats.some((c) => c.busy));
   $("agent-body").hidden = !claude;
   $("agent-input-wrap").hidden = !claude;
   $("agent-refresh").hidden = !claude;
+  $("chat-head").hidden = !claude;
   if (!claude) return;
   const body = $("agent-body");
+  const stick = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
   const kids: HTMLElement[] = [];
-  if (!S.agentAvailable)
-    kids.push(
-      h(
-        "div",
-        { class: "notice" },
-        "Chat needs the agent endpoint on the server (Claude Agent SDK running beside the session container), which is the next server change. Sessions that Claude Code or other agents opened with an agent token show up below for review.",
-      ),
-    );
-  for (const m of chat) kids.push(h("div", { class: m.role === "user" ? "msg-user" : m.role === "tool" ? "msg-tool" : "msg-agent", text: m.text }));
-  const live = S.sessions.filter((s) => s.status === "active" || s.status === "review");
-  if (live.length) kids.push(h("div", { class: "muted", text: "Sessions" }));
-  for (const s of live) {
-    kids.push(
-      h(
-        "div",
-        { class: "card" + (s.status === "review" ? " accent" : "") },
-        h("div", { class: "title", text: `${s.identity} · ${s.branch}` }),
-        h("div", { class: "muted", text: `${s.status === "review" ? "Ready for review: main moved, so this needs a merge" : "Working"} · ${ago(s.last_active_at)}${s.note ? " · " + s.note : ""}` }),
+  const ready = chats.status === "ready";
+  if (chats.status === "unavailable")
+    kids.push(h("div", { class: "notice", text: "This server doesn't run Claude yet. Sessions that other agents opened show up below for review." }));
+  else if (chats.status === "no-credential")
+    kids.push(h("div", { class: "notice", text: "The server has no Claude credential. Run `texdojo agent login` once, then Refresh." }));
+  $("chat-head").replaceChildren(...(ready ? [chats.renderHead()] : []));
+  if (ready) kids.push(...(chats.current ? chats.renderChat(chats.current) : chats.renderList()));
+  // sessions other agents opened (over SSH or with their own token), which aren't chats
+  if (!chats.current) {
+    const mine = new Set(chats.chats.map((c) => c.session));
+    const live = S.sessions.filter((s) => !mine.has(s.id) && (s.status === "active" || s.status === "review"));
+    if (live.length) kids.push(h("div", { class: "muted", text: "Other agents' sessions" }));
+    for (const s of live) {
+      kids.push(
         h(
           "div",
-          { class: "row" },
-          h("button", { class: "btn small", onclick: () => reviewSession(s), text: "Review diff" }),
-          s.status === "review" ? h("button", { class: "btn small primary", onclick: () => sessionAction(s, "merge"), text: "Merge" }) : h("button", { class: "btn small", onclick: () => sessionAction(s, "end"), text: "End and merge" }),
-          h("button", { class: "btn small danger", onclick: () => sessionAction(s, "discard"), text: "Discard" }),
+          { class: "card" + (s.status === "review" ? " accent" : "") },
+          h("div", { class: "title", text: `${s.identity} · ${s.branch}` }),
+          h("div", { class: "muted", text: `${s.status === "review" ? "Ready for review: main moved, so this needs a merge" : "Working"} · ${ago(s.last_active_at)}${s.note ? " · " + s.note : ""}` }),
+          h(
+            "div",
+            { class: "row" },
+            h("button", { class: "btn small", onclick: () => reviewSession(s), text: "Review diff" }),
+            s.status === "review" ? h("button", { class: "btn small primary", onclick: () => sessionAction(s, "merge"), text: "Merge" }) : h("button", { class: "btn small", onclick: () => sessionAction(s, "end"), text: "End and merge" }),
+            h("button", { class: "btn small danger", onclick: () => sessionAction(s, "discard"), text: "Discard" }),
+          ),
         ),
-      ),
-    );
+      );
+    }
   }
-  const done = S.sessions.filter((s) => s.status === "merged" || s.status === "closed").slice(0, 5);
-  if (done.length) {
-    kids.push(h("div", { class: "muted", text: "Recent" }));
-    for (const s of done) kids.push(h("div", { class: "muted", text: `${s.identity} · ${s.status} · ${ago(s.ended_at ?? s.last_active_at)}` }));
-  }
-  if (!live.length && !done.length && S.agentAvailable && !chat.length) kids.push(h("div", { class: "muted", text: "Ask for a change. Claude works on its own branch in a session container and hands back a diff." }));
   body.replaceChildren(...kids);
-  body.scrollTop = body.scrollHeight;
-  const input = $<HTMLTextAreaElement>("agent-input");
-  input.disabled = !S.agentAvailable;
-  input.placeholder = S.agentAvailable ? "Ask Claude to change the document" : "Waiting on the server's agent endpoint";
-  $("agent-state").textContent = S.session ? `session/${S.session.id.slice(0, 6)}` : "";
+  if (stick) body.scrollTop = body.scrollHeight;
+  chatBox.disabled = !ready || !S.doc;
+  chatBox.placeholder = !ready ? "Claude isn't available on this server" : chats.current ? (chats.live() ? "Message Claude (joins the current turn)" : "Continue this chat") : "Ask Claude for a change (starts a new chat)";
+  const c = chats.current;
+  $("agent-state").textContent = c ? `${chats.chatState(c).text} · ${c.accept === "auto" ? "accept edits" : "manual"}` : "";
+}
+
+/** A chat turn's PDF in the PDF pane, under a banner; null goes back to the document's PDF. */
+async function showTurnPdf(rev: string | null, banner?: string) {
+  if (!S.doc) return;
+  const b = $("pdf-banner");
+  if (!rev) {
+    S.turnPdf = null;
+    b.hidden = true;
+    await refreshOutputs();
+    return;
+  }
+  const bytes = await td.pdfAt(S.doc.id, rev);
+  if (!bytes) return message("That turn has no PDF (its build failed or was pruned)", "error");
+  S.turnPdf = rev;
+  await pdf.load(bytes, null, snapshotSources());
+  b.replaceChildren(h("span", { text: banner ?? `Version ${rev.slice(0, 7)}` }), h("span", { class: "grow" }), h("button", { class: "btn small", onclick: () => showTurnPdf(null), text: "Back to main" }));
+  b.hidden = false;
 }
 
 async function reviewSession(s: Session) {
   if (!S.doc || !s.last_commit) return message("Nothing committed in that session yet");
   try {
     const diff = await td.diff(S.doc.id, s.base, s.last_commit);
-    S.review = { session: s, diff };
+    S.review = { session: s, title: `${s.identity} · ${s.branch}`, diff };
     openDrawer("review");
   } catch (e) {
     message(`Diff failed: ${(e as Error).message}`, "error");
@@ -1194,37 +1350,12 @@ async function sessionAction(s: Session, what: "merge" | "end" | "discard") {
     else if (what === "end") await td.sessionEnd(s.id);
     else await td.sessionDiscard(s.id);
     message(what === "discard" ? `Dropped ${s.branch}` : `Merged ${s.branch}`);
-    if (S.review?.session.id === s.id) S.review = null;
+    if (S.review?.session?.id === s.id) S.review = null;
     await loadSessions();
     if (what !== "discard") pull();
   } catch (e) {
     message(`${what} failed: ${(e as Error).message}`, "error");
   }
-}
-
-async function sendToAgent(text: string) {
-  if (!S.doc || !S.agentAvailable) return;
-  chat.push({ role: "user", text });
-  renderAgent();
-  if (!S.session) S.session = await td.openSession(S.doc.id);
-  const id = `a${++streamSeq}`;
-  let cur = { role: "agent" as const, text: "" };
-  chat.push(cur);
-  streams.set(id, (ev) => {
-    if (ev.type === "log") {
-      cur.text += ev.text;
-      renderAgent();
-    } else if (ev.type === "error") {
-      chat.push({ role: "tool", text: `error: ${ev.message}` });
-      renderAgent();
-    }
-  });
-  try {
-    await td.agentSend(S.session.id, text, id);
-  } finally {
-    streams.delete(id);
-  }
-  loadSessions();
 }
 
 // ------------------------------------------------------------------ focus, theme, rendering
@@ -1237,10 +1368,8 @@ function setFocus(p: typeof S.focus, move = true) {
     if (p === "source") S.current?.editor.focus();
     else if (p === "pdf") pdf.scroller.focus();
     else if (p === "agent") {
-      // the chat box is disabled until the server has the agent endpoint: focus the panel then
-      const input = $<HTMLTextAreaElement>("agent-input");
-      if (S.sideTab === "claude" && !input.disabled && !$("agent-input-wrap").hidden) input.focus();
-      else $("agent").focus();
+      // the chat box is off until the server runs Claude: focus the panel then
+      if (!(S.sideTab === "claude" && !$("agent-input-wrap").hidden && chatBox.focus())) $("agent").focus();
     }
   }
   renderStatus();
@@ -1334,8 +1463,9 @@ function renderStatus() {
     mode.textContent = "PDF";
     mode.className = "mode";
   } else if (S.focus === "agent") {
-    mode.textContent = "CLAUDE";
-    mode.className = "mode";
+    const m = chatBox?.editor.view.hasFocus ? chatBox.mode : null;
+    mode.textContent = m === "insert" ? "C·INSERT" : m && m.startsWith("visual") ? "C·VISUAL" : m ? "C·NORMAL" : "CLAUDE";
+    mode.className = "mode" + (m === "insert" ? " insert" : m?.startsWith("visual") ? " visual" : "");
   } else if (v) {
     const m = v.mode;
     mode.textContent = m === "visual-line" ? "V-LINE" : m === "visual-block" ? "V-BLOCK" : m === "operator-pending" ? "NORMAL" : m.toUpperCase();
@@ -1374,7 +1504,10 @@ function wireUi() {
   $("open-docs").onclick = showDocuments;
   $("theme-btn").onclick = toggleTheme;
   $("claude-btn").onclick = toggleAgent;
-  $("agent-refresh").onclick = loadSessions;
+  $("agent-refresh").onclick = () => {
+    loadSessions();
+    if (S.doc) chats.load(S.doc.id);
+  };
   $("latch-btn").onclick = toggleLatch;
   $("zoom-in").onclick = () => pdf.zoom(1.15);
   $("zoom-out").onclick = () => pdf.zoom(1 / 1.15);
@@ -1385,6 +1518,7 @@ function wireUi() {
 
   // the sidebar: Escape or ⌃w h (or a click in the text) goes back to the editor, open or not
   $("agent").addEventListener("keydown", (e) => {
+    if (interruptKey(e)) return;
     const inText = (e.target as HTMLElement).tagName === "TEXTAREA" || (e.target as HTMLElement).tagName === "INPUT";
     if (!inText && paneLeaderKey(e)) return;
     if (e.ctrlKey && e.key === "w") {
@@ -1432,18 +1566,7 @@ function wireUi() {
     if (e.key === "Escape" || e.key === "i") setFocus("source");
   });
 
-  const input = $<HTMLTextAreaElement>("agent-input");
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      const t = input.value.trim();
-      if (t) {
-        input.value = "";
-        sendToAgent(t).catch((err) => message(`Claude: ${err.message}`, "error"));
-      }
-    } else if (e.key === "Escape") setFocus("source");
-  });
-  input.addEventListener("focus", () => setFocus("agent", false));
+  chatBox.editor.view.contentDOM.addEventListener("focus", () => setFocus("agent", false));
 
   // palette keys
   const pin = $<HTMLInputElement>("palette-input");
@@ -1523,6 +1646,30 @@ function wireUi() {
 let wPending = false;
 let agentW = false;
 
+/** ⌘. or ⌃C interrupts Claude's turn in the chat on screen (never Escape). */
+function interruptKey(e: KeyboardEvent): boolean {
+  if (!((e.metaKey && e.key === ".") || (e.ctrlKey && !e.metaKey && e.key === "c"))) return false;
+  const ta = e.target as HTMLTextAreaElement;
+  // ⌃C with text selected in the box is copy on other platforms; only interrupt with nothing selected
+  if (e.ctrlKey && ta?.selectionStart !== undefined && ta.selectionStart !== ta.selectionEnd) return false;
+  e.preventDefault();
+  if (chats.live()) chats.interrupt().catch((err) => message(`Interrupt failed: ${err.message}`, "error"));
+  else message("Claude isn't working in this chat");
+  return true;
+}
+
+/** ␣n: a new chat, in the Claude panel. */
+function newChatKey() {
+  if (!(S.agentOpen && S.sideTab === "claude")) toggleSidebar("claude", true);
+  chats.newChat();
+  setFocus("agent");
+}
+
+/** ␣a: accept edits ⇄ manual for the chat on screen (or the next new one). */
+function acceptKey() {
+  chats.toggleAccept().catch((err) => message(err.message, "error"));
+}
+
 function ago(iso: string): string {
   const t = Date.parse(iso);
   if (!t) return "";
@@ -1535,4 +1682,5 @@ function ago(iso: string): string {
 }
 
 (window as unknown as { __td: unknown }).__td = S;
+(window as unknown as { __chats: () => unknown }).__chats = () => chats;
 boot().catch((e) => message(String(e?.message ?? e), "error"));

@@ -1,6 +1,8 @@
 // The outline sidebar from the editor mockup: sections, figures, tables, equations and
 // labels across \input files with their PDF pages, a filter, and the document's files below.
 
+import type { Volume } from "../shared/types.js";
+
 export interface OutlineEntry {
   kind: "sec" | "fig" | "tab" | "eq" | "label";
   num: string;
@@ -24,6 +26,10 @@ export interface OutlineHost {
   jump(file: string, line: number): void;
   openFile(path: string): void;
   close(): void;
+  /** Read-only folders attached to the document (mounted at /volumes/<name>). */
+  volumes(): Volume[];
+  attachVolume(): void;
+  ejectVolume(name: string): void;
 }
 
 const h = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: (Node | string | null | false | undefined)[]) => {
@@ -291,7 +297,73 @@ export class OutlinePanel {
           : h("div", { class: "ol-file bin", style: pad(parts.length - 1 + 1), text: name, draggable: "true", title: "Drag out to save a copy", ondragstart: (e: DragEvent) => this.drag(e, f.p) }),
       );
     }
-    this.filesEl.replaceChildren(h("div", { class: "ol-files-head" }, h("span", { text: "Files" }), h("span", { class: "muted small", text: "drag out to save · ␣f find" })), h("div", { class: "ol-files-list" }, ...rows));
+    rows.push(...this.volumeRows(pad));
+    this.filesEl.replaceChildren(
+      h(
+        "div",
+        { class: "ol-files-head" },
+        h("span", { text: "Files" }),
+        h("span", { class: "muted small" }, "drop files to add · ", h("button", { class: "link small", onclick: () => this.host.attachVolume(), title: "Attach a local folder read-only, at /volumes/<name>", text: "attach folder" })),
+      ),
+      h("div", { class: "ol-files-list" }, ...rows),
+    );
+  }
+
+  /** Attached folders: a drive icon, an eject button, and every item read-only in gray italics. */
+  private volumeRows(pad: (d: number) => string): HTMLElement[] {
+    const rows: HTMLElement[] = [];
+    for (const v of this.host.volumes()) {
+      const key = `/volumes/${v.name}`;
+      const open = this.openVolumes.has(key);
+      rows.push(
+        h(
+          "div",
+          { class: "ol-file dir vol" + (open ? " open" : ""), style: pad(0), title: `Read-only at /volumes/${v.name} · ${v.files} files · not committed` },
+          h(
+            "button",
+            {
+              class: "vol-toggle",
+              tabindex: "-1",
+              "aria-expanded": String(open),
+              onclick: () => {
+                if (open) this.openVolumes.delete(key);
+                else this.openVolumes.add(key);
+                this.renderFiles();
+              },
+            },
+            h("span", { class: "twisty", "aria-hidden": "true" }),
+            h("span", { class: "drive", "aria-hidden": "true", text: "⛁" }),
+            v.name,
+          ),
+          h("button", { class: "eject", title: "Eject", "aria-label": `Eject ${v.name}`, onclick: () => this.host.ejectVolume(v.name), text: "⏏" }),
+        ),
+      );
+      if (!open) continue;
+      if (!v.paths) {
+        rows.push(h("div", { class: "ol-file ro", style: pad(1), text: `${v.files} files (attached elsewhere)` }));
+        continue;
+      }
+      const seen = new Set<string>();
+      for (const p of v.paths) {
+        const parts = p.split("/");
+        for (let i = 1; i < parts.length; i++) {
+          const d = parts.slice(0, i).join("/");
+          if (seen.has(d)) continue;
+          seen.add(d);
+          rows.push(h("div", { class: "ol-file ro", style: pad(i), text: parts[i - 1] + "/" }));
+        }
+        rows.push(h("div", { class: "ol-file ro", style: pad(parts.length), text: parts[parts.length - 1] }));
+      }
+    }
+    return rows;
+  }
+
+  /** Volumes unfolded in the file list. */
+  private openVolumes = new Set<string>();
+
+  /** Re-draws the file list (volumes changed). */
+  refreshFiles() {
+    this.renderFiles();
   }
 
   /** Folders folded shut in the file list; kept while the app runs. */

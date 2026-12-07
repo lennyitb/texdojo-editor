@@ -1,13 +1,15 @@
 // Electron main process: the window, the server connection and every network call.
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, normalize, sep } from "node:path";
 import { gunzipSync } from "node:zlib";
-import type { BuildOutputs, Connection, OpenedDocument, Prefs, StreamEvent } from "../shared/types.js";
+import type { AcceptMode, BuildOutputs, Connection, OpenedDocument, Prefs, RunEvent, StartRun, StreamEvent } from "../shared/types.js";
 import { Api } from "./api.js";
 import { writeZip } from "./zip.js";
+import type { TarEntry } from "./tar.js";
+import { scan, Volumes } from "./volumes.js";
 
 let api: Api | null = null;
 let connection: Connection = { url: "", connected: false };
@@ -235,8 +237,41 @@ function handle(name: string, fn: (...args: any[]) => unknown) {
   ipcMain.handle(name, async (_e, ...args) => fn(...args));
 }
 
-function send(streamId: string, ev: StreamEvent) {
+function send(streamId: string, ev: StreamEvent | RunEvent) {
   win?.webContents.send("stream", streamId, ev);
+}
+
+/** Run event streams the renderer follows, by stream id. */
+const follows = new Map<string, AbortController>();
+
+const volumes = new Volumes(
+  () => api,
+  (doc, vols) => win?.webContents.send("volumes", doc, vols),
+);
+
+/** Copies files (and folders) from disk into the document as one commit, or into a chat's session. */
+async function addFiles(id: string, paths: string[], sessionId?: string): Promise<{ added: string[]; commit?: string }> {
+  const a = need();
+  const entries: TarEntry[] = [];
+  for (const p of paths) {
+    const st = statSync(p);
+    if (st.isDirectory()) {
+      const top = basename(p);
+      for (const rel of scan(p).keys()) entries.push({ path: `${top}/${rel}`, data: readFileSync(join(p, rel)) });
+    } else if (st.isFile()) entries.push({ path: basename(p), data: readFileSync(p) });
+  }
+  if (!entries.length) return { added: [] };
+  const added = entries.map((e) => e.path);
+  if (sessionId) {
+    await a.putSessionFiles(sessionId, entries);
+    return { added };
+  }
+  const o = opened.get(id);
+  if (!o) throw new Error("Document is not open");
+  const r = await a.putFiles(id, o.base, entries, [], `Add ${added.length === 1 ? added[0] : `${added.length} files`}`);
+  for (const e of entries) o.files.set(e.path, e.data);
+  o.base = r.commit;
+  return { added, commit: r.commit };
 }
 
 function setupIpc() {
@@ -281,13 +316,47 @@ function setupIpc() {
   handle("sessionEnd", (sid: string) => need().sessionEnd(sid));
   handle("sessionMerge", (sid: string) => need().sessionMerge(sid));
   handle("sessionDiscard", (sid: string) => need().sessionDiscard(sid));
-  handle("agentAvailable", () => (api ? api.agentAvailable() : false));
-  handle("agentSend", async (sid: string, text: string, streamId: string) => {
+  handle("agentStatus", () => (api ? api.agentStatus() : "unavailable"));
+  handle("runs", (doc: string) => need().runs(doc));
+  handle("run", (rid: string) => need().run(rid));
+  handle("startRun", (doc: string, req: StartRun) => need().startRun(doc, req));
+  handle("followRun", async (rid: string, after: number, streamId: string) => {
+    const ctl = new AbortController();
+    follows.set(streamId, ctl);
     try {
-      await need().agentSend(sid, text, (ev) => send(streamId, ev));
+      await need().followRun(rid, after, (ev) => send(streamId, ev), ctl.signal);
     } catch (e) {
-      send(streamId, { type: "error", message: String((e as Error).message ?? e) });
+      if (!ctl.signal.aborted) send(streamId, { type: "error", message: String((e as Error).message ?? e) });
+    } finally {
+      follows.delete(streamId);
     }
+  });
+  ipcMain.on("unfollowRun", (_e, streamId: string) => follows.get(streamId)?.abort());
+  handle("runMessage", (rid: string, text: string) => need().runMessage(rid, text));
+  handle("runInterrupt", (rid: string) => need().runInterrupt(rid));
+  handle("runStop", (rid: string) => need().runStop(rid));
+  handle("runModel", (rid: string, model?: string, effort?: string) => need().runModel(rid, model, effort));
+  handle("runAccept", (rid: string, mode: AcceptMode) => need().runAccept(rid, mode));
+  handle("runTurns", (rid: string) => need().runTurns(rid));
+  handle("revertTurn", (rid: string, turn: number) => need().revertTurn(rid, turn));
+  handle("pdfAt", async (id: string, rev: string) => {
+    const b = await need().pdf(id, rev);
+    return b ? new Uint8Array(b) : null;
+  });
+  handle("addFiles", addFiles);
+  handle("volumes", (doc: string) => volumes.listed(doc));
+  handle("attachVolume", async (doc: string, path?: string) => {
+    if (!path) {
+      const r = await dialog.showOpenDialog(win!, { title: "Attach a folder read-only", buttonLabel: "Attach", properties: ["openDirectory"] });
+      if (r.canceled || !r.filePaths[0]) return null;
+      path = r.filePaths[0];
+    }
+    const taken = (await need().volumes(doc)).map((v) => v.name);
+    return volumes.attach(doc, path, taken);
+  });
+  handle("ejectVolume", (doc: string, name: string) => volumes.eject(doc, name));
+  ipcMain.on("notify", (_e, title: string, body: string) => {
+    if (win && !win.isFocused() && Notification.isSupported()) new Notification({ title, body, silent: false }).show();
   });
   handle("getPrefs", readPrefs);
   handle("setPrefs", (p: Partial<Prefs>) => {
@@ -387,4 +456,15 @@ app.whenReady().then(async () => {
   await createWindow();
   app.on("activate", () => BrowserWindow.getAllWindows().length === 0 && createWindow());
 });
-app.on("window-all-closed", () => process.platform !== "darwin" && app.quit());
+app.on("window-all-closed", () => {
+  // volumes live only while an editor window is open
+  volumes.ejectAll().finally(() => process.platform !== "darwin" && app.quit());
+});
+
+let ejected = false;
+app.on("before-quit", (e) => {
+  if (ejected) return;
+  e.preventDefault();
+  ejected = true;
+  Promise.race([volumes.ejectAll(), new Promise((r) => setTimeout(r, 3000))]).finally(() => app.quit());
+});

@@ -2,7 +2,7 @@
 // never leaves this process.
 
 import { gunzipSync, gzipSync } from "node:zlib";
-import type { DocumentInfo, SaveResult, Session, StreamEvent, Version } from "../shared/types.js";
+import type { AcceptMode, AgentRun, DocumentInfo, RunEvent, RunTurn, SaveResult, Session, StartRun, StreamEvent, Version, Volume } from "../shared/types.js";
 import { readTar, writeTar, type TarEntry } from "./tar.js";
 
 export class ApiError extends Error {
@@ -99,22 +99,7 @@ export class Api {
   /** POSTs and reads an ndjson event stream. */
   async stream(path: string, body: unknown, onEvent: (e: StreamEvent) => void, signal?: AbortSignal): Promise<void> {
     const r = await this.req(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}), signal });
-    if (!r.body) return;
-    const reader = r.body.getReader();
-    const dec = new TextDecoder();
-    let buf = "";
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let nl: number;
-      while ((nl = buf.indexOf("\n")) >= 0) {
-        const line = buf.slice(0, nl).trim();
-        buf = buf.slice(nl + 1);
-        if (line) onEvent(JSON.parse(line) as StreamEvent);
-      }
-    }
-    if (buf.trim()) onEvent(JSON.parse(buf) as StreamEvent);
+    await readLines(r, (l) => onEvent(JSON.parse(l) as StreamEvent));
   }
 
   build(id: string, onEvent: (e: StreamEvent) => void) {
@@ -171,21 +156,99 @@ export class Api {
     return this.post<Session>(`/sessions/${enc(sid)}/discard`);
   }
 
-  /**
-   * The server-side agent (Claude Agent SDK running next to the session container). Not in
-   * the server yet: this probes for it so the panel can say so instead of failing.
-   */
-  async agentAvailable(): Promise<boolean> {
+  // ---------------------------------------------------------------- Claude runs
+
+  /** "ready" with a stored credential, "no-credential" without, "unavailable" on an older server. */
+  async agentStatus(): Promise<"ready" | "no-credential" | "unavailable"> {
     try {
-      await this.req("/agent");
-      return true;
-    } catch {
-      return false;
+      const c = await this.json<{ configured: boolean }>("/agent/credentials");
+      return c.configured ? "ready" : "no-credential";
+    } catch (e) {
+      // agents that aren't the owner can't read the credential but may still run Claude
+      if (e instanceof ApiError && e.status === 403) return "ready";
+      return "unavailable";
     }
   }
-  agentSend(sid: string, text: string, onEvent: (e: StreamEvent) => void) {
-    return this.stream(`/sessions/${enc(sid)}/agent`, { message: text }, onEvent);
+  runs(docId: string, limit = 200) {
+    return this.json<AgentRun[]>(`/agent/runs?document=${enc(docId)}&limit=${limit}`);
+  }
+  run(rid: string) {
+    return this.json<AgentRun>(`/agent/runs/${enc(rid)}`);
+  }
+  startRun(docId: string, req: StartRun) {
+    return this.post<AgentRun>(`/documents/${enc(docId)}/agent/runs`, req);
+  }
+  /** Reads a run's events (ndjson) from after `after` until the run ends or `signal` aborts. */
+  async followRun(rid: string, after: number, onEvent: (e: RunEvent) => void, signal?: AbortSignal): Promise<void> {
+    const r = await this.req(`/agent/runs/${enc(rid)}/events?after=${after}`, { signal, headers: { Accept: "application/x-ndjson" } });
+    await readLines(r, (l) => onEvent(JSON.parse(l) as RunEvent));
+  }
+  runMessage(rid: string, text: string) {
+    return this.post<{ queued: boolean }>(`/agent/runs/${enc(rid)}/messages`, { text });
+  }
+  async runInterrupt(rid: string) {
+    await this.req(`/agent/runs/${enc(rid)}/interrupt`, { method: "POST" });
+  }
+  async runStop(rid: string) {
+    await this.req(`/agent/runs/${enc(rid)}/stop`, { method: "POST" });
+  }
+  async runModel(rid: string, model?: string, effort?: string) {
+    await this.req(`/agent/runs/${enc(rid)}/model`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model, effort }) });
+  }
+  runAccept(rid: string, mode: AcceptMode) {
+    return this.post<AgentRun>(`/agent/runs/${enc(rid)}/accept`, { mode });
+  }
+  runTurns(rid: string) {
+    return this.json<RunTurn[]>(`/agent/runs/${enc(rid)}/turns`);
+  }
+  revertTurn(rid: string, turn: number) {
+    return this.post<RunTurn>(`/agent/runs/${enc(rid)}/turns/${turn}/revert`);
+  }
+
+  /** Uploads files into a session's working copy (gzipped tar). */
+  async putSessionFiles(sid: string, files: TarEntry[]): Promise<void> {
+    await this.req(`/sessions/${enc(sid)}/files`, { method: "PUT", headers: { "Content-Type": "application/gzip" }, body: gzipSync(writeTar(files)) });
+  }
+
+  // ---------------------------------------------------------------- volumes
+
+  volumes(docId: string) {
+    return this.json<Volume[]>(`/documents/${enc(docId)}/volumes`);
+  }
+  putVolume(docId: string, name: string, files: TarEntry[]) {
+    return this.json<Volume>(`/documents/${enc(docId)}/volumes/${enc(name)}`, { method: "PUT", headers: { "Content-Type": "application/gzip" }, body: gzipSync(writeTar(files)) });
+  }
+  /** Changed files, plus the paths deleted since the last upload. */
+  patchVolume(docId: string, name: string, files: TarEntry[], deleted: string[]) {
+    const all = deleted.length ? [...files, { path: ".texdojo-deleted", data: Buffer.from(JSON.stringify(deleted)) }] : files;
+    return this.json<Volume>(`/documents/${enc(docId)}/volumes/${enc(name)}`, { method: "PATCH", headers: { "Content-Type": "application/gzip" }, body: gzipSync(writeTar(all)) });
+  }
+  async ejectVolume(docId: string, name: string) {
+    await this.req(`/documents/${enc(docId)}/volumes/${enc(name)}`, { method: "DELETE" });
+  }
+  async volumeHeartbeat(docId: string) {
+    await this.req(`/documents/${enc(docId)}/volumes/heartbeat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   }
 }
 
 const enc = encodeURIComponent;
+
+/** Calls `line` for each non-empty line of a streamed body. */
+async function readLines(r: Response, line: (l: string) => void): Promise<void> {
+  if (!r.body) return;
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const l = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (l) line(l);
+    }
+  }
+  if (buf.trim()) line(buf.trim());
+}

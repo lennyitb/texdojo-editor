@@ -43,6 +43,12 @@ and LaTeX text objects (`ie`/`ae` environments, `ic`/`ac` commands, `i$`/`a$` ma
 | `]q` `[q`, `␣q` | Next and previous problem, problems list |
 | `␣l`, `␣h` | Build log, history |
 | `␣c` / `␣C`, ⌘J | Claude / comments sidebar: opens it and moves into it; pressed in the sidebar, closes it |
+| `␣n` | New Claude chat (each chat is its own session and branch on the server) |
+| `␣a` | Accept edits ⇄ manual for the chat on screen. Accept edits merges each turn into main and pulls it; manual keeps turns on the chat's branch |
+| ⏎, ⇧⏎ in the chat box | Send; new line. The box is vim: it opens in insert mode, Esc gives normal mode, a second Esc goes back to the source |
+| ⌘. (or ⌃C while Claude works) | Stop Claude's current turn. Escape never does |
+| Drop files on the window | Copied into the document as one commit. Dropped on a chat, they go into that chat's workspace only. ⌥-drop a folder to attach it instead |
+| `attach folder` under Files (`␣o`) | Attach a local folder read-only at `/volumes/<name>` for Claude and builds. It stays in step while the editor runs, is never committed, and ejects (⏏) when the editor closes |
 | `␣e`, `␣p` | Move to the editor / the PDF, from any pane (Esc leaves the chat box for the editor) |
 | `␣t`, ⌘⇧T | Paper or terminal theme |
 
@@ -54,3 +60,11 @@ In the PDF: `j` `k`, `⌃d` `⌃u`, `J` `K` by page, `gg` `G`, `+` `-` `0` zoom.
 is cached in `test/vim/oracle.json`; delete it to re-run nvim). `node scripts/smoke.mjs <doc>
 <outdir>` drives the built app with Playwright against the configured server; it compiles the
 document if it has no build yet, and changes nothing on the server.
+
+## Claude chat smoke test
+
+`node scripts/chat-smoke.mjs <doc> <outdir> [folder]` drives the built app against the server
+in `TEXDOJO_URL`/`TEXDOJO_TOKEN`: a new chat whose turn merges into main and reaches the
+editor, the turn's diff, Undo turn, manual mode and switching back, a file drop, and an
+attached folder in the file tree. It runs a few Haiku turns at low effort on the server's
+Claude credential.

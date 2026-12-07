@@ -1,0 +1,600 @@
+// The Claude panel: many chats per document, each its own session and branch on the server.
+// A chat is one or more runs in the same session; the panel follows every live run so merged
+// turns reach the editor even when another chat is on screen.
+
+import type { AcceptMode, AgentRun, Bridge, RunEvent, Session } from "../shared/types.js";
+
+export const MODELS: { id: string; label: string }[] = [
+  { id: "", label: "Default model" },
+  { id: "claude-opus-5-5", label: "Opus 5.5" },
+  { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
+  { id: "claude-haiku-5-5", label: "Haiku 5.5" },
+  { id: "claude-fable-5-2", label: "Fable 5.2" },
+];
+export const EFFORTS = ["", "low", "medium", "high", "xhigh", "max"];
+
+const LIVE = new Set(["queued", "starting", "running"]);
+
+type Item =
+  | { kind: "user"; text: string }
+  | { kind: "text"; text: string }
+  | { kind: "tool"; id: string; name: string; summary: string; input: unknown; result?: string; error?: boolean; open?: boolean }
+  | { kind: "turn"; run: string; turn: number; /** Counted across the chat's runs. */ n: number; commit: string; build?: string; status: "branch" | "merged" | "conflict" | "reverted" | "deferred"; paths?: string[] }
+  | { kind: "note"; text: string; error?: boolean };
+
+export interface Chat {
+  session: string;
+  runs: AgentRun[]; // oldest first
+  items: Item[];
+  seq: Map<string, number>; // last event seen, by run
+  turnsSeen: Map<string, number>; // commits seen, by run (turn numbers)
+  busy: boolean; // Claude is in a turn
+  model: string;
+  effort: string;
+  accept: AcceptMode;
+}
+
+export interface ChatHost {
+  td: Bridge;
+  doc(): { id: string; title: string } | null;
+  message(text: string, kind?: "info" | "error"): void;
+  /** Pull main into the editor, keeping unsaved edits. */
+  pull(): Promise<void>;
+  /** Shows a version's PDF under a banner, or null to go back to the document's PDF. */
+  showTurnPdf(rev: string | null, banner?: string): Promise<void>;
+  showDiff(title: string, diff: string): void;
+  review(session: Session): void;
+  focusSource(): void;
+  render(): void;
+}
+
+const h = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: (Node | string | null | undefined | false)[]) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v as EventListener);
+    else if (k === "class") el.className = String(v);
+    else if (k === "text") el.textContent = String(v);
+    else el.setAttribute(k, String(v));
+  }
+  for (const c of kids) if (c !== null && c !== undefined && c !== false) el.append(c);
+  return el;
+};
+
+/** One line saying what a tool call does, for the collapsed view. */
+export function toolSummary(name: string, input: unknown): string {
+  const i = (input ?? {}) as Record<string, unknown>;
+  const s = (v: unknown) => (typeof v === "string" ? v : "");
+  const first = (t: string) => t.split("\n")[0];
+  let what = "";
+  if (name === "Bash") what = first(s(i.command));
+  else if (["Read", "Write", "Edit", "MultiEdit", "NotebookEdit"].includes(name)) what = s(i.file_path) || s(i.notebook_path);
+  else if (name === "Grep" || name === "Glob") what = s(i.pattern) + (s(i.path) ? ` in ${s(i.path)}` : "");
+  else if (name === "WebSearch") what = s(i.query);
+  else if (name === "TodoWrite") what = `${Array.isArray(i.todos) ? i.todos.length : 0} items`;
+  else if (name === "Task" || name === "Agent") what = s(i.description);
+  else {
+    const j = JSON.stringify(input);
+    what = j && j !== "{}" ? j : "";
+  }
+  what = what.replace(/^\/work\//, "");
+  return what.length > 140 ? what.slice(0, 139) + "…" : what;
+}
+
+function resultText(c: unknown): string {
+  if (typeof c === "string") return c;
+  if (Array.isArray(c)) return c.map((b) => (b && typeof b === "object" && "text" in b ? String((b as { text: unknown }).text) : "")).join("");
+  return "";
+}
+
+/** Folds one run event into a chat's items. Returns what the panel should do about it. */
+export function applyEvent(c: Chat, run: string, ev: RunEvent): "merged" | "reverted" | "done" | null {
+  const items = c.items;
+  switch (ev.type) {
+    case "user":
+      items.push({ kind: "user", text: String(ev.text ?? "") });
+      c.busy = true;
+      return null;
+    case "sdk": {
+      const m = ev.message as { type?: string; message?: { content?: unknown } } | undefined;
+      const content = m?.message?.content;
+      if (!m || !Array.isArray(content)) return null;
+      for (const b of content as Record<string, unknown>[]) {
+        if (m.type === "assistant" && b.type === "text" && String(b.text ?? "").trim()) items.push({ kind: "text", text: String(b.text) });
+        else if (m.type === "assistant" && b.type === "tool_use") items.push({ kind: "tool", id: String(b.id), name: String(b.name), summary: toolSummary(String(b.name), b.input), input: b.input });
+        else if (m.type === "user" && b.type === "tool_result") {
+          const t = items.find((x): x is Extract<Item, { kind: "tool" }> => x.kind === "tool" && x.id === b.tool_use_id);
+          if (t) {
+            t.result = resultText(b.content);
+            t.error = !!b.is_error;
+          }
+        }
+        // thinking blocks stay hidden
+      }
+      return null;
+    }
+    case "turn_end":
+      c.busy = false;
+      if (ev.interrupted) items.push({ kind: "note", text: "Interrupted" });
+      return null;
+    case "commit": {
+      const n = (c.turnsSeen.get(run) ?? 0) + 1;
+      c.turnsSeen.set(run, n);
+      items.push({ kind: "turn", run, turn: n, n: items.filter((x) => x.kind === "turn").length + 1, commit: String(ev.commit), status: "branch" });
+      return null;
+    }
+    case "build": {
+      const t = [...items].reverse().find((x): x is Extract<Item, { kind: "turn" }> => x.kind === "turn" && x.commit === ev.commit);
+      if (t && ev.status !== "started") t.build = String(ev.status);
+      return null;
+    }
+    case "merge": {
+      const turns = items.filter((x): x is Extract<Item, { kind: "turn" }> => x.kind === "turn" && x.run === run);
+      if (ev.status === "merged") {
+        const ns = (ev.turns as number[] | undefined) ?? [];
+        for (const t of turns) if (ns.includes(t.turn) || (!ns.length && t.status !== "reverted")) t.status = "merged";
+        return "merged";
+      }
+      const last = turns[turns.length - 1];
+      if (ev.status === "conflict" && last) {
+        last.status = "conflict";
+        last.paths = (ev.paths as string[] | undefined) ?? [];
+      } else if (ev.status === "deferred" && last) last.status = "deferred";
+      else if (ev.status === "error") items.push({ kind: "note", text: `Could not merge: ${String(ev.message ?? "")}`, error: true });
+      return null;
+    }
+    case "revert": {
+      const t = items.find((x): x is Extract<Item, { kind: "turn" }> => x.kind === "turn" && x.run === run && x.turn === ev.turn);
+      if (t) t.status = "reverted";
+      return "reverted";
+    }
+    case "limit":
+      items.push({ kind: "note", text: `Stopped at the run's ${String(ev.limit)} limit`, error: true });
+      return null;
+    case "error":
+      items.push({ kind: "note", text: String(ev.message ?? "error"), error: true });
+      return null;
+    case "done":
+      c.busy = false;
+      if (ev.status && ev.status !== "done") items.push({ kind: "note", text: `Run ${String(ev.status)}`, error: ev.status === "failed" });
+      return "done";
+    default:
+      return null;
+  }
+}
+
+function newChat(session: string, run?: AgentRun): Chat {
+  return {
+    session,
+    runs: run ? [run] : [],
+    items: [],
+    seq: new Map(),
+    turnsSeen: new Map(),
+    busy: false,
+    model: run?.model ?? "",
+    effort: run?.effort ?? "",
+    accept: run?.accept ?? "auto",
+  };
+}
+
+export class ChatPanel {
+  chats: Chat[] = [];
+  /** The chat on screen; null shows the list (and the box starts a new chat). */
+  current: Chat | null = null;
+  status: "ready" | "no-credential" | "unavailable" = "unavailable";
+  /** Settings for the next new chat. */
+  draft = { model: "", effort: "", accept: "auto" as AcceptMode };
+  private following = new Map<string, string>(); // run id -> stream id
+  private handlers = new Map<string, (ev: RunEvent) => void>();
+  private seq = 0;
+  private docId: string | null = null;
+
+  constructor(private host: ChatHost) {
+    host.td.onStream((id, ev) => this.handlers.get(id)?.(ev as RunEvent));
+  }
+
+  get td() {
+    return this.host.td;
+  }
+
+  /** The chat's latest run. */
+  last(c: Chat | null = this.current): AgentRun | null {
+    return c && c.runs.length ? c.runs[c.runs.length - 1] : null;
+  }
+  live(c: Chat | null = this.current): AgentRun | null {
+    const r = this.last(c);
+    return r && LIVE.has(r.status) ? r : null;
+  }
+
+  /** Loads the document's chats: its runs, grouped by session. */
+  async load(docId: string) {
+    if (docId !== this.docId) {
+      for (const sid of this.following.values()) this.td.unfollowRun(sid);
+      this.following.clear();
+      this.chats = [];
+      this.current = null;
+      this.docId = docId;
+    }
+    this.status = await this.td.agentStatus();
+    if (this.status === "unavailable") return this.host.render();
+    let runs: AgentRun[];
+    try {
+      runs = await this.td.runs(docId);
+    } catch (e) {
+      this.host.message(`Could not list chats: ${(e as Error).message}`, "error");
+      return;
+    }
+    if (docId !== this.docId) return;
+    const by = new Map<string, AgentRun[]>();
+    for (const r of [...runs].reverse()) (by.get(r.session) ?? by.set(r.session, []).get(r.session)!).push(r);
+    for (const [sid, rs] of by) {
+      let c = this.chats.find((x) => x.session === sid);
+      if (!c) {
+        c = newChat(sid, rs[rs.length - 1]);
+        this.chats.push(c);
+      }
+      c.runs = rs;
+      const l = rs[rs.length - 1];
+      c.accept = l.accept;
+      if (LIVE.has(l.status)) this.follow(c, l);
+    }
+    this.sort();
+    this.host.render();
+  }
+
+  private sort() {
+    const t = (c: Chat) => Date.parse(this.last(c)?.started_at ?? "") || 0;
+    this.chats.sort((a, b) => t(b) - t(a));
+  }
+
+  /** Opens a chat: replays the runs not yet seen, then follows a live one. */
+  async open(c: Chat | null) {
+    this.current = c;
+    this.host.render();
+    if (!c) return;
+    for (const r of c.runs) {
+      if (this.following.has(r.id)) continue;
+      if (c.seq.has(r.id) && !LIVE.has(r.status)) continue;
+      await this.follow(c, r);
+    }
+  }
+
+  /** Follows a run's events into its chat (replaying from the last one seen). */
+  private follow(c: Chat, r: AgentRun): Promise<void> {
+    if (this.following.has(r.id)) return Promise.resolve();
+    const sid = `run${++this.seq}`;
+    this.following.set(r.id, sid);
+    let replaying = !LIVE.has(r.status);
+    this.handlers.set(sid, (ev) => {
+      if (typeof ev.seq === "number") {
+        if (ev.seq <= (c.seq.get(r.id) ?? 0)) return;
+        c.seq.set(r.id, ev.seq);
+      }
+      const what = applyEvent(c, r.id, ev);
+      if (ev.type === "status" && typeof ev.status === "string") r.status = ev.status as AgentRun["status"];
+      if (ev.type === "usage") r.usage = ev as unknown as AgentRun["usage"];
+      // like the CLI: a run ends when Claude's turn is over and nothing waits, so it frees its
+      // slot; the chat's next message starts a new run that resumes the conversation
+      if (!replaying && ev.type === "turn_end" && ev.idle !== false && LIVE.has(r.status)) {
+        setTimeout(() => {
+          if (!c.busy && LIVE.has(r.status)) this.td.runStop(r.id).catch(() => {});
+        }, 1500);
+      }
+      if (ev.type === "done") {
+        r.status = (String(ev.status ?? "done") as AgentRun["status"]) ?? "done";
+        if (!replaying) this.ended(c, r);
+      }
+      if (!replaying && (what === "merged" || what === "reverted")) this.host.pull().catch(() => {});
+      this.scheduleRender();
+    });
+    return this.td
+      .followRun(r.id, c.seq.get(r.id) ?? 0, sid)
+      .catch((e) => this.host.message(`Claude: ${(e as Error).message}`, "error"))
+      .finally(() => {
+        replaying = false;
+        this.handlers.delete(sid);
+        this.following.delete(r.id);
+        // the stream is over: take the run's final state from the server
+        this.td
+          .run(r.id)
+          .then((u) => Object.assign(r, u))
+          .catch(() => {})
+          .finally(() => this.scheduleRender());
+      });
+  }
+
+  private pending = false;
+  private scheduleRender() {
+    if (this.pending) return;
+    this.pending = true;
+    requestAnimationFrame(() => {
+      this.pending = false;
+      this.host.render();
+    });
+  }
+
+  private ended(c: Chat, r: AgentRun) {
+    const title = this.host.doc()?.title ?? "TeX dojo";
+    const turns = c.turnsSeen.get(r.id) ?? 0;
+    const body = r.status === "done" ? `Claude finished${turns ? `: ${turns} turn${turns > 1 ? "s" : ""}` : ""}. ${firstLine(r.prompt)}` : `Claude's run ${r.status}. ${firstLine(r.prompt)}`;
+    this.td.notify(title, body);
+  }
+
+  /** Sends from the chat box: a message to a live run, else a new run in this chat (or a new chat). */
+  async send(text: string) {
+    const doc = this.host.doc();
+    if (!doc || this.status !== "ready") return;
+    const c = this.current;
+    const live = this.live(c);
+    if (c && live) {
+      try {
+        await this.td.runMessage(live.id, text);
+        return;
+      } catch {
+        /* it just ended: start the next run below */
+      }
+    }
+    const opts = c ?? this.draft;
+    const run = await this.td.startRun(doc.id, {
+      prompt: text,
+      model: opts.model || undefined,
+      effort: opts.effort || undefined,
+      accept: opts.accept,
+      session: c ? c.session : "new",
+    });
+    let chat = c;
+    if (!chat) {
+      chat = newChat(run.session, run);
+      chat.model = this.draft.model;
+      chat.effort = this.draft.effort;
+      this.chats.unshift(chat);
+      this.current = chat;
+    } else chat.runs.push(run);
+    chat.busy = true;
+    this.sort();
+    this.host.render();
+    await this.follow(chat, run);
+  }
+
+  newChat() {
+    if (this.current) this.draft = { model: this.current.model, effort: this.current.effort, accept: this.current.accept };
+    this.current = null;
+    this.host.render();
+  }
+
+  async interrupt() {
+    const r = this.live();
+    if (!r) return this.host.message("Claude isn't working in this chat");
+    await this.td.runInterrupt(r.id);
+    this.host.message("Interrupted Claude's turn");
+  }
+
+  async stop() {
+    const r = this.live();
+    if (r) await this.td.runStop(r.id);
+  }
+
+  async setModel(model: string) {
+    const c = this.current;
+    if (!c) return void (this.draft.model = model);
+    c.model = model;
+    const r = this.live(c);
+    if (r && model) await this.td.runModel(r.id, model, undefined);
+  }
+
+  async setEffort(effort: string) {
+    const c = this.current;
+    if (!c) return void (this.draft.effort = effort);
+    c.effort = effort;
+    const r = this.live(c);
+    if (r && effort) await this.td.runModel(r.id, undefined, effort);
+  }
+
+  /** Accept edits ⇄ manual. Switching to accept edits merges the turns that wait. */
+  async toggleAccept() {
+    const c = this.current;
+    const next: AcceptMode = (c?.accept ?? this.draft.accept) === "auto" ? "manual" : "auto";
+    if (!c) {
+      this.draft.accept = next;
+      this.host.render();
+      return;
+    }
+    const r = this.last(c);
+    if (r) {
+      try {
+        const u = await this.td.runAccept(r.id, next);
+        r.accept = u.accept;
+        if (next === "auto") {
+          const turns = await this.td.runTurns(r.id);
+          for (const t of turns) {
+            const it = c.items.find((x): x is Extract<Item, { kind: "turn" }> => x.kind === "turn" && x.run === r.id && x.turn === t.turn);
+            if (it) it.status = t.status;
+          }
+          if (turns.some((t) => t.status === "merged")) await this.host.pull();
+        }
+      } catch (e) {
+        this.host.message(`Could not switch: ${(e as Error).message}`, "error");
+        return;
+      }
+    }
+    c.accept = next;
+    this.host.message(next === "auto" ? "Accept edits: each turn merges into main" : "Manual: turns stay on the chat's branch for review");
+    this.host.render();
+  }
+
+  async diffTurn(t: Extract<Item, { kind: "turn" }>) {
+    const doc = this.host.doc();
+    if (!doc) return;
+    try {
+      this.host.showDiff(`Turn ${t.n}`, await this.td.diff(doc.id, `${t.commit}^`, t.commit));
+    } catch (e) {
+      this.host.message(`Diff failed: ${(e as Error).message}`, "error");
+    }
+  }
+
+  async undoTurn(t: Extract<Item, { kind: "turn" }>) {
+    try {
+      await this.td.revertTurn(t.run, t.turn);
+      t.status = "reverted";
+      this.host.message(`Undid turn ${t.n} on main`);
+      await this.host.pull();
+    } catch (e) {
+      this.host.message(`Undo failed: ${(e as Error).message}`, "error");
+    }
+    this.host.render();
+  }
+
+  async reviewChat(c: Chat) {
+    const doc = this.host.doc();
+    if (!doc) return;
+    try {
+      const s = (await this.td.sessions(doc.id)).find((x) => x.id === c.session);
+      if (s) this.host.review(s);
+    } catch (e) {
+      this.host.message(`Review failed: ${(e as Error).message}`, "error");
+    }
+  }
+
+  // -------------------------------------------------------------- rendering
+
+  /** A chat's title: the first line of its first prompt. */
+  title(c: Chat): string {
+    return firstLine(c.runs[0]?.prompt ?? "New chat");
+  }
+
+  chatState(c: Chat): { text: string; cls: string } {
+    const r = this.last(c);
+    if (!r) return { text: "new", cls: "" };
+    if (LIVE.has(r.status)) return { text: c.busy || r.status !== "running" ? (r.status === "queued" ? "queued" : "working") : "waiting for you", cls: "live" };
+    if (c.items.some((x) => x.kind === "turn" && x.status === "conflict")) return { text: "conflict, needs review", cls: "warn" };
+    if (r.status === "failed" || r.status === "limit") return { text: r.status === "limit" ? "hit a limit" : "failed", cls: "warn" };
+    return { text: r.status === "done" ? "done" : r.status, cls: "" };
+  }
+
+  renderList(): HTMLElement[] {
+    const kids: HTMLElement[] = [];
+    kids.push(h("div", { class: "muted chat-hint", text: "Type below to start a new chat. Each chat works on its own branch; ␣n starts another." }));
+    if (!this.chats.length) return kids;
+    kids.push(h("div", { class: "muted", text: "Chats" }));
+    for (const c of this.chats) {
+      const st = this.chatState(c);
+      const r = this.last(c);
+      kids.push(
+        h(
+          "button",
+          { class: "chat-row", onclick: () => this.open(c) },
+          h("span", { class: "chat-title", text: this.title(c) }),
+          h("span", { class: `chat-state ${st.cls}`, text: st.text }),
+          h("span", { class: "chat-age muted", text: r ? ago(r.ended_at ?? r.started_at) : "" }),
+        ),
+      );
+    }
+    return kids;
+  }
+
+  renderChat(c: Chat): HTMLElement[] {
+    const kids: HTMLElement[] = [];
+    if (c.accept === "manual") kids.push(h("div", { class: "notice", text: "Manual: Claude's turns stay on this chat's branch. Look at a turn's diff or PDF, then switch to accept edits (␣a) to merge them." }));
+    for (const it of c.items) kids.push(this.renderItem(c, it));
+    const r = this.last(c);
+    if (c.busy) kids.push(h("div", { class: "chat-working muted", text: "Claude is working… ⌘. interrupts" }));
+    else if (r && !LIVE.has(r.status) && r.usage?.calls) kids.push(h("div", { class: "muted chat-usage", text: `${r.usage.calls} calls · ${fmtTokens(r.usage.input_tokens + r.usage.cache_write_tokens + r.usage.output_tokens)} tokens · ≈$${r.usage.cost_usd.toFixed(2)} at API prices` }));
+    return kids;
+  }
+
+  private renderItem(c: Chat, it: Item): HTMLElement {
+    switch (it.kind) {
+      case "user":
+        return h("div", { class: "msg-user", text: it.text });
+      case "text":
+        return h("div", { class: "msg-agent", text: it.text });
+      case "note":
+        return h("div", { class: "msg-note" + (it.error ? " error" : ""), text: it.text });
+      case "tool": {
+        const el = h(
+          "div",
+          { class: "msg-tool" + (it.open ? " open" : "") + (it.error ? " error" : "") },
+          h("button", { class: "tool-line", onclick: () => ((it.open = !it.open), this.host.render()) }, h("span", { class: "tool-name", text: it.name }), " ", h("span", { text: it.summary }), it.result === undefined ? h("span", { class: "muted", text: " …" }) : null),
+        );
+        if (it.open) {
+          const input = it.name === "Bash" ? String((it.input as { command?: string })?.command ?? "") : JSON.stringify(it.input, null, 2);
+          el.append(h("pre", { class: "tool-in", text: input }));
+          if (it.result !== undefined) el.append(h("pre", { class: "tool-out", text: it.result.length > 6000 ? it.result.slice(0, 6000) + "\n…" : it.result }));
+        }
+        return el;
+      }
+      case "turn": {
+        const label = { merged: "merged into main", branch: c.accept === "manual" ? "on the chat's branch" : "on the branch", conflict: "conflicts with main", reverted: "undone", deferred: "merging after the turn" }[it.status];
+        const build = it.build ? ` · build ${it.build}` : " · building…";
+        return h(
+          "div",
+          { class: "turn-card " + it.status },
+          h("div", { class: "turn-head" }, h("span", { class: "title", text: `Turn ${it.n}` }), h("span", { class: "muted", text: ` ${label}${build}` })),
+          it.paths?.length ? h("div", { class: "muted", text: `In ${it.paths.join(", ")}` }) : null,
+          h(
+            "div",
+            { class: "row" },
+            h("button", { class: "btn small", onclick: () => this.diffTurn(it), text: "Diff" }),
+            it.build === "ok" ? h("button", { class: "btn small", onclick: () => this.host.showTurnPdf(it.commit, `Turn ${it.n} of “${this.title(c)}”`), text: "PDF" }) : null,
+            it.status === "merged" ? h("button", { class: "btn small", onclick: () => this.undoTurn(it), text: "Undo turn" }) : null,
+            it.status === "conflict" ? h("button", { class: "btn small primary", onclick: () => this.reviewChat(c), text: "Review" }) : null,
+          ),
+        );
+      }
+    }
+  }
+
+  /** The panel header: back to the list, model, effort, accept switch. */
+  renderHead(): HTMLElement {
+    const c = this.current;
+    const opts = c ?? this.draft;
+    const sel = (values: { id: string; label: string }[], cur: string, on: (v: string) => void, title: string) =>
+      h(
+        "select",
+        { class: "chat-select", title, onchange: (e: Event) => on((e.target as HTMLSelectElement).value) },
+        ...values.map((v) => {
+          const o = h("option", { value: v.id, text: v.label });
+          if (v.id === cur) o.setAttribute("selected", "");
+          return o;
+        }),
+      );
+    const models = MODELS.some((m) => m.id === opts.model) ? MODELS : [...MODELS, { id: opts.model, label: opts.model }];
+    return h(
+      "div",
+      { class: "chat-head" },
+      c ? h("button", { class: "btn small", title: "All chats", onclick: () => this.open(null), text: "‹ Chats" }) : h("span", { class: "muted", text: "New chat" }),
+      c ? h("span", { class: "chat-head-title", title: this.title(c), text: this.title(c) }) : h("span", { class: "grow" }),
+      h(
+        "div",
+        { class: "chat-opts" },
+        sel(models, opts.model, (v) => this.setModel(v).catch((e) => this.host.message(e.message, "error")), "Model"),
+        sel(
+          EFFORTS.map((e) => ({ id: e, label: e ? `${e} effort` : "Default effort" })),
+          opts.effort,
+          (v) => this.setEffort(v).catch((e) => this.host.message(e.message, "error")),
+          "Effort",
+        ),
+        h("button", { class: "btn small accept" + (opts.accept === "auto" ? " on" : ""), title: "␣a switches", onclick: () => this.toggleAccept(), text: opts.accept === "auto" ? "Accept edits" : "Manual" }),
+      ),
+    );
+  }
+}
+
+export function firstLine(s: string, max = 80): string {
+  const l = (s.split("\n").find((x) => x.trim()) ?? "").trim();
+  return l.length > max ? l.slice(0, max - 1) + "…" : l;
+}
+
+function fmtTokens(n: number): string {
+  return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);
+}
+
+function ago(iso: string): string {
+  const t = Date.parse(iso);
+  if (!t) return "";
+  const s = (Date.now() - t) / 1000;
+  if (s < 45) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min`;
+  if (s < 86400) return `${Math.round(s / 3600)} h`;
+  return new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
