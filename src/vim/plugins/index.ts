@@ -4,6 +4,7 @@ import { installEasymotion } from "./easymotion.js";
 import { installLatexObjects } from "./latex.js";
 import { installSneak } from "./sneak.js";
 import { installSurround } from "./surround.js";
+import { installMacKeys } from "../mac.js";
 
 export { installCommentary, installEasymotion, installLatexObjects, installSneak, installSurround };
 
@@ -14,4 +15,5 @@ export function installPlugins(e: VimEngine, o: { commentstring?: string } = {})
   installSurround(e);
   installSneak(e);
   installEasymotion(e);
+  installMacKeys(e);
 }
