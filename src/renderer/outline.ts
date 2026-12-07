@@ -247,27 +247,55 @@ export class OutlinePanel {
     const { text, binary } = this.host.files();
     const cur = this.host.currentFile();
     const all = [...text.map((p) => ({ p, text: true })), ...binary.map((p) => ({ p, text: false }))].filter((f) => !f.p.startsWith(".texdojo/")).sort((a, b) => a.p.localeCompare(b.p));
-    // a flat list shown as a tree: folders once, files indented under them
+    // a flat list shown as a tree: folders once, with a triangle that folds them, files under them
     const rows: HTMLElement[] = [];
     const dirs = new Set<string>();
+    const hidden = (parts: string[], upTo: number) => {
+      for (let i = 1; i <= upTo; i++) if (this.collapsed.has(parts.slice(0, i).join("/"))) return true;
+      return false;
+    };
+    const pad = (depth: number) => `padding-left:${8 + depth * 14}px`;
     for (const f of all) {
       const parts = f.p.split("/");
       for (let i = 1; i < parts.length; i++) {
         const d = parts.slice(0, i).join("/");
-        if (!dirs.has(d)) {
-          dirs.add(d);
-          rows.push(h("div", { class: "ol-file dir", style: `padding-left:${12 + (i - 1) * 14}px`, text: parts[i - 1] + "/" }));
-        }
+        if (dirs.has(d)) continue;
+        dirs.add(d);
+        if (hidden(parts, i - 1)) continue;
+        const open = !this.collapsed.has(d);
+        rows.push(
+          h(
+            "button",
+            {
+              class: "ol-file dir" + (open ? " open" : ""),
+              style: pad(i - 1),
+              tabindex: "-1",
+              "aria-expanded": String(open),
+              title: open ? "Collapse" : "Expand",
+              onclick: () => {
+                if (open) this.collapsed.add(d);
+                else this.collapsed.delete(d);
+                this.renderFiles();
+              },
+            },
+            h("span", { class: "twisty", "aria-hidden": "true" }),
+            parts[i - 1],
+          ),
+        );
       }
+      if (hidden(parts, parts.length - 1)) continue;
       const name = parts[parts.length - 1];
       rows.push(
         f.text
-          ? h("button", { class: "ol-file" + (f.p === cur ? " cur" : ""), style: `padding-left:${12 + (parts.length - 1) * 14}px`, onclick: () => this.host.openFile(f.p), tabindex: "-1", draggable: "true", title: "Drag out to save a copy", ondragstart: (e: DragEvent) => this.drag(e, f.p) }, name, this.host.isDirty(f.p) ? h("span", { class: "mod", text: " ●" }) : null)
-          : h("div", { class: "ol-file bin", style: `padding-left:${12 + (parts.length - 1) * 14}px`, text: name, draggable: "true", title: "Drag out to save a copy", ondragstart: (e: DragEvent) => this.drag(e, f.p) }),
+          ? h("button", { class: "ol-file" + (f.p === cur ? " cur" : ""), style: pad(parts.length - 1 + 1), onclick: () => this.host.openFile(f.p), tabindex: "-1", draggable: "true", title: "Drag out to save a copy", ondragstart: (e: DragEvent) => this.drag(e, f.p) }, name, this.host.isDirty(f.p) ? h("span", { class: "mod", text: " ●" }) : null)
+          : h("div", { class: "ol-file bin", style: pad(parts.length - 1 + 1), text: name, draggable: "true", title: "Drag out to save a copy", ondragstart: (e: DragEvent) => this.drag(e, f.p) }),
       );
     }
     this.filesEl.replaceChildren(h("div", { class: "ol-files-head" }, h("span", { text: "Files" }), h("span", { class: "muted small", text: "drag out to save · ␣f find" })), h("div", { class: "ol-files-list" }, ...rows));
   }
+
+  /** Folders folded shut in the file list; kept while the app runs. */
+  private collapsed = new Set<string>();
 
   private move(d: number) {
     this.sel = Math.max(0, Math.min(this.shown.length - 1, this.sel + d));

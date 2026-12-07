@@ -29,7 +29,7 @@ and LaTeX text objects (`ie`/`ae` environments, `ic`/`ac` commands, `i$`/`a$` ma
 | `␣d`, ⌘O | All documents, full screen (`j`/`k`, Enter, `/`, `n` new, `d` duplicate, `A` archive) |
 | ⌘N, `:New` | New document |
 | `/`, `?`, ⌘F | Find and replace tab: Tab to the replace field, Enter replaces one, ⌘Enter all, Esc cancels |
-| `␣f` / `␣o` | Files / outline panel (sections, figures, tables, labels with their pages) |
+| `␣f` / `␣o`, click the current file's tab | Files / outline panel (sections, figures, tables, labels with their pages) |
 | `␣m` | Comment on the line or the visual selection (saved in `.texdojo/comments.json` with `:w`) |
 | `]t` `[t`, `␣C` | Next and previous comment, comments panel |
 | `gj` `gk`, `g0` `g$` | Move by display line on wrapped lines |
@@ -43,7 +43,7 @@ and LaTeX text objects (`ie`/`ae` environments, `ic`/`ac` commands, `i$`/`a$` ma
 | `␣p`, `⌃w l` / `⌃w h`, Esc | Focus the PDF / back to the source |
 | `]q` `[q`, `␣q` | Next and previous problem, problems list |
 | `␣l`, `␣h` | Build log, history |
-| `␣c`, ⌘J | Claude panel |
+| `␣c`, ⌘J | Claude panel; Esc, `⌃w h` or a click in the text returns to the editor with the panel open, `⌃w a` goes back to it |
 | `␣t`, ⌘⇧T | Paper or terminal theme |
 
 In the PDF: `j` `k`, `⌃d` `⌃u`, `J` `K` by page, `gg` `G`, `+` `-` `0` zoom.
