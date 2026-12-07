@@ -28,6 +28,7 @@ and LaTeX text objects (`ie`/`ae` environments, `ic`/`ac` commands, `i$`/`a$` ma
 | `␣w`, ⌘⇧H, click TeX dojo | Welcome screen (Esc goes back to the editor) |
 | `␣d`, ⌘O | All documents, full screen (`j`/`k`, Enter, `/`, `n` new, `d` duplicate, `A` archive) |
 | ⌘N, `:New` | New document |
+| ⌘⇧N, `f` on the welcome screen, `F` in All documents | New document from a local folder: copies its source files (not build output or hidden files) and picks the main file |
 | `/`, `?`, ⌘F | Find and replace tab: Tab to the replace field, Enter replaces one, ⌘Enter all, Esc cancels |
 | `␣f` / `␣o`, click the current file's tab | Files / outline panel (sections, figures, tables, labels with their pages) |
 | `␣m` | Comment on the line or the visual selection (saved in `.texdojo/comments.json` with `:w`) |

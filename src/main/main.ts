@@ -8,6 +8,7 @@ import { gunzipSync } from "node:zlib";
 import type { AcceptMode, BuildOutputs, Connection, OpenedDocument, Prefs, RunEvent, StartRun, StreamEvent } from "../shared/types.js";
 import { Api } from "./api.js";
 import { writeZip } from "./zip.js";
+import { scanFolder, type FolderScan } from "./folder.js";
 import type { TarEntry } from "./tar.js";
 import { scan, Volumes } from "./volumes.js";
 
@@ -191,6 +192,32 @@ async function exportDoc(id: string, what: "pdf" | "zip" | "folder", overrides: 
   return root;
 }
 
+// ------------------------------------------------------------------ new document from a folder
+
+async function pickFolder(): Promise<FolderScan | null> {
+  const r = await dialog.showOpenDialog(win!, { title: "Start a Document from a Folder", message: "Pick the folder that holds the .tex files. Build output and hidden files are left out.", defaultPath: homedir(), buttonLabel: "Use This Folder", properties: ["openDirectory"] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  return scanFolder(r.filePaths[0]);
+}
+
+/**
+ * Makes an empty document, then uploads the folder's files as its first commit (removing
+ * whatever the empty template had) and points the document at the chosen main file.
+ */
+async function createFromFolder(req: { title: string; slug?: string; engine?: string }, dir: string, main: string | null) {
+  const a = need();
+  const scan = scanFolder(dir); // again: the folder may have changed since the form read it
+  if (!scan.files.length) throw new Error("That folder has no files to copy");
+  const doc = await a.createDocument({ ...req, template: "empty" });
+  const { commit, entries } = await a.archive(doc.id);
+  const files = scan.files.map((f) => ({ path: f.path, data: readFileSync(join(dir, f.path)) }));
+  const keep = new Set(files.map((f) => f.path));
+  const del = entries.map((e) => e.path).filter((p) => !keep.has(p) && !p.startsWith(".texdojo/"));
+  await a.putFiles(doc.id, commit ?? doc.head ?? "", files, del, `Copy of the local folder ${basename(dir)}`);
+  if (main && main !== doc.main) await a.updateDocument(doc.id, { main });
+  return a.document(doc.id);
+}
+
 // ------------------------------------------------------------------ drag out
 
 /** A 32×32 page with a folded corner, for the drag image. */
@@ -369,6 +396,8 @@ function setupIpc() {
     writeFileSync(prefsFile(), JSON.stringify(next, null, 2));
     return next;
   });
+  handle("pickFolder", () => pickFolder());
+  handle("createFromFolder", (req: { title: string; slug?: string; engine?: string }, dir: string, main: string | null) => createFromFolder(req, dir, main));
   handle("exportDoc", (id: string, what: "pdf" | "zip" | "folder", overrides?: Record<string, string>) => exportDoc(id, what, overrides));
   ipcMain.on("dragOut", (e, id: string, paths: string[], texts: Record<string, string>) => dragOut(e, id, paths, texts));
   ipcMain.on("clipboardRead", (e) => (e.returnValue = clipboard.readText()));
@@ -387,6 +416,7 @@ function menu() {
         { label: "Home", accelerator: "CmdOrCtrl+Shift+H", click: send("home") },
         { label: "All Documents", accelerator: "CmdOrCtrl+O", click: send("documents") },
         { label: "New Document…", accelerator: "CmdOrCtrl+N", click: send("new") },
+        { label: "New Document from Folder…", accelerator: "CmdOrCtrl+Shift+N", click: send("new-folder") },
         { label: "Find and Replace", accelerator: "CmdOrCtrl+F", click: send("find") },
         { label: "Save and Build", accelerator: "CmdOrCtrl+S", click: send("save") },
         { label: "Pull from Server", accelerator: "CmdOrCtrl+Shift+P", click: send("pull") },

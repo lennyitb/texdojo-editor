@@ -2,7 +2,7 @@
 // documents browser (nav, table, preview), plus the new-document form. Laid out after the
 // Welcome and All documents mockups.
 
-import type { Bridge, DocumentInfo, Session } from "../shared/types.js";
+import type { Bridge, DocumentInfo, FolderScan, Session } from "../shared/types.js";
 import { renderThumb } from "./pdf.js";
 
 export interface HomeHost {
@@ -124,6 +124,7 @@ export class Home {
     const lastDoc = last ? this.docs.find((d) => d.slug === last || d.id === last) : undefined;
     const actions: [string, string, string, () => void][] = [
       ["n", "New document", "", () => this.newDocument()],
+      ["f", "New from a folder", "copy .tex files from this Mac", () => this.newDocument(undefined, true)],
       ["a", "All documents", `${this.docs.length}`, () => this.show("documents")],
     ];
     if (lastDoc) actions.unshift(["r", `Resume ${lastDoc.title}`, ago(lastDoc.updated_at), () => this.host.open(lastDoc.id)]);
@@ -332,6 +333,7 @@ export class Home {
           h("span", { class: "muted", text: `${list.length} document${list.length === 1 ? "" : "s"}` }),
           h("div", { class: "grow" }),
           search,
+          h("button", { class: "btn big", onclick: () => this.newDocument(undefined, true) }, "From a folder…", h("span", { class: "mono kbd", text: "F" })),
           h("button", { class: "btn primary big", onclick: () => this.newDocument() }, "New document", h("span", { class: "mono kbd", text: "n" })),
         ),
         h("div", { class: "doc-row head" }, ...["Title", "Tags", "Last edit", "By", "Build", "Agent", ""].map((t) => h("span", { text: t }))),
@@ -478,7 +480,7 @@ export class Home {
   }
 
   /** The new-document form, optionally duplicating a document. */
-  newDocument(from?: DocumentInfo) {
+  newDocument(from?: DocumentInfo, fromFolder = false) {
     if (!this.visible) this.show(this.view);
     this.closeForm();
     const title = h("input", { value: from ? `${from.title} (copy)` : "", placeholder: "Lab 10: Resonance", spellcheck: "false" }) as HTMLInputElement;
@@ -488,11 +490,52 @@ export class Home {
       {},
       h("option", { value: "article", text: "Article (the server's starter)" }),
       h("option", { value: "empty", text: "Empty" }),
+      h("option", { value: "folder", text: "A folder on this Mac…" }),
       ...this.docs.map((d) => h("option", { value: d.slug, text: `Copy of ${d.title}` })),
     ) as HTMLSelectElement;
     if (from) template.value = from.slug;
     const engine = h("select", {}, ...["lualatex", "pdflatex", "xelatex"].map((e) => h("option", { value: e, text: engineName(e) }))) as HTMLSelectElement;
     const err = h("div", { class: "error" });
+    // a local folder to copy, picked when "Files from a folder" is chosen
+    let folder: FolderScan | null = null;
+    const folderInfo = h("div", { class: "folder-info", hidden: true });
+    const mainSel = h("select", {}) as HTMLSelectElement;
+    const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+    const showFolder = () => {
+      if (!folder) {
+        folderInfo.hidden = true;
+        return;
+      }
+      const f = folder;
+      mainSel.replaceChildren(...(f.mains.length ? f.mains : f.files.filter((x) => x.path.endsWith(".tex")).map((x) => x.path)).map((m) => h("option", { value: m, text: m })));
+      const skipped = f.skipped.length ? ` · ${f.skipped.length} left out (${[...new Set(f.skipped.map((x) => x.why))].join(", ")})` : "";
+      folderInfo.replaceChildren(
+        h("div", { class: "folder-path mono", text: f.dir.replace(/^\/Users\/[^/]+/, "~") }),
+        h("div", { class: "muted small", text: `${f.files.length} file${f.files.length === 1 ? "" : "s"}, ${kb(f.bytes)}. Build output and hidden files stay behind${skipped}.` }),
+        mainSel.options.length ? h("label", {}, "Main file", mainSel) : h("div", { class: "error", text: "No .tex file in that folder." }),
+        h("button", { class: "link small", type: "button", text: "Pick another folder", onclick: () => pick() }),
+      );
+      folderInfo.hidden = false;
+    };
+    const pick = async () => {
+      const f = await this.host.td.pickFolder().catch((x) => {
+        err.textContent = `Could not read the folder: ${(x as Error).message}`;
+        return null;
+      });
+      if (f) {
+        folder = f;
+        if (!title.value.trim()) title.value = f.dir.split("/").pop() ?? "";
+        if (f.engine) engine.value = f.engine;
+      } else if (!folder) template.value = "article";
+      showFolder();
+    };
+    template.addEventListener("change", () => {
+      if (template.value === "folder") pick();
+      else {
+        folder = null;
+        showFolder();
+      }
+    });
     const submit = h("button", { class: "btn primary big", type: "submit", text: "Create and open" }) as HTMLButtonElement;
     const form = h(
       "form",
@@ -501,6 +544,7 @@ export class Home {
       h("label", {}, "Title", title),
       h("label", {}, "Slug", slug, h("span", { class: "muted small", text: "Also the SSH user name. Letters, digits and dashes." })),
       h("div", { class: "row2" }, h("label", {}, "Start from", template), h("label", {}, "Engine", engine)),
+      folderInfo,
       err,
       h("div", { class: "row-end" }, h("button", { class: "btn big", type: "button", text: "Cancel", onclick: () => this.closeForm() }), submit),
     ) as HTMLFormElement;
@@ -522,12 +566,17 @@ export class Home {
       submit.textContent = "Creating…";
       err.textContent = "";
       try {
-        const d = await this.host.td.createDocument({ title: t, slug: s || undefined, template: template.value, engine: engine.value });
+        if (template.value === "folder" && !folder) throw new Error("Pick a folder first");
+        const d =
+          template.value === "folder" && folder
+            ? await this.host.td.createFromFolder({ title: t, slug: s || undefined, engine: engine.value }, folder.dir, mainSel.value || null)
+            : await this.host.td.createDocument({ title: t, slug: s || undefined, template: template.value, engine: engine.value });
         this.closeForm();
         this.host.message(`Created ${d.title} (${d.slug})`);
         await this.host.open(d.id);
       } catch (x) {
-        err.textContent = `The server said: ${(x as Error).message}`;
+        const m = (x as Error).message.replace(/^Error invoking remote method '\w+': (Error: )?/, "");
+        err.textContent = m === "Pick a folder first" ? m : `The server said: ${m}`;
         submit.disabled = false;
         submit.textContent = "Create and open";
       }
@@ -544,6 +593,10 @@ export class Home {
     this.el.appendChild(this.form);
     title.focus();
     title.select();
+    if (fromFolder) {
+      template.value = "folder";
+      pick();
+    }
   }
 
   private closeForm() {
@@ -565,6 +618,7 @@ export class Home {
       else if (this.host.hasDocument()) this.host.backToEditor();
       else handled = false;
     } else if (k === "n") this.newDocument();
+    else if (k === "F" || (k === "f" && this.view === "welcome")) this.newDocument(undefined, true);
     else if (this.view === "welcome") {
       const recent = this.docs.slice(0, 6);
       if (/^[1-6]$/.test(k) && recent[Number(k) - 1]) this.host.open(recent[Number(k) - 1].id);
