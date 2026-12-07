@@ -169,7 +169,7 @@ export class Home {
           "div",
           { class: "recent-head" },
           h("h2", { text: "Recent" }),
-          h("span", { class: "muted", text: "1–6 to open · h/j/k/l to move" }),
+          h("span", { class: "muted", text: "1–6 to open · h/j/k/l to move · . more" }),
           h("button", { class: "link", text: "All documents →", onclick: () => this.show("documents") }),
         ),
         recent.length
@@ -180,7 +180,26 @@ export class Home {
                 h(
                   "button",
                   { class: "recent-card" + (i === this.recentSel ? " sel" : ""), onclick: () => this.host.open(d.id) },
-                  h("div", { class: "thumb" }, this.thumb(d, 220), h("span", { class: "card-key", text: String(i + 1) })),
+                  h(
+                    "div",
+                    { class: "thumb" },
+                    this.thumb(d, 220),
+                    h("span", { class: "card-key", text: String(i + 1) }),
+                    h("span", {
+                      class: "card-menu",
+                      role: "button",
+                      title: "More (.)",
+                      "aria-label": `More for ${d.title}`,
+                      text: "⋯",
+                      onclick: (e: MouseEvent) => {
+                        e.stopPropagation();
+                        const at = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                        this.recentSel = i;
+                        this.render();
+                        this.openMenu(d, at);
+                      },
+                    }),
+                  ),
                   h(
                     "div",
                     { class: "card-body" },
@@ -278,9 +297,11 @@ export class Home {
           text: "⋯",
           onclick: (e: MouseEvent) => {
             e.stopPropagation();
+            // measure before render() replaces the row (a detached element measures 0,0)
+            const at = (e.currentTarget as HTMLElement).getBoundingClientRect();
             this.sel = i;
             this.render();
-            this.openMenu(d, e.currentTarget as HTMLElement);
+            this.openMenu(d, at);
           },
           ondblclick: (e: MouseEvent) => e.stopPropagation(),
         }),
@@ -346,7 +367,7 @@ export class Home {
         h("button", { class: "btn primary big grow", text: "Open  ⏎", onclick: () => this.host.open(d.id) }),
         h("button", { class: "btn big", text: "Duplicate", onclick: () => this.newDocument(d) }),
         h("button", { class: "btn big", text: d.archived ? "Restore" : "Archive", onclick: () => this.archive(d) }),
-        h("button", { class: "btn big more", title: "More (.)", "aria-label": "More", text: "⋯", onclick: (e: MouseEvent) => this.openMenu(d, e.currentTarget as HTMLElement) }),
+        h("button", { class: "btn big more", title: "More (.)", "aria-label": "More", text: "⋯", onclick: (e: MouseEvent) => this.openMenu(d, (e.currentTarget as HTMLElement).getBoundingClientRect()) }),
       ),
     );
   }
@@ -387,7 +408,7 @@ export class Home {
   private menu: HTMLElement | null = null;
 
   /** The ⋯ menu of a document: open, duplicate, archive and export. Keys work in it too. */
-  openMenu(d: DocumentInfo, anchor: HTMLElement) {
+  openMenu(d: DocumentInfo, r: DOMRect) {
     this.closeMenu();
     const items: ([string, string, () => void] | null)[] = [
       ["Open", "⏎", () => this.host.open(d.id)],
@@ -426,10 +447,11 @@ export class Home {
       else return;
       e.preventDefault();
     });
-    const r = anchor.getBoundingClientRect();
-    m.style.top = `${Math.min(r.bottom + 4, window.innerHeight - 250)}px`;
     m.style.left = `${Math.max(8, Math.min(r.right - 230, window.innerWidth - 240))}px`;
     document.body.appendChild(m);
+    // below the ⋯, or above it when it would run off the bottom
+    const hgt = m.offsetHeight;
+    m.style.top = `${r.bottom + 4 + hgt > window.innerHeight - 8 ? Math.max(8, r.top - 4 - hgt) : r.bottom + 4}px`;
     this.menu = m;
     focus();
     const away = (e: MouseEvent) => {
@@ -556,6 +578,10 @@ export class Home {
       else if (k === "j" || k === "ArrowDown") this.moveRecent(3);
       else if (k === "k" || k === "ArrowUp") this.moveRecent(-3);
       else if (k === "Enter" && recent[this.recentSel]) this.host.open(recent[this.recentSel].id);
+      else if (k === "." && recent[this.recentSel]) {
+        const b = this.el.querySelector<HTMLElement>(".recent-card.sel .card-menu");
+        if (b) this.openMenu(recent[this.recentSel], b.getBoundingClientRect());
+      }
       else handled = false;
     } else {
       const list = this.filtered();
@@ -570,7 +596,7 @@ export class Home {
       else if (k === "A" && cur) this.archive(cur);
       else if (k === "." && cur) {
         const row = this.el.querySelector<HTMLElement>(".doc-row.sel .row-menu");
-        if (row) this.openMenu(cur, row);
+        if (row) this.openMenu(cur, row.getBoundingClientRect());
       }
       else handled = false;
     }
