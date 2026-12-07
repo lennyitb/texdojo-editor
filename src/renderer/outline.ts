@@ -19,6 +19,8 @@ export interface OutlineHost {
   cursorLine(): number;
   isDirty(path: string): boolean;
   pageOf(file: string, line: number): number | null;
+  /** Drags a document file out of the window, to Finder or another app. */
+  dragOut(path: string): void;
   jump(file: string, line: number): void;
   openFile(path: string): void;
   close(): void;
@@ -195,6 +197,11 @@ export class OutlinePanel {
     this.el.hidden = true;
   }
 
+  private drag(e: DragEvent, path: string) {
+    e.preventDefault();
+    this.host.dragOut(path);
+  }
+
   refresh() {
     const main = this.host.main();
     this.entries = main ? buildOutline(main, (p) => this.host.textOf(p)) : [];
@@ -255,11 +262,11 @@ export class OutlinePanel {
       const name = parts[parts.length - 1];
       rows.push(
         f.text
-          ? h("button", { class: "ol-file" + (f.p === cur ? " cur" : ""), style: `padding-left:${12 + (parts.length - 1) * 14}px`, onclick: () => this.host.openFile(f.p), tabindex: "-1" }, name, this.host.isDirty(f.p) ? h("span", { class: "mod", text: " ●" }) : null)
-          : h("div", { class: "ol-file bin", style: `padding-left:${12 + (parts.length - 1) * 14}px`, text: name }),
+          ? h("button", { class: "ol-file" + (f.p === cur ? " cur" : ""), style: `padding-left:${12 + (parts.length - 1) * 14}px`, onclick: () => this.host.openFile(f.p), tabindex: "-1", draggable: "true", title: "Drag out to save a copy", ondragstart: (e: DragEvent) => this.drag(e, f.p) }, name, this.host.isDirty(f.p) ? h("span", { class: "mod", text: " ●" }) : null)
+          : h("div", { class: "ol-file bin", style: `padding-left:${12 + (parts.length - 1) * 14}px`, text: name, draggable: "true", title: "Drag out to save a copy", ondragstart: (e: DragEvent) => this.drag(e, f.p) }),
       );
     }
-    this.filesEl.replaceChildren(h("div", { class: "ol-files-head" }, h("span", { text: "Files" }), h("span", { class: "muted small", text: "␣f fuzzy find" })), h("div", { class: "ol-files-list" }, ...rows));
+    this.filesEl.replaceChildren(h("div", { class: "ol-files-head" }, h("span", { text: "Files" }), h("span", { class: "muted small", text: "drag out to save · ␣f find" })), h("div", { class: "ol-files-list" }, ...rows));
   }
 
   private move(d: number) {

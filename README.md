@@ -33,6 +33,9 @@ and LaTeX text objects (`ie`/`ae` environments, `ic`/`ac` commands, `i$`/`a$` ma
 | `␣m` | Comment on the line or the visual selection (saved in `.texdojo/comments.json` with `:w`) |
 | `]t` `[t`, `␣C` | Next and previous comment, comments panel |
 | `gj` `gk`, `g0` `g$` | Move by display line on wrapped lines |
+| ⌘⇧E, File › Export, `:Export pdf\|zip\|folder` | Save the PDF, or the source as a zip or a folder, to your disk |
+| `.` or ⋯ in All documents | Document menu: open, duplicate, archive, export |
+| Drag a file tab or a file in the `␣o` panel | Drops a copy in Finder or another app |
 | Mouse drag | Visual selection; double click a word, triple click a line, shift click extends |
 | `␣j` | Show the cursor's word in the PDF |
 | double-click or ⌘-click in the PDF | Jump to the source word |

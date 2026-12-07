@@ -110,6 +110,7 @@ async function boot() {
     message: (t, k) => message(t, k),
     serverLabel: () => serverLabel,
     lastDocument: () => S.prefs.lastDocument,
+    exportDoc: (d, what) => exportDoc(what, d),
   });
   search = new SearchTab(
     $("panes"),
@@ -133,6 +134,7 @@ async function boot() {
       return !!f && f.editor.text !== f.saved;
     },
     pageOf: (file, line) => pdf.pageOf(file, line),
+    dragOut: (p) => dragOut(p),
     jump: (file, line) => {
       closeOutline();
       openFile(file).then(() => S.current?.editor.goto(line, S.current.editor.vim.doc.firstNonBlank(line), true));
@@ -160,6 +162,38 @@ async function boot() {
 }
 
 let serverLabel = "";
+
+// ------------------------------------------------------------------ export and drag out
+
+/** The editor's unsaved text, so exports and drags carry what the editor shows. */
+function unsavedTexts(): Record<string, string> {
+  const t: Record<string, string> = {};
+  for (const f of dirtyFiles()) t[f.path] = f.editor.text;
+  return t;
+}
+
+/** Exports the document picked in the documents view, else the open one. */
+async function exportDoc(what: "pdf" | "zip" | "folder", d?: DocumentInfo | null) {
+  const doc = d ?? home.selected() ?? S.doc;
+  if (!doc) return message("Open or select a document to export", "error");
+  const mine = doc.id === S.doc?.id;
+  const label = what === "pdf" ? "PDF" : "source";
+  try {
+    message(`Exporting the ${label} of ${doc.title}…`);
+    const path = await td.exportDoc(doc.id, what, mine && what !== "pdf" ? unsavedTexts() : undefined);
+    if (!path) return message("Export cancelled");
+    const note = mine && what === "pdf" && hasUnsaved() ? " (the last build: unsaved edits are not in it)" : "";
+    message(`Saved the ${label} to ${path.replace(/^\/Users\/[^/]+/, "~")}${note}`);
+  } catch (e) {
+    message(`Export failed: ${(e as Error).message}`, "error");
+  }
+}
+
+function dragOut(path: string) {
+  if (!S.doc) return;
+  const f = S.files.get(path);
+  td.dragOut(S.doc.id, [path], f ? { [path]: f.editor.text } : S.texts[path] !== undefined ? { [path]: S.texts[path] } : {});
+}
 
 function showHome(view: "welcome" | "documents") {
   if (search.open) search.close(false);
@@ -467,6 +501,15 @@ function exCommand(cmd: string, args: string, _bang: boolean): boolean {
     case "Documents":
       showDocuments();
       return true;
+    case "Export": {
+      const what = (args.trim() || "pdf").toLowerCase();
+      if (what !== "pdf" && what !== "zip" && what !== "folder") {
+        message("Usage: :Export pdf | zip | folder", "error");
+        return true;
+      }
+      exportDoc(what);
+      return true;
+    }
     case "Home":
     case "Welcome":
       showHome("welcome");
@@ -1196,7 +1239,7 @@ function renderTabs() {
   tabs.replaceChildren(
     ...list.map((p) => {
       const f = S.files.get(p)!;
-      return h("button", { class: "file-tab" + (f === S.current ? " active" : ""), onclick: () => openFile(p) }, p, f.editor.text !== f.saved ? h("span", { class: "mod", text: " ●" }) : null);
+      return h("button", { class: "file-tab" + (f === S.current ? " active" : ""), onclick: () => openFile(p), draggable: "true", title: "Drag out to save a copy", ondragstart: (e: DragEvent) => (e.preventDefault(), dragOut(p)) }, p, f.editor.text !== f.saved ? h("span", { class: "mod", text: " ●" }) : null);
     }),
   );
 }
@@ -1379,6 +1422,7 @@ function wireUi() {
   window.texdojoCommands.on((cmd) => {
     if (cmd === "documents") showDocuments();
     else if (cmd === "home") showHome("welcome");
+    else if (cmd.startsWith("export-")) exportDoc(cmd.slice(7) as "pdf" | "zip" | "folder");
     else if (cmd === "new") home.newDocument();
     else if (cmd === "find") {
       if (S.current && !home.visible) search.show(S.current.editor, true);
