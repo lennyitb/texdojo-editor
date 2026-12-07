@@ -150,8 +150,15 @@ function setupIpc() {
     }
     return c;
   });
-  handle("listDocuments", (q?: string) => need().listDocuments(q));
-  handle("createDocument", (title: string, template?: string) => need().createDocument(title, template));
+  handle("listDocuments", (q?: string, archived?: boolean) => need().listDocuments(q, archived));
+  handle("createDocument", (req: { title: string; slug?: string; template?: string; engine?: string }) => need().createDocument(req));
+  handle("updateDocument", (id: string, patch: Record<string, unknown>) => need().updateDocument(id, patch));
+  handle("thumbnail", async (id: string) => {
+    const b = await need().pdf(id);
+    return b ? new Uint8Array(b) : null;
+  });
+  handle("allSessions", (status?: string) => need().allSessions(status));
+  handle("whoami", async () => (api ? api.whoami().catch(() => null) : null));
   handle("open", openDoc);
   handle("pull", openDoc);
   handle("save", save);
@@ -203,7 +210,10 @@ function menu() {
     {
       label: "File",
       submenu: [
-        { label: "Documents…", accelerator: "CmdOrCtrl+O", click: send("documents") },
+        { label: "Home", accelerator: "CmdOrCtrl+Shift+H", click: send("home") },
+        { label: "All Documents", accelerator: "CmdOrCtrl+O", click: send("documents") },
+        { label: "New Document…", accelerator: "CmdOrCtrl+N", click: send("new") },
+        { label: "Find and Replace", accelerator: "CmdOrCtrl+F", click: send("find") },
         { label: "Save and Build", accelerator: "CmdOrCtrl+S", click: send("save") },
         { label: "Pull from Server", accelerator: "CmdOrCtrl+Shift+P", click: send("pull") },
         { type: "separator" },

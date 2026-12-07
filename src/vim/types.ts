@@ -34,6 +34,11 @@ export interface VimHost {
   /** Messages for the status line. */
   message?(text: string, kind?: "info" | "error"): void;
 
+  /** Moves one screen (wrapped) line for gj/gk, keeping the screen column; null at the edge. */
+  moveDisplayLine?(p: Pos, dir: 1 | -1): Pos | null;
+  /** Start or end of the screen line that holds p, for g0 and g$. */
+  displayLineEdge?(p: Pos, end: boolean): Pos;
+
   /** Jump-label UI for easymotion and sneak labels. */
   showLabels?(labels: { pos: Pos; label: string }[], dim: { from: number; to: number } | null): void;
   clearLabels?(): void;

@@ -4,7 +4,7 @@
 // registers and undo: undo groups are built from CodeMirror ChangeSets between the engine's
 // checkpoints, so CodeMirror's own history is not used.
 
-import { ChangeSet, EditorState, StateEffect, StateField, Text, type Extension } from "@codemirror/state";
+import { ChangeSet, EditorSelection, EditorState, StateEffect, StateField, Text, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, GutterMarker, WidgetType, drawSelection, gutter, type DecorationSet, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { StreamLanguage, syntaxHighlighting, HighlightStyle, bracketMatching } from "@codemirror/language";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
@@ -22,6 +22,10 @@ export interface EditorCallbacks {
   onChange(): void;
   /** Cursor moved (for forward sync and latching). */
   onCursor(): void;
+  /** Every text change, with the document before it, for moving comment anchors. */
+  onEdit?(changes: ChangeSet, before: Text): void;
+  /** "/" and "?" in normal and visual mode: the app's search form. Return true when shown. */
+  openSearch?(forward: boolean): boolean;
   clipboardRead(): string;
   clipboardWrite(text: string): void;
 }
@@ -123,6 +127,9 @@ export class SourceEditor implements VimHost {
   /** Error and warning lines from the last build, 0-based, for the gutter marks. */
   diagnostics: { line: number; kind: "error" | "warning"; text: string }[] = [];
   flash: { line: number; until: number } | null = null;
+  /** Commented line ranges, 0-based inclusive, for the margin marks. */
+  comments: { from: number; to: number; active: boolean }[] = [];
+  showCommentBg = false;
 
   constructor(
     parent: HTMLElement,
@@ -148,17 +155,7 @@ export class SourceEditor implements VimHost {
           EditorView.domEventHandlers({
             keydown: (e) => self.onKey(e),
             paste: (e) => self.onPaste(e),
-            mousedown: (e, view) => {
-              const p = view.posAtCoords({ x: e.clientX, y: e.clientY });
-              if (p == null) return false;
-              self.vim.cursor = self.toPos(p);
-              if (self.vim.mode.startsWith("visual")) self.vim.feed("<Esc>");
-              self.vim.curswant = self.vim.cursor.ch;
-              self.render();
-              view.focus();
-              e.preventDefault();
-              return true;
-            },
+            mousedown: (e, view) => self.onMouseDown(e, view),
             beforeinput: (e) => {
               e.preventDefault();
               return true;
@@ -174,8 +171,16 @@ export class SourceEditor implements VimHost {
         ],
       }),
     });
+    const sd = this.view.scrollDOM;
+    sd.addEventListener("wheel", () => (this.inputAt = performance.now()), { passive: true });
+    sd.addEventListener("pointerdown", () => (this.inputAt = performance.now()));
+    sd.addEventListener("scroll", () => {
+      if (performance.now() - this.inputAt < 400 && !this.keyDriven) this.keepCursorVisible();
+    });
     this.vim = new VimEngine(this, { leader: " ", shiftwidth: 2, expandtab: true, tabstop: 8 });
     installPlugins(this.vim);
+    // "/" and "?" open the search tab when the app has one (d/pat and friends stay vim's)
+    for (const [k, fwd] of [["/", true], ["?", false]] as const) this.vim.defineAction(k, () => void this.cb.openSearch?.(fwd));
     this.vim.events.onChange = () => this.render();
     this.applyVimrc(vimrc);
   }
@@ -200,6 +205,7 @@ export class SourceEditor implements VimHost {
     this.applying = true;
     this.view.dispatch({ changes });
     this.applying = false;
+    this.cb.onEdit?.(changes, before);
     this.cb.onChange();
   }
   checkpoint() {
@@ -215,9 +221,11 @@ export class SourceEditor implements VimHost {
     if (!g) return null;
     const inv = g.changes.invert(g.before);
     const line = this.firstChangedLine(inv);
+    const before = this.view.state.doc;
     this.applying = true;
     this.view.dispatch({ changes: inv });
     this.applying = false;
+    this.cb.onEdit?.(inv, before);
     this.redoStack.push(g);
     this.cb.onChange();
     return line;
@@ -227,9 +235,11 @@ export class SourceEditor implements VimHost {
     const g = this.redoStack.pop();
     if (!g) return null;
     const line = this.firstChangedLine(g.changes);
+    const before = this.view.state.doc;
     this.applying = true;
     this.view.dispatch({ changes: g.changes });
     this.applying = false;
+    this.cb.onEdit?.(g.changes, before);
     this.undoStack.push(g);
     this.cb.onChange();
     return line;
@@ -250,10 +260,39 @@ export class SourceEditor implements VimHost {
   }
   visibleLines() {
     const v = this.view;
-    const top = v.lineBlockAtHeight(Math.max(0, v.scrollDOM.scrollTop - v.documentTop + v.scrollDOM.getBoundingClientRect().top));
-    const bottom = v.lineBlockAtHeight(v.scrollDOM.scrollTop + v.scrollDOM.clientHeight - v.documentPadding.top - 2);
+    const y0 = v.scrollDOM.getBoundingClientRect().top - v.documentTop;
     const d = v.state.doc;
-    return { top: d.lineAt(top.from).number - 1, bottom: d.lineAt(bottom.from).number - 1 };
+    const topB = v.lineBlockAtHeight(Math.max(0, y0 + 1));
+    const botB = v.lineBlockAtHeight(Math.max(0, y0 + v.scrollDOM.clientHeight - 2));
+    let top = d.lineAt(topB.from).number - 1;
+    let bottom = d.lineAt(botB.from).number - 1;
+    // only lines that are fully shown
+    if (topB.top < y0 - 1 && top < bottom) top++;
+    if (botB.bottom > y0 + v.scrollDOM.clientHeight + 1 && bottom > top) bottom--;
+    return { top, bottom };
+  }
+  moveDisplayLine(p: Pos, dir: 1 | -1): Pos | null {
+    const v = this.view;
+    const off = this.toOffset(p);
+    const goal = this.displayGoal && this.displayGoal.at === off ? this.displayGoal.x : undefined;
+    let range = EditorSelection.cursor(off, 1, undefined, goal);
+    if (goal === undefined) {
+      const c = v.coordsAtPos(off, 1);
+      if (c) range = EditorSelection.cursor(off, 1, undefined, c.left - v.contentDOM.getBoundingClientRect().left);
+    }
+    const next = v.moveVertically(range, dir > 0);
+    if (next.head === off) return null;
+    this.displayGoal = { at: next.head, x: next.goalColumn ?? range.goalColumn ?? 0 };
+    return this.toPos(next.head);
+  }
+  private displayGoal: { at: number; x: number } | null = null;
+  displayLineEdge(p: Pos, end: boolean): Pos {
+    const off = this.toOffset(p);
+    const r = this.view.moveToLineBoundary(EditorSelection.cursor(off, 1), end, true);
+    let head = r.head;
+    // the end of a wrapped screen line is the start of the next one: step back onto it
+    if (end && head > off && head < this.view.state.doc.lineAt(off).to) head--;
+    return this.toPos(head);
   }
   scrollTo(line: number, where: "top" | "center" | "bottom") {
     const pos = this.view.state.doc.line(Math.min(this.lineCount(), line + 1)).from;
@@ -325,6 +364,24 @@ export class SourceEditor implements VimHost {
   // ------------------------------------------------------------------ input
 
   private mapTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Last wheel, pointer or key input: scrolls soon after it are the user's. */
+  inputAt = 0;
+  private keyDriven = false;
+  userDriven() {
+    return performance.now() - this.inputAt < 400;
+  }
+
+  /** Scrolls so that a (fractional, 1-based) line sits `frac` of the way down the view. */
+  scrollLineTo(line: number, frac = 0.3) {
+    const v = this.view;
+    const d = v.state.doc;
+    const n = Math.max(1, Math.min(d.lines, Math.floor(line)));
+    const b = v.lineBlockAt(d.line(n).from);
+    const sd = v.scrollDOM;
+    const docOff = v.documentTop - sd.getBoundingClientRect().top + sd.scrollTop;
+    const y = b.top + (line - n) * b.height + docOff;
+    sd.scrollTop = y - sd.clientHeight * frac;
+  }
 
   private onKey(e: KeyboardEvent): boolean {
     if (e.isComposing) return false;
@@ -334,9 +391,72 @@ export class SourceEditor implements VimHost {
     e.preventDefault();
     e.stopPropagation();
     if (this.mapTimer) clearTimeout(this.mapTimer);
+    this.inputAt = performance.now();
+    this.keyDriven = true;
     this.vim.handleKey(k);
+    requestAnimationFrame(() => (this.keyDriven = false));
     if (this.vim.hasPendingMapping) this.mapTimer = setTimeout(() => this.vim.flushMapping(), 1000);
     return true;
+  }
+
+  private onMouseDown(e: MouseEvent, view: EditorView): boolean {
+    if (e.button !== 0) return false;
+    const at = view.posAtCoords({ x: e.clientX, y: e.clientY });
+    if (at == null) return false;
+    e.preventDefault();
+    view.focus();
+    const v = this.vim;
+    const p = this.toPos(at);
+    if (v.mode === "insert" || v.mode === "replace") v.feed("<Esc>");
+    if (e.shiftKey && !v.mode.startsWith("visual")) {
+      v.anchor = { ...v.cursor };
+      v.mode = "visual";
+    } else if (e.detail === 2 || e.detail >= 3) {
+      if (v.mode.startsWith("visual")) v.feed("<Esc>");
+      v.cursor = v.doc.clip(p);
+      v.feed(e.detail === 2 ? "viw" : "V");
+      this.render();
+      return true;
+    } else if (v.mode.startsWith("visual")) v.feed("<Esc>");
+    const start = v.doc.clip(p);
+    if (!e.shiftKey) v.cursor = start;
+    v.curswant = v.cursor.ch;
+    this.render();
+    // drag: visual mode from the press to the pointer
+    const move = (ev: MouseEvent) => {
+      const q = view.posAtCoords({ x: ev.clientX, y: ev.clientY });
+      if (q == null) return;
+      const pos = this.toPos(q);
+      if (!v.mode.startsWith("visual")) {
+        if (pos.line === start.line && pos.ch === start.ch) return;
+        v.anchor = { ...start };
+        v.mode = "visual";
+      }
+      // the character under the pointer is included, like vim's mouse selection
+      const back = pos.line === v.anchor.line ? pos.ch > v.anchor.ch : pos.line > v.anchor.line;
+      v.cursor = v.doc.clip({ line: pos.line, ch: back && pos.ch > 0 ? pos.ch - 1 : pos.ch });
+      v.curswant = v.cursor.ch;
+      this.render();
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+    return true;
+  }
+
+  /** After the user scrolls with the wheel, keep the cursor on screen (vim moves it too). */
+  keepCursorVisible() {
+    const v = this.vim;
+    if (v.mode === "insert" || v.mode === "replace" || v.cmdline) return;
+    const { top, bottom } = this.visibleLines();
+    const l = v.cursor.line;
+    if (l >= top && l <= bottom) return;
+    const line = l < top ? top : bottom;
+    v.cursor = v.doc.clip({ line, ch: Math.min(v.curswant, v.doc.maxCol(line)) });
+    this.render("none");
   }
 
   private onPaste(e: ClipboardEvent): boolean {
@@ -379,11 +499,18 @@ export class SourceEditor implements VimHost {
     return { line: l.number - 1, ch: off - l.from };
   }
 
-  render(scroll: "nearest" | "center" = "nearest") {
+  private lastHead = -1;
+  private lastDocLen = -1;
+  render(scroll: "nearest" | "center" | "none" = "nearest") {
     const v = this.vim;
     const head = this.toOffset(v.cursor);
     this.applying = true;
-    const effects: StateEffect<unknown>[] = [EditorView.scrollIntoView(head, { y: scroll, yMargin: 40 })];
+    const effects: StateEffect<unknown>[] = [];
+    // scroll only when the cursor or the text moved; otherwise a wheel scroll would snap back
+    const moved = head !== this.lastHead || this.view.state.doc.length !== this.lastDocLen;
+    if (scroll === "center" || (scroll === "nearest" && moved)) effects.push(EditorView.scrollIntoView(head, { y: scroll, yMargin: 40 }));
+    this.lastHead = head;
+    this.lastDocLen = this.view.state.doc.length;
     if (v.cursor.line !== this.numberedLine) {
       this.numberedLine = v.cursor.line;
       effects.push(cursorLine.of(v.cursor.line));
@@ -411,6 +538,13 @@ export class SourceEditor implements VimHost {
       if (g.line < 0 || g.line >= d.lines) continue;
       const l = d.line(g.line + 1);
       add(l.from, l.from, Decoration.line({ class: g.kind === "error" ? "cm-diag-error" : "cm-diag-warning", attributes: { title: g.text } }));
+    }
+    for (const c of this.comments) {
+      for (let n = c.from; n <= c.to && n < d.lines; n++) {
+        if (n < 0) continue;
+        const l = d.line(n + 1);
+        add(l.from, l.from, Decoration.line({ class: "cm-comment" + (c.active ? " active" : "") + (this.showCommentBg ? " bg" : "") }));
+      }
     }
     if (this.flash && this.flash.until > Date.now() && this.flash.line < d.lines) {
       const l = d.line(this.flash.line + 1);

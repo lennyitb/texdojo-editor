@@ -1,0 +1,536 @@
+// Full-window views: the welcome screen (recent documents, what is waiting on you) and the
+// documents browser (nav, table, preview), plus the new-document form. Laid out after the
+// Welcome and All documents mockups.
+
+import type { Bridge, DocumentInfo, Session } from "../shared/types.js";
+import { renderThumb } from "./pdf.js";
+
+export interface HomeHost {
+  td: Bridge;
+  open(id: string): Promise<void>;
+  /** True when a document is open behind the home view. */
+  hasDocument(): boolean;
+  backToEditor(): void;
+  message(text: string, kind?: "info" | "error"): void;
+  serverLabel(): string;
+  lastDocument(): string | null;
+}
+
+type View = "welcome" | "documents";
+type Filter = { kind: "all" | "recent" | "agent" | "archived" } | { kind: "tag"; tag: string };
+
+const h = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: (Node | string | null | undefined | false)[]) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v as EventListener);
+    else if (k === "class") el.className = String(v);
+    else if (k === "text") el.textContent = String(v);
+    else el.setAttribute(k, String(v));
+  }
+  for (const c of kids) if (c !== null && c !== undefined && c !== false) el.append(c);
+  return el;
+};
+
+export class Home {
+  readonly el: HTMLElement;
+  view: View = "welcome";
+  visible = false;
+  private docs: DocumentInfo[] = [];
+  private archived: DocumentInfo[] = [];
+  private review: Session[] = [];
+  private active: Session[] = [];
+  private filter: Filter = { kind: "all" };
+  private query = "";
+  private sel = 0;
+  private recentSel = 0;
+  private thumbs = new Map<string, Promise<HTMLCanvasElement | null>>();
+  private form: HTMLElement | null = null;
+
+  constructor(
+    parent: HTMLElement,
+    private host: HomeHost,
+  ) {
+    this.el = h("section", { id: "home", hidden: true, tabindex: "-1" });
+    parent.appendChild(this.el);
+    this.el.addEventListener("keydown", (e) => this.onKey(e));
+  }
+
+  async show(view: View) {
+    this.view = view;
+    this.visible = true;
+    this.el.hidden = false;
+    document.body.classList.add("home");
+    this.render();
+    this.el.focus();
+    await this.load();
+    this.render();
+  }
+
+  hide() {
+    this.visible = false;
+    this.el.hidden = true;
+    this.closeForm();
+    document.body.classList.remove("home");
+  }
+
+  private async load() {
+    const td = this.host.td;
+    const [docs, archived, review, active] = await Promise.all([
+      td.listDocuments().catch((e) => {
+        this.host.message(`Could not list documents: ${e.message}`, "error");
+        return [] as DocumentInfo[];
+      }),
+      td.listDocuments(undefined, true).catch(() => [] as DocumentInfo[]),
+      td.allSessions("review").catch(() => [] as Session[]),
+      td.allSessions("active").catch(() => [] as Session[]),
+    ]);
+    const byTime = (a: DocumentInfo, b: DocumentInfo) => (a.updated_at < b.updated_at ? 1 : -1);
+    this.docs = docs.filter((d) => !d.archived).sort(byTime);
+    this.archived = archived.filter((d) => d.archived).sort(byTime);
+    this.review = review;
+    this.active = active;
+  }
+
+  // ------------------------------------------------------------------ rendering
+
+  render() {
+    if (!this.visible) return;
+    const top = h(
+      "header",
+      { class: "home-bar" },
+      h("div", { class: "traffic-space" }),
+      h("button", { class: "home-brand", text: "TeX dojo", onclick: () => this.show("welcome") }),
+      this.view === "documents" ? h("span", { class: "muted", text: "All documents" }) : null,
+      h("div", { class: "grow drag" }),
+      this.host.hasDocument() ? h("button", { class: "btn small", text: "Back to editor  ⎋", onclick: () => this.host.backToEditor() }) : null,
+      h("span", { class: "conn" }, h("span", { class: "dot ok" }), this.host.serverLabel()),
+    );
+    const body = this.view === "welcome" ? this.welcome() : this.documents();
+    this.el.replaceChildren(top, body);
+    if (this.form) this.el.appendChild(this.form);
+  }
+
+  private welcome(): HTMLElement {
+    const last = this.host.lastDocument();
+    const lastDoc = last ? this.docs.find((d) => d.slug === last || d.id === last) : undefined;
+    const actions: [string, string, string, () => void][] = [
+      ["n", "New document", "", () => this.newDocument()],
+      ["a", "All documents", `${this.docs.length}`, () => this.show("documents")],
+    ];
+    if (lastDoc) actions.unshift(["r", `Resume ${lastDoc.title}`, ago(lastDoc.updated_at), () => this.host.open(lastDoc.id)]);
+    const waiting: HTMLElement[] = [];
+    for (const s of this.review) {
+      const d = this.docs.find((x) => x.id === s.document || x.slug === s.slug);
+      waiting.push(
+        h(
+          "button",
+          { class: "wait accent", onclick: () => d && this.host.open(d.id) },
+          h("div", { class: "wait-title", text: `${s.identity} finished work on ${d?.title ?? s.slug}` }),
+          h("div", { class: "muted small", text: `Ready for review · ${s.branch} · ${ago(s.last_active_at)}` }),
+        ),
+      );
+    }
+    for (const s of this.active) {
+      const d = this.docs.find((x) => x.id === s.document || x.slug === s.slug);
+      waiting.push(h("button", { class: "wait", onclick: () => d && this.host.open(d.id) }, h("div", { class: "wait-title", text: `${s.identity} is working on ${d?.title ?? s.slug}` }), h("div", { class: "muted small", text: `${s.branch} · ${ago(s.last_active_at)}` })));
+    }
+    for (const d of this.docs.filter((x) => x.last_build && x.last_build.status !== "ok" && x.last_build.status !== "running").slice(0, 3)) {
+      waiting.push(h("button", { class: "wait", onclick: () => this.host.open(d.id) }, h("div", { class: "wait-title bad", text: `${d.title} failed to build` }), h("div", { class: "muted small", text: `${d.last_build!.status} · ${ago(d.last_build!.started_at)}` })));
+    }
+    const recent = this.docs.slice(0, 6);
+    this.recentSel = Math.min(this.recentSel, Math.max(0, recent.length - 1));
+    return h(
+      "div",
+      { class: "welcome" },
+      h(
+        "div",
+        { class: "welcome-left" },
+        h("div", {}, h("h1", { class: "welcome-title", text: "TeX dojo" }), h("div", { class: "muted", text: `Connected to ${this.host.serverLabel()} · ${this.docs.length} document${this.docs.length === 1 ? "" : "s"}` })),
+        h(
+          "div",
+          { class: "actions" },
+          ...actions.map(([k, label, note, run]) => h("button", { class: "action", onclick: run }, h("span", { class: "key", text: k }), h("span", { class: "action-label", text: label }), h("span", { class: "muted small", text: note }))),
+        ),
+        h("div", { class: "waiting" }, h("div", { class: "section-title", text: "Waiting on you" }), ...(waiting.length ? waiting : [h("div", { class: "muted", text: "Nothing right now." })])),
+      ),
+      h(
+        "div",
+        { class: "welcome-right" },
+        h(
+          "div",
+          { class: "recent-head" },
+          h("h2", { text: "Recent" }),
+          h("span", { class: "muted", text: "1–6 to open · h/j/k/l to move" }),
+          h("button", { class: "link", text: "All documents →", onclick: () => this.show("documents") }),
+        ),
+        recent.length
+          ? h(
+              "div",
+              { class: "recent-grid" },
+              ...recent.map((d, i) =>
+                h(
+                  "button",
+                  { class: "recent-card" + (i === this.recentSel ? " sel" : ""), onclick: () => this.host.open(d.id) },
+                  h("div", { class: "thumb" }, this.thumb(d, 220), h("span", { class: "card-key", text: String(i + 1) })),
+                  h(
+                    "div",
+                    { class: "card-body" },
+                    h("div", { class: "card-title", text: d.title }),
+                    h("div", { class: "muted small", text: `${ago(d.updated_at)}${d.last_editor ? " by " + d.last_editor : ""}` }),
+                    buildBadge(d),
+                  ),
+                ),
+              ),
+            )
+          : h("div", { class: "muted", text: "No documents yet. Press n to make one." }),
+      ),
+    );
+  }
+
+  private filtered(): DocumentInfo[] {
+    const f = this.filter;
+    let list = f.kind === "archived" ? this.archived : this.docs;
+    if (f.kind === "recent") list = list.slice(0, 8);
+    if (f.kind === "agent") list = list.filter((d) => this.sessionsOf(d).length || (d.last_editor && /claude|agent/i.test(d.last_editor)));
+    if (f.kind === "tag") list = list.filter((d) => d.tags.includes(f.tag));
+    const q = this.query.trim().toLowerCase();
+    if (q) list = list.filter((d) => d.title.toLowerCase().includes(q) || d.slug.toLowerCase().includes(q) || d.tags.some((t) => t.toLowerCase().includes(q)));
+    return list;
+  }
+
+  private sessionsOf(d: DocumentInfo) {
+    return [...this.review, ...this.active].filter((s) => s.document === d.id || s.slug === d.slug);
+  }
+
+  private documents(): HTMLElement {
+    const tags = [...new Set(this.docs.flatMap((d) => d.tags))].sort();
+    const navItem = (f: Filter, label: string, count: number) => {
+      const on = f.kind === this.filter.kind && (f.kind !== "tag" || (this.filter.kind === "tag" && this.filter.tag === f.tag));
+      return h(
+        "button",
+        {
+          class: "nav-item" + (on ? " on" : ""),
+          onclick: () => {
+            this.filter = f;
+            this.sel = 0;
+            this.render();
+          },
+        },
+        h("span", { text: label }),
+        h("span", { class: "muted small", text: String(count) }),
+      );
+    };
+    const list = this.filtered();
+    this.sel = Math.min(this.sel, Math.max(0, list.length - 1));
+    const cur = list[this.sel];
+    const heading = { all: "All documents", recent: "Recent", agent: "Agent activity", archived: "Archived", tag: this.filter.kind === "tag" ? this.filter.tag : "" }[this.filter.kind];
+
+    const search = h("input", { class: "doc-search", placeholder: "/ search titles, slugs and tags", value: this.query, spellcheck: "false" }) as HTMLInputElement;
+    search.addEventListener("input", () => {
+      this.query = search.value;
+      this.sel = 0;
+      const pos = search.selectionStart;
+      this.render();
+      const again = this.el.querySelector<HTMLInputElement>(".doc-search");
+      again?.focus();
+      again?.setSelectionRange(pos, pos);
+    });
+    search.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" || e.key === "Enter" || e.key === "ArrowDown") {
+        e.preventDefault();
+        e.stopPropagation();
+        this.el.focus();
+        if (e.key === "Enter" && cur) this.host.open(cur.id);
+      }
+    });
+
+    const rows = list.map((d, i) =>
+      h(
+        "button",
+        {
+          class: "doc-row" + (i === this.sel ? " sel" : ""),
+          onclick: () => {
+            this.sel = i;
+            this.render();
+          },
+          ondblclick: () => this.host.open(d.id),
+        },
+        h("span", { class: "doc-title" }, h("span", { class: "t", text: d.title }), h("span", { class: "s mono", text: d.slug })),
+        h("span", { class: "tags" }, ...d.tags.map((t) => h("span", { class: "chip-tag", text: t }))),
+        h("span", { class: "muted", text: ago(d.updated_at) }),
+        h("span", { text: d.last_editor ?? "—" }),
+        buildBadge(d),
+        h("span", { class: "muted", text: this.sessionsOf(d).map((s) => (s.status === "review" ? "Review ready" : "Working")).join(", ") || "—" }),
+      ),
+    );
+
+    return h(
+      "div",
+      { class: "docs" },
+      h(
+        "nav",
+        { class: "docs-nav" },
+        navItem({ kind: "all" }, "All documents", this.docs.length),
+        navItem({ kind: "recent" }, "Recent", Math.min(8, this.docs.length)),
+        navItem({ kind: "agent" }, "Agent activity", this.docs.filter((d) => this.sessionsOf(d).length).length),
+        tags.length ? h("div", { class: "nav-head", text: "Tags" }) : null,
+        ...tags.map((t) => navItem({ kind: "tag", tag: t }, t, this.docs.filter((d) => d.tags.includes(t)).length)),
+        h("div", { class: "nav-head", text: "Other" }),
+        navItem({ kind: "archived" }, "Archived", this.archived.length),
+      ),
+      h(
+        "div",
+        { class: "docs-main" },
+        h(
+          "div",
+          { class: "docs-head" },
+          h("h1", { text: heading }),
+          h("span", { class: "muted", text: `${list.length} document${list.length === 1 ? "" : "s"}` }),
+          h("div", { class: "grow" }),
+          search,
+          h("button", { class: "btn primary big", onclick: () => this.newDocument() }, "New document", h("span", { class: "mono kbd", text: "n" })),
+        ),
+        h("div", { class: "doc-row head" }, ...["Title", "Tags", "Last edit", "By", "Build", "Agent"].map((t) => h("span", { text: t }))),
+        h("div", { class: "doc-rows" }, ...(rows.length ? rows : [h("div", { class: "muted empty-row", text: this.query ? "No document matches." : "Nothing here yet." })])),
+        h("div", { class: "docs-foot mono", text: "j/k move · ⏎ open · / search · n new · d duplicate · A archive or restore · ⎋ back" }),
+      ),
+      cur ? this.preview(cur) : h("aside", { class: "docs-preview" }),
+    );
+  }
+
+  private preview(d: DocumentInfo): HTMLElement {
+    const sess = this.sessionsOf(d);
+    const row = (k: string, v: string) => [h("span", { class: "muted", text: k }), h("span", { text: v })];
+    return h(
+      "aside",
+      { class: "docs-preview" },
+      h("div", { class: "pv-thumb" }, this.thumb(d, 200)),
+      h("div", {}, h("div", { class: "pv-title", text: d.title }), h("div", { class: "muted", text: `${ago(d.updated_at)}${d.last_editor ? " by " + d.last_editor : ""}` })),
+      h(
+        "div",
+        { class: "pv-grid" },
+        ...row("Engine", `${engineName(d.engine)} · ${d.main}`),
+        ...row("Head", d.head ? d.head.slice(0, 7) : "—"),
+        ...row("Last build", d.last_build ? `${d.last_build.status} · ${ago(d.last_build.started_at)}` : "never"),
+        ...row("Packages", d.packages.length ? d.packages.map((p) => p.replace(/^\w+:/, "")).join(", ") : "none extra"),
+        ...row("Shell escape", shellEscape(d.shell_escape)),
+        ...row("Agents", sess.length ? sess.map((s) => `${s.identity}: ${s.status}`).join(", ") : "none working"),
+      ),
+      d.ssh ? h("div", { class: "pv-ssh mono", text: d.ssh }) : null,
+      h(
+        "div",
+        { class: "pv-actions" },
+        h("button", { class: "btn primary big grow", text: "Open  ⏎", onclick: () => this.host.open(d.id) }),
+        h("button", { class: "btn big", text: "Duplicate", onclick: () => this.newDocument(d) }),
+        h("button", { class: "btn big", text: d.archived ? "Restore" : "Archive", onclick: () => this.archive(d) }),
+      ),
+    );
+  }
+
+  private thumb(d: DocumentInfo, width: number): HTMLElement {
+    const box = h("div", { class: "thumb-page", style: `width:${width}px` });
+    if (!d.last_good_build && !d.last_build) {
+      box.classList.add("blank");
+      box.append(h("span", { class: "muted small", text: "Not built yet" }));
+      return box;
+    }
+    let p = this.thumbs.get(d.id);
+    if (!p) {
+      p = this.host.td
+        .thumbnail(d.id)
+        .then((b) => (b ? renderThumb(b, 240) : null))
+        .catch(() => null);
+      this.thumbs.set(d.id, p);
+    }
+    p.then((c) => {
+      if (!c) {
+        box.classList.add("blank");
+        box.append(h("span", { class: "muted small", text: "No PDF kept" }));
+        return;
+      }
+      const copy = document.createElement("canvas");
+      copy.width = c.width;
+      copy.height = c.height;
+      copy.getContext("2d")!.drawImage(c, 0, 0);
+      copy.style.width = "100%";
+      box.append(copy);
+    });
+    return box;
+  }
+
+  // ------------------------------------------------------------------ actions
+
+  private async archive(d: DocumentInfo) {
+    try {
+      await this.host.td.updateDocument(d.id, { archived: !d.archived });
+      this.host.message(d.archived ? `Restored ${d.title}` : `Archived ${d.title}`);
+      await this.load();
+      this.render();
+    } catch (e) {
+      this.host.message(`Could not change ${d.title}: ${(e as Error).message}`, "error");
+    }
+  }
+
+  /** The new-document form, optionally duplicating a document. */
+  newDocument(from?: DocumentInfo) {
+    if (!this.visible) this.show(this.view);
+    this.closeForm();
+    const title = h("input", { value: from ? `${from.title} (copy)` : "", placeholder: "Lab 10: Resonance", spellcheck: "false" }) as HTMLInputElement;
+    const slug = h("input", { placeholder: "made from the title", spellcheck: "false", class: "mono" }) as HTMLInputElement;
+    const template = h(
+      "select",
+      {},
+      h("option", { value: "article", text: "Article (the server's starter)" }),
+      h("option", { value: "empty", text: "Empty" }),
+      ...this.docs.map((d) => h("option", { value: d.slug, text: `Copy of ${d.title}` })),
+    ) as HTMLSelectElement;
+    if (from) template.value = from.slug;
+    const engine = h("select", {}, ...["lualatex", "pdflatex", "xelatex"].map((e) => h("option", { value: e, text: engineName(e) }))) as HTMLSelectElement;
+    const err = h("div", { class: "error" });
+    const submit = h("button", { class: "btn primary big", type: "submit", text: "Create and open" }) as HTMLButtonElement;
+    const form = h(
+      "form",
+      { class: "new-doc" },
+      h("h2", { text: from ? "Duplicate document" : "New document" }),
+      h("label", {}, "Title", title),
+      h("label", {}, "Slug", slug, h("span", { class: "muted small", text: "Also the SSH user name. Letters, digits and dashes." })),
+      h("div", { class: "row2" }, h("label", {}, "Start from", template), h("label", {}, "Engine", engine)),
+      err,
+      h("div", { class: "row-end" }, h("button", { class: "btn big", type: "button", text: "Cancel", onclick: () => this.closeForm() }), submit),
+    ) as HTMLFormElement;
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const t = title.value.trim();
+      if (!t) {
+        err.textContent = "A title is needed.";
+        title.focus();
+        return;
+      }
+      const s = slug.value.trim();
+      if (s && !/^[a-z0-9][a-z0-9-]*$/.test(s)) {
+        err.textContent = "The slug takes lower-case letters, digits and dashes.";
+        slug.focus();
+        return;
+      }
+      submit.disabled = true;
+      submit.textContent = "Creating…";
+      err.textContent = "";
+      try {
+        const d = await this.host.td.createDocument({ title: t, slug: s || undefined, template: template.value, engine: engine.value });
+        this.closeForm();
+        this.host.message(`Created ${d.title} (${d.slug})`);
+        await this.host.open(d.id);
+      } catch (x) {
+        err.textContent = `The server said: ${(x as Error).message}`;
+        submit.disabled = false;
+        submit.textContent = "Create and open";
+      }
+    });
+    form.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        this.closeForm();
+      }
+      e.stopPropagation();
+    });
+    this.form = h("div", { class: "modal" }, form);
+    this.el.appendChild(this.form);
+    title.focus();
+    title.select();
+  }
+
+  private closeForm() {
+    this.form?.remove();
+    this.form = null;
+    if (this.visible) this.el.focus();
+  }
+
+  // ------------------------------------------------------------------ keys
+
+  private onKey(e: KeyboardEvent) {
+    if (this.form || e.metaKey) return;
+    const t = e.target as HTMLElement;
+    if (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA") return;
+    const k = e.key;
+    let handled = true;
+    if (k === "Escape") {
+      if (this.view === "documents" && !this.host.hasDocument()) this.show("welcome");
+      else if (this.host.hasDocument()) this.host.backToEditor();
+      else handled = false;
+    } else if (k === "n") this.newDocument();
+    else if (this.view === "welcome") {
+      const recent = this.docs.slice(0, 6);
+      if (/^[1-6]$/.test(k) && recent[Number(k) - 1]) this.host.open(recent[Number(k) - 1].id);
+      else if (k === "a") this.show("documents");
+      else if (k === "r") {
+        const last = this.host.lastDocument();
+        const d = last ? this.docs.find((x) => x.slug === last || x.id === last) : undefined;
+        if (d) this.host.open(d.id);
+      } else if (k === "l" || k === "ArrowRight") this.moveRecent(1);
+      else if (k === "h" || k === "ArrowLeft") this.moveRecent(-1);
+      else if (k === "j" || k === "ArrowDown") this.moveRecent(3);
+      else if (k === "k" || k === "ArrowUp") this.moveRecent(-3);
+      else if (k === "Enter" && recent[this.recentSel]) this.host.open(recent[this.recentSel].id);
+      else handled = false;
+    } else {
+      const list = this.filtered();
+      const cur = list[this.sel];
+      if (k === "j" || k === "ArrowDown") this.moveSel(1);
+      else if (k === "k" || k === "ArrowUp") this.moveSel(-1);
+      else if (k === "G") this.moveSel(1e6);
+      else if (k === "g") this.moveSel(-1e6);
+      else if (k === "Enter" && cur) this.host.open(cur.id);
+      else if (k === "/") this.el.querySelector<HTMLInputElement>(".doc-search")?.focus();
+      else if (k === "d" && cur) this.newDocument(cur);
+      else if (k === "A" && cur) this.archive(cur);
+      else handled = false;
+    }
+    if (handled) e.preventDefault();
+  }
+
+  private moveSel(d: number) {
+    const n = this.filtered().length;
+    this.sel = Math.max(0, Math.min(n - 1, this.sel + d));
+    this.render();
+    this.el.querySelector(".doc-row.sel")?.scrollIntoView({ block: "nearest" });
+  }
+
+  private moveRecent(d: number) {
+    const n = Math.min(6, this.docs.length);
+    this.recentSel = Math.max(0, Math.min(n - 1, this.recentSel + d));
+    this.render();
+  }
+}
+
+function buildBadge(d: DocumentInfo): HTMLElement {
+  const st = d.last_build?.status;
+  const label = !st ? "Not built" : st === "ok" ? "Ok" : st === "running" ? "Building" : st === "timeout" ? "Timed out" : "Failed";
+  const cls = !st ? "none" : st === "ok" ? "ok" : st === "running" ? "run" : "bad";
+  return h("span", { class: `build ${cls}` }, h("span", { class: "bdot" }), label);
+}
+
+function engineName(e: string) {
+  return ({ lualatex: "LuaLaTeX", pdflatex: "pdfLaTeX", xelatex: "XeLaTeX" } as Record<string, string>)[e] ?? e;
+}
+
+export function ago(iso: string): string {
+  const t = Date.parse(iso);
+  if (!t) return "";
+  const s = (Date.now() - t) / 1000;
+  if (s < 45) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  if (s < 86400 * 2) return "yesterday";
+  return new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function shellEscape(v: unknown): string {
+  if (typeof v === "string") return v;
+  if (v && typeof v === "object") {
+    const o = v as { requested?: boolean; approved?: boolean };
+    return o.approved ? "on" : o.requested ? "requested, not approved" : "off";
+  }
+  return v ? "on" : "off";
+}

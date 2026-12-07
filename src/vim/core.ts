@@ -67,11 +67,26 @@ function motions(e: VimEngine) {
   e.defineMotion("<Down>", vert(1));
   e.defineMotion("<C-j>", vert(1));
   e.defineMotion("<C-n>", vert(1));
-  e.defineMotion("gj", vert(1));
+  // gj/gk: screen lines when the host wraps, else the same as j/k
+  const dvert = (dir: 1 | -1) => (c: MotionCtx): MotionResult | null => {
+    if (!e.host.moveDisplayLine) return vert(dir)(c);
+    let p = cur();
+    for (let i = 0; i < c.count; i++) {
+      const q = e.host.moveDisplayLine(p, dir);
+      if (!q) break;
+      p = q;
+    }
+    if (p.line === cur().line && p.ch === cur().ch) return null;
+    const max = e.mode.startsWith("visual") ? Math.max(0, d().len(p.line) - 1) : d().maxCol(p.line);
+    return { pos: P(p.line, Math.min(p.ch, max)), want: Math.min(p.ch, max) };
+  };
+  e.defineMotion("gj", dvert(1));
+  e.defineMotion("g<Down>", dvert(1));
   e.defineMotion("k", vert(-1));
   e.defineMotion("<Up>", vert(-1));
   e.defineMotion("<C-p>", vert(-1));
-  e.defineMotion("gk", vert(-1));
+  e.defineMotion("gk", dvert(-1));
+  e.defineMotion("g<Up>", dvert(-1));
 
   const lineFnb = (dir: number) => (c: MotionCtx): MotionResult | null => {
     const l = cur().line + dir * c.count;
@@ -100,9 +115,13 @@ function motions(e: VimEngine) {
     const m = /\s*$/.exec(d().line(l))!;
     return { pos: P(l, Math.max(0, m.index - 1)), inclusive: true };
   });
-  e.defineMotion("g0", () => ({ pos: P(cur().line, 0) }));
+  e.defineMotion("g0", () => ({ pos: e.host.displayLineEdge ? e.host.displayLineEdge(cur(), false) : P(cur().line, 0) }));
   e.defineMotion("g^", () => ({ pos: P(cur().line, d().firstNonBlank(cur().line)) }));
-  e.defineMotion("g$", dollar);
+  e.defineMotion("g$", (c) => {
+    if (!e.host.displayLineEdge) return dollar(c);
+    const p = e.host.displayLineEdge(cur(), true);
+    return { pos: P(p.line, Math.max(0, Math.min(p.ch, d().maxCol(p.line)))), inclusive: true };
+  });
   e.defineMotion("gm", () => ({ pos: P(cur().line, Math.floor(d().len(cur().line) / 2)) }));
   e.defineMotion("|", (c) => ({ pos: P(cur().line, Math.min(d().maxCol(cur().line), c.count - 1)), want: c.count - 1 }));
 

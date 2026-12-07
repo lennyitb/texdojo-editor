@@ -55,12 +55,28 @@ export class Api {
     return this.json<{ id: string; name: string; kind: string }>("/whoami");
   }
 
-  listDocuments(q?: string) {
-    return this.json<DocumentInfo[]>("/documents" + (q ? `?q=${encodeURIComponent(q)}` : ""));
+  listDocuments(q?: string, archived = false) {
+    const qs = new URLSearchParams();
+    if (q) qs.set("q", q);
+    if (archived) qs.set("archived", "true");
+    const s = qs.toString();
+    return this.json<DocumentInfo[]>("/documents" + (s ? `?${s}` : ""));
   }
 
-  createDocument(title: string, template?: string) {
-    return this.post<DocumentInfo>("/documents", { title, template });
+  createDocument(req: { title: string; slug?: string; template?: string; engine?: string }) {
+    const body: Record<string, string> = { title: req.title };
+    if (req.slug) body.slug = req.slug;
+    if (req.template) body.template = req.template;
+    if (req.engine) body.engine = req.engine;
+    return this.post<DocumentInfo>("/documents", body);
+  }
+
+  updateDocument(id: string, patch: Record<string, unknown>) {
+    return this.json<DocumentInfo>(`/documents/${enc(id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
+  }
+
+  allSessions(status?: string) {
+    return this.json<Session[]>("/sessions" + (status ? `?status=${enc(status)}` : ""));
   }
 
   document(id: string) {

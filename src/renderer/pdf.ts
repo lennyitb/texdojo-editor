@@ -58,6 +58,8 @@ export class PdfPane {
   private renderQueue = new Set<number>();
   private observer: IntersectionObserver;
   currentPage = 1;
+  /** Last wheel, pointer or key input here: only those scrolls drive the source. */
+  inputAt = 0;
   message = "";
 
   constructor(
@@ -76,6 +78,10 @@ export class PdfPane {
       rootMargin: "800px 0px",
     });
     this.scroller.addEventListener("scroll", () => this.onScroll());
+    const mark = () => (this.inputAt = performance.now());
+    this.scroller.addEventListener("wheel", mark, { passive: true });
+    this.scroller.addEventListener("pointerdown", mark);
+    this.scroller.addEventListener("keydown", mark);
     this.scroller.addEventListener("dblclick", (e) => this.onClick(e));
     this.scroller.addEventListener("click", (e) => (e.metaKey || e.ctrlKey) && this.onClick(e));
     this.scroller.addEventListener("keydown", (e) => this.onKey(e));
@@ -274,6 +280,7 @@ export class PdfPane {
       this.cb.onStatus();
     }
     if (performance.now() < this.quietUntil || !this.latched || !this.latchFile) return;
+    if (performance.now() - this.inputAt > 400) return;
     const line = this.lineAtView(this.latchFile);
     if (line != null) this.cb.onLatchScroll(this.latchFile, line);
   }
@@ -323,7 +330,7 @@ export class PdfPane {
     if (!this.latched) return;
     const a = this.anchorMap(file);
     if (!a) return;
-    const p = a.toPdf(this.toBuilt(file, Math.round(line)) + (line % 1));
+    const p = a.toPdf(this.toBuilt(file, Math.floor(line)) + (line % 1));
     if (p) this.scrollToPoint(p.page, p.y, 0.3);
   }
 
@@ -334,7 +341,15 @@ export class PdfPane {
     const v = this.pages.find((pv) => pv.div.offsetTop + pv.div.offsetHeight > top);
     if (!v) return null;
     const l = a.toLine({ page: v.n, y: (top - v.div.offsetTop) / this.scale });
-    return l == null ? null : this.fromBuilt(file, Math.round(l));
+    return l == null ? null : this.fromBuilt(file, Math.floor(l)) + (l % 1);
+  }
+
+  /** The page a (current, 1-based) source line typesets on, or null. */
+  pageOf(file: string, line: number): number | null {
+    if (!this.st || !this.idx) return null;
+    const tag = findTag(this.st, file);
+    if (tag === undefined) return null;
+    return forward(this.idx, tag, this.toBuilt(file, line))?.rects[0]?.page ?? null;
   }
 
   /** Forward search: highlight the word at (line, col) of file and bring it into view. */
@@ -485,5 +500,27 @@ export class PdfPane {
     } else handled = false;
     this.pending = "";
     if (handled) e.preventDefault();
+  }
+}
+
+/** Page 1 of a PDF as a canvas `width` CSS pixels wide, for document thumbnails. */
+export async function renderThumb(data: Uint8Array, width: number): Promise<HTMLCanvasElement> {
+  const task = pdfjs.getDocument({ data });
+  const doc = await task.promise;
+  try {
+    const page = await doc.getPage(1);
+    const base = page.getViewport({ scale: 1 });
+    const scale = width / base.width;
+    const dpr = window.devicePixelRatio || 1;
+    const vp = page.getViewport({ scale: scale * dpr });
+    const c = document.createElement("canvas");
+    c.width = Math.ceil(vp.width);
+    c.height = Math.ceil(vp.height);
+    c.style.width = `${width}px`;
+    c.style.height = `${base.height * scale}px`;
+    await page.render({ canvas: c, viewport: vp }).promise;
+    return c;
+  } finally {
+    task.destroy();
   }
 }
