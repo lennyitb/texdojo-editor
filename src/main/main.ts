@@ -344,6 +344,10 @@ function setupIpc() {
     return b ? new Uint8Array(b) : null;
   });
   handle("addFiles", addFiles);
+  handle("pickFiles", async () => {
+    const r = await dialog.showOpenDialog(win!, { title: "Add files to the document", buttonLabel: "Add", properties: ["openFile", "openDirectory", "multiSelections"] });
+    return r.canceled ? [] : r.filePaths;
+  });
   handle("volumes", (doc: string) => volumes.listed(doc));
   handle("attachVolume", async (doc: string, path?: string) => {
     if (!path) {
@@ -386,6 +390,8 @@ function menu() {
         { label: "Find and Replace", accelerator: "CmdOrCtrl+F", click: send("find") },
         { label: "Save and Build", accelerator: "CmdOrCtrl+S", click: send("save") },
         { label: "Pull from Server", accelerator: "CmdOrCtrl+Shift+P", click: send("pull") },
+        { label: "Add Files…", click: send("add-files") },
+        { label: "Attach Folder Read-Only…", click: send("attach") },
         { type: "separator" },
         {
           label: "Export",
@@ -408,6 +414,7 @@ function menu() {
       submenu: [
         { label: "Toggle Theme", accelerator: "CmdOrCtrl+Shift+T", click: send("theme") },
         { label: "Toggle Claude Panel", accelerator: "CmdOrCtrl+J", click: send("agent") },
+        { label: "Outline and Files", click: send("outline") },
         { label: "Toggle Build Log", accelerator: "CmdOrCtrl+L", click: send("log") },
         { type: "separator" },
         { role: "reload" },
