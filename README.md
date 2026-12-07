@@ -40,10 +40,10 @@ and LaTeX text objects (`ie`/`ae` environments, `ic`/`ac` commands, `i$`/`a$` ma
 | `␣j` | Show the cursor's word in the PDF |
 | double-click or ⌘-click in the PDF | Jump to the source word |
 | `␣L` | Toggle scroll latching |
-| `␣p`, `⌃w l` / `⌃w h`, Esc | Focus the PDF / back to the source |
 | `]q` `[q`, `␣q` | Next and previous problem, problems list |
 | `␣l`, `␣h` | Build log, history |
-| `␣c`, ⌘J | Claude panel; Esc, `⌃w h` or a click in the text returns to the editor with the panel open, `⌃w a` goes back to it |
+| `␣c` / `␣C`, ⌘J | Claude / comments sidebar: opens it and moves into it; pressed in the sidebar, closes it |
+| `␣e`, `␣p` | Move to the editor / the PDF, from any pane (Esc leaves the chat box for the editor) |
 | `␣t`, ⌘⇧T | Paper or terminal theme |
 
 In the PDF: `j` `k`, `⌃d` `⌃u`, `J` `K` by page, `gg` `G`, `+` `-` `0` zoom.
