@@ -1,0 +1,383 @@
+% ELT-1031 Lab 08 -- Capacitive and Inductive Reactance
+% Build: latexmk phelan-lab08.tex   (the .latexmkrc selects LuaLaTeX)
+% Plot data: python3 -I make-plot-data.py  (Multisim .xlsx and SDS2304X CSV -> data/*.dat)
+\documentclass[offwhitecover]{lennylab}
+
+\graphicspath{{figures/}}
+\input{plots/styles}
+\input{plots/traces-common}  % the panel macro for the two trace figures
+
+% ---------- Shorthands ----------
+\newquantity{\XC}{X}{C}
+\newquantity{\XL}{X}{L}
+\newquantity{\VC}{V}{C}
+\newquantity{\VL}{V}{L}
+\newquantity{\VR}{V}{R}
+\newquantity{\IR}{I}{R}
+\newquantity{\Vpp}{V}{pp}
+\newcommand{\net}[1]{\textup{\textsf{#1}}}  % Multisim expression, Myriad (no italic, even in captions)
+
+% Section headings with \raggedright, so a long one wraps instead of
+% running into the margin; the class's \RaggedRight has too little stretch.
+\titleformat{\section}{\sffamily\bfseries\labfontsize{15}\raggedright}{}{0pt}{}
+
+% A little emergency stretch, so lines heavy with \qty and \ang loosen
+% instead of running into the margin gap.
+\setlength{\emergencystretch}{1.5em}
+
+% A heading's lead ("Part 1"): the class's \headlabel, in the accent color.
+\newcommand{\partlabel}[1]{\headlabel{Part~#1}}
+% Subsections follow the handout's 1a, 1b, 2a, 2b.
+\renewcommand{\thesubsection}{\arabic{section}\alph{subsection}}
+
+% A note still waiting on Lenny: amber, visible, deleted once answered.
+\NewTColorBox{fillin}{}{colback=labPendingBg, colframe=labPendingFg,
+  boxrule=0pt, leftrule=3pt, sharp corners, left=8pt, right=6pt, top=4pt,
+  bottom=4pt, boxsep=0pt, before skip=8pt, after skip=8pt,
+  fontupper=\color{labPendingFg}, halign=flush left}
+
+% Full-width floats: 4pt instead of the 10pt \intextsep below the caption,
+% since the next paragraph's \parskip already adds space (as in Lab 07).
+\makeatletter
+\newcommand\@trimbelowwide{%
+  \ifdim\lastskip>\z@\vskip-\lastskip\vskip 4pt plus 2pt\fi}
+\RenewDocumentEnvironment{figure*}{O{H}}
+  {\begin{figure}[#1]\begin{fullwidth}\@widecaptions}
+  {\end{fullwidth}\end{figure}\@trimbelowwide}
+\RenewDocumentEnvironment{table*}{O{H}}
+  {\begin{table}[#1]\begin{fullwidth}\@widecaptions}
+  {\end{fullwidth}\end{table}\@trimbelowwide}
+\makeatother
+
+\title{Capacitive and Inductive Reactance}
+\author{Leonard H Phelan IV}
+\date{2026-11-02}
+\labnumber{08}
+\course{ELT-1031}
+\instructor{prof. Ruegsegger}
+\footertext{Phelan\enspace·\enspace ELT-1031\enspace·\enspace Lab 08}
+\coverart{\input{plots/cover}}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+% =====================================================================
+\section*{Objective}
+
+A capacitor's opposition to AC current falls as frequency rises, while inductors are the opposite. This lab measures both, in Multisim for a \qty{0.1}{\micro\farad} capacitor and a \qty{100}{\milli\henry} inductor and on the bench for the capacitor, and compares them with
+\begin{equation}
+  \XC = \frac{1}{2\pi f C} \qquad \XL = 2\pi f L
+\end{equation}
+As in Lab~07, a \qty{10}{\ohm} resistor in series makes the current visible on the scope as a voltage, so each reactance is the part's voltage over that current. The time offset between the two traces gives the phase angle between voltage and current.
+
+\section*{Equipment}
+
+\begin{margintable}
+  \begin{marginlabtable}{X[1.5,l]X[1,r]X[1.25,r]X[1,r]}
+    Part & Nominal & Measured & err (\unit{\percent})\\
+    R (current sense) & \qty{10}{\ohm} & \qty{9.97}{\ohm} & \qty{-0.3}{\percent} \\
+  \end{marginlabtable}
+  \caption{Measured bench parts}
+  \label{tab:parts}
+\end{margintable}
+Siglent SDS2304X four-channel oscilloscope and Siglent SDG2122X function generator, both run from a Python script over USB; PicoScope 2406B for a first \qty{100}{\hertz} capture on Nov~2; Siglent SDM3055 DMM; solderless breadboard and jumper wire; \qty{10}{\ohm} parts-kit resistor (\qty{9.97}{\ohm} measured); \qty{0.1}{\micro\farad} capacitor marked 104; NI Multisim.
+
+% =====================================================================
+\section{\partlabel{1}Capacitive Reactance (Multisim)}
+
+\begin{marginfigure}
+  \input{plots/circuit-p1}
+  \caption{The Part~1 circuit, redrawn from the Multisim build. Channel~A reads node~1, channel~B node~2, above the \qty{10}{\ohm} current sampling resistor R1. The gray branch, C2 over R2, is the second capacitor that 1b adds.}
+  \label{fig:circuit-p1}
+\end{marginfigure}
+The capacitor's measured reactance falls in step with $1/f$, from \qty{15.9}{\kilo\ohm} at \qty{100}{\hertz} to \qty{317}{\ohm} at \qty{5}{\kilo\hertz}, and stays \qty{0.3}{\percent} under nominal at every frequency. The current leads the voltage by \qtyrange{88}{90}{\degree}.
+
+\subsection{Interactive analysis}
+
+V1 was set to \qty{1}{\volt} peak. Calculated values for this part were created from a series of transient analysis Excel exports. Each frequency ran for \qty{100}{\milli\second}, and amplitudes and time offsets come from a sine fitted to the last \qty{20}{\milli\second} of the exported traces.
+
+These numbers are not quite \XC. Channel~A is on node~1, above both the capacitor and R1, so the handout's ``\VC'' is the voltage across the whole string. $V/I$ therefore gives the string's impedance magnitude, $|Z| = \sqrt{\XC{}^{2} + R^{2}}$, rather than \XC{} alone. The \qty{10}{\ohm} $\mathbb{R}$ component becomes overshadowed as \XC{} rises. Here \XC{} is never below \qty{318}{\ohm}, so it adds at most \qty{0.05}{\percent}.
+
+\begin{table*}
+  \fontsize{9}{11}\selectfont
+  \begin{labtable}{X[0.62]X[0.7]X[1.35]X[0.75]X[0.9]X[1.2]X[1.25]X[0.9]X[1.6]}
+    C (\unit{\micro\farad}) & $f$ (\unit{\hertz}) & \XC{} = $(2\pi f C)^{-1}$ (\unit{\ohm}) & \VC{} (\unit{\volt}) & \VR{} (\unit{\milli\volt}) & \IR{} = \VR/10 (\unit{\milli\ampere}) & \XC{} = \VC/\IR{} (\unit{\ohm}) & $\Delta t$ (\unit{\milli\second}) & $\Theta = \Delta t \cdot f \cdot \ang{360}$ \\
+    0.1 & 100  & \num{15915} & 1.000 & 0.6303 & 0.06303 & \num{15866} & 2.499   & \ang{89.96} \\
+    0.1 & 500  & \num{3183}  & 1.000 & 3.152  & 0.3152  & \num{3173}  & 0.4990  & \ang{89.82} \\
+    0.1 & 1000 & \num{1592}  & 1.000 & 6.303  & 0.6303  & \num{1586}  & 0.2490  & \ang{89.64} \\
+    0.1 & 5000 & 318.3       & 1.000 & 31.50  & 3.150   & 317.4       & 0.04900 & \ang{88.19} \\
+  \end{labtable}
+  \caption{Part 1a, peak values. Channel B's peak comes $\Delta t$ before channel A's: the current leads.}
+  \label{tab:p1a}
+\end{table*}
+
+\begin{figure*}[t]
+  \input{plots/traces-p1}
+  \caption{Part~1a, one period at each frequency, from the transient exports. Channel~A (node~1) on the left axis in volts and channel~B (across R1) on its own axis in millivolts, each scaled to its own peak so the two can be compared. Dots are the export's own samples, 32 per period, with every period of the last \qty{20}{\milli\second} folded onto one; lines are the fitted sines. Time 0 is channel~A's rising zero crossing, and the arrow marks $\Delta t$ between the fitted peaks. In every panel channel~B peaks \qty{1.00}{\micro\second} after time 0, so $\Delta t = T/4 - RC$, with $RC = \qty{10}{\ohm} \cdot \qty{0.1}{\micro\farad} = \qty{1}{\micro\second}$.}
+  \label{fig:traces-p1}
+\end{figure*}
+
+\begin{marginfigure}
+  \input{plots/trap-step}
+  \caption{Trapezoidal integration. Each time step's charge is taken as the trapezoid under two current samples (blue), which misses the curve's bulge (orange), so the solver makes up for it with slightly more current. Drawn at 6 points per period so the slivers show. Bottom: how much more, by points per period.}
+  \label{fig:trap-step}
+\end{marginfigure}
+Every measured reactance comes out \qty{0.32}{\percent} under nominal, the same at all four frequencies. Because we're actually measuring the impedance magnitude instead of reactance, one might wonder if the \qty{10}{\ohm} is culpable for this discrepancy, but it actually pulls the result the other way. The real cause is better explained by the internal workings of the SPICE model: even though we're measuring a sine fitted over the export, the voltages are internally a function of current; this is computed at the Multisim default sampling rate which is relatively low, introducing error in the model's trapezoidal integration step.
+
+Multisim saved 32 points per period at every frequency. At that step $h$, trapezoidal integration makes the capacitor pass slightly more current than truly ideal, by a factor that depends only on the number of points per period:
+\begin{equation}
+  \frac{\tan(\omega h/2)}{\omega h/2} = \frac{\tan(\pi/32)}{\pi/32} = 1.0032
+\end{equation}
+That predicts the \qty{0.32}{\percent} error to within \qty{0.01}{\percent}. The method shifts no phase, and the simulated phases do match $\arctan(\XC/R)$ to \ang{0.006}. The AC sweep in 1b solves in the frequency domain instead, with no time step at all, and it matches nominal to six digits.
+
+The phase falls just short of \ang{90} almost entirely due to the \qty{10}{\ohm}, $\Theta = \arctan(\XC/R)$: \ang{89.96} at \qty{100}{\hertz}, down to \ang{88.20} at \qty{5}{\kilo\hertz}, where \XC{} has fallen to 32 times R.
+
+\begin{question}
+  How does the reactance of the capacitor change with frequency?
+\end{question}
+\begin{answer}
+  The reactance falls as frequency rises, in inverse proportion: five times the frequency gives one fifth the reactance.
+\end{answer}
+
+\begin{question}
+  How do the theoretical results compare with your measured results?
+\end{question}
+\begin{answer}
+  The simulated values agree with nominal within \qty{0.32}{\percent}.
+\end{answer}
+
+\begin{question}
+  At high frequencies does the capacitor look more like a short-circuit or an open-circuit?
+\end{question}
+\begin{answer}
+  At high frequency the capacitor looks more like a short circuit; at \qty{5}{\kilo\hertz} it is already down to \qty{318}{\ohm}, and \XC{} goes to zero as $f$ grows.
+\end{answer}
+
+\subsection{AC sweep}
+
+The sweep of \net{V(1)/I(C1)} from \qty{1}{\hertz} to \qty{10}{\kilo\hertz} traces the $1/f$ curve: \qty{1.59}{\mega\ohm} at \qty{1}{\hertz}, \qty{15.9}{\kilo\ohm} at \qty{100}{\hertz}, \qty{159}{\ohm} at \qty{10}{\kilo\hertz}. Adding the \qty{0.01}{\micro\farad} branch gives a second curve exactly ten times higher at every frequency.\sidenote{The plot reads $|Z|$ of each branch, not \XC{} alone. The constant \qty{10}{\ohm} $\mathbb{R}$ component diminishes from $|Z|$ as \XC{} rises.}
+
+\begin{figure}
+  \input{plots/sweep-p1}
+  \caption{Part~1b, \XC{} against frequency for both capacitors, redrawn from the AC sweep export (\net{V(1)/I(C1)} and \net{V(1)/I(C2)}) with a log reactance axis, so the two curves show as parallel lines a decade apart. Inset: the same curves from \qty{1}{\kilo\hertz} to \qty{10}{\kilo\hertz} on linear axes, as the handout plots them, where they seem to converge. The Grapher plots are in the appendix (Figure~\ref{fig:grapher-p1}).}
+  \label{fig:sweep-p1}
+\end{figure}
+
+\begin{question}
+  Which capacitor has a high reactance at low frequencies?
+\end{question}
+\begin{answer}
+  The \qty{0.01}{\micro\farad} capacitor has the higher reactance at low frequencies: \qty{15.9}{\mega\ohm} at \qty{1}{\hertz} against \qty{1.59}{\mega\ohm}.
+\end{answer}
+
+\begin{question}
+  At high frequencies do they seem to converge?
+\end{question}
+\begin{answer}
+  On the handout's linear axis the curves seem to converge at high frequency, because both drop toward zero and the gap shrinks in ohms (\qty{1432}{\ohm} at \qty{10}{\kilo\hertz}). They never meet: the ratio stays 10 at every frequency, which the log axis shows as constant spacing.
+\end{answer}
+
+% =====================================================================
+\section{\partlabel{2}Inductive Reactance (Multisim)}
+
+\begin{marginfigure}
+  \input{plots/circuit-p2}
+  \caption{The Part~2 circuit, redrawn from the Multisim build: the Part~1 build with the capacitors swapped for L1 (\qty{100}{\milli\henry}) and L2 (\qty{10}{\milli\henry}), each over its own \qty{10}{\ohm}, and the scope on the L1 string.}
+  \label{fig:circuit-p2}
+\end{marginfigure}
+The inductor is the dual of the capacitor: its reactance rises in step with $f$, from \qty{63.8}{\ohm} at \qty{100}{\hertz} to \qty{3.15}{\kilo\ohm} at \qty{5}{\kilo\hertz}, and its current lags the voltage instead of leading it.\sidenote{The two parts mirror each other. The \qty{0.1}{\micro\farad} at \qty{500}{\hertz} and the \qty{100}{\milli\henry} at \qty{5}{\kilo\hertz} both come to about \qty{3.16}{\kilo\ohm} (\VR{} \qty{3.152}{\milli\volt} and \qty{3.173}{\milli\volt}), because $\XC = \XL$ at $1/(2\pi\sqrt{LC}) = \qty{1.59}{\kilo\hertz}$, and \qty{500}{\hertz} and \qty{5}{\kilo\hertz} sit almost evenly either side of it on a log scale.} At \qty{100}{\hertz} the \qty{10}{\ohm} is no longer small next to the reactance, and the phase is only \ang{81}.
+
+\subsection{Interactive analysis}
+
+As in 1a, values come from sine fits to the last \qty{30}{\milli\second} of \qty{100}{\milli\second} runs.
+
+From \qty{500}{\hertz} up, the measured reactance runs \qty{0.32}{\percent} over nominal, the same size and in fact cause as Part~1's error with the opposite sign. At \qty{100}{\hertz} the error is larger, \qty{1.6}{\percent}. As in Part~1, channel~A measures the whole string, so the reading is $|Z|$ and not \XL. The \qty{10}{\ohm} made no difference in Part~1, where \XC{} was always hundreds of ohms or more. Here \XL{} is only \qty{62.8}{\ohm} at \qty{100}{\hertz}, so the \qty{10}{\ohm} is no longer small: $|Z| = \sqrt{62.83^{2} + 10^{2}} = \qty{63.62}{\ohm}$, and the \qty{0.32}{\percent} time-step error brings that to the \qty{63.82}{\ohm} measured. The \qty{10}{\ohm} sets the phase at every frequency too, $\arctan(\XL/R)$: \ang{80.96} at \qty{100}{\hertz}.\sidenote{The handout's own \qty{100}{\hertz} row reads \ang{79.2}, not \ang{90}, for the same reason.}
+
+
+\begin{table*}
+  \fontsize{9}{11}\selectfont
+  \begin{labtable}{X[0.62]X[0.7]X[1.35]X[0.75]X[0.9]X[1.2]X[1.25]X[0.9]X[1.6]}
+    L (\unit{\milli\henry}) & $f$ (\unit{\hertz}) & \XL{} = $2\pi f L$ (\unit{\ohm}) & \VL{} (\unit{\volt}) & \VR{} (\unit{\milli\volt}) & \IR{} = \VR/10 (\unit{\milli\ampere}) & \XL{} = \VL/\IR{} (\unit{\ohm}) & $\Delta t$ (\unit{\milli\second}) & $\Theta = \Delta t \cdot f \cdot \ang{360}$ \\
+    100 & 100  & 62.83      & 1.000 & 156.7 & 15.67  & 63.82      & 2.250   & \ang{80.98} \\
+    100 & 500  & 314.2      & 1.000 & 31.71 & 3.171  & 315.3      & 0.4899  & \ang{88.18} \\
+    100 & 1000 & 628.3      & 1.000 & 15.86 & 1.586  & 630.4      & 0.2475  & \ang{89.09} \\
+    100 & 5000 & \num{3142} & 1.000 & 3.173 & 0.3173 & \num{3152} & 0.04990 & \ang{89.82} \\
+  \end{labtable}
+  \caption{Part 2a, peak values. Channel B's peak comes $\Delta t$ after channel A's: the current lags. Run at \qty{1}{\volt} rms; \VL, \VR{} and \IR{} scaled by $1/\sqrt{2}$ to \qty{1}{\volt} peak.}
+  \label{tab:p2a}
+\end{table*}
+
+The \qty{100}{\hertz} screenshot's cursors read $\VR = \qty{239.3}{\milli\volt}$, \qty{8}{\percent} above the fitted \qty{221.6}{\milli\volt} at that run's \qty{1}{V_{rms}}.\sidenote{Incorrect supply component used; discussed later.} Its cursors sit at \qty{24.6}{\milli\second}, while the simulation was still settling. The inductor's current starts from zero, so it carries a decaying DC offset with time constant $L/R = \qty{10}{\milli\second}$. By \qty{24.6}{\milli\second} that offset has not yet died away, and it shows in the screenshot as a trace that is not centered on zero.
+
+\begin{figure*}[t]
+  \input{plots/traces-p2}
+  \caption{Part~2a, laid out as Figure~\ref{fig:traces-p1}, from the first session's transient exports at \qty{1}{\volt} rms (\qty{1.414}{\volt} peak). Here channel~B's peak comes $\Delta t$ after channel~A's. Bottom: the whole \qty{100}{\milli\second} run at \qty{100}{\hertz}, channel~B. The current's DC offset decays with $\tau = L/R = \qty{10}{\milli\second}$; the fits use only the shaded last \qty{30}{\milli\second}, where it has gone. The first session's screenshot (Figure~\ref{fig:scope-p2}) was read at \qty{24.6}{\milli\second}, before it had.}
+  \label{fig:traces-p2}
+\end{figure*}
+
+\begin{question}
+  How does the reactance of the inductor change with frequency?
+\end{question}
+\begin{answer}
+  The inductor's reactance rises in direct proportion to frequency.
+\end{answer}
+
+\begin{question}
+  How do the theoretical results compare with your measured results?
+\end{question}
+\begin{answer}
+  The simulated values agree with nominal within \qty{0.32}{\percent} from \qty{500}{\hertz} up, and within \qty{1.6}{\percent} at \qty{100}{\hertz}, where the \qty{10}{\ohm} is part of what is measured.
+\end{answer}
+
+\begin{question}
+  At high frequencies does the inductor look more like a short-circuit or an open-circuit?
+\end{question}
+\begin{answer}
+  At high frequency the inductor looks more like an open circuit.
+\end{answer}
+
+\subsection{AC sweep}
+
+The sweep runs from \qty{1}{\hertz} to \qty{10}{\kilo\hertz} like 1b, with \net{V(1)/I(L1)} and then \net{V(1)/I(L2)}. The reactance of each rises from near nothing to \qty{6.28}{\kilo\ohm} (\qty{100}{\milli\henry}) and \qty{628}{\ohm} (\qty{10}{\milli\henry}) at \qty{10}{\kilo\hertz}. The influence of the \qty{10}{\ohm} is more apparent in the phase calculations: for the \qty{100}{\milli\henry} string it is \ang{3.6} at \qty{1}{\hertz}, \ang{45} at \qty{15.9}{\hertz}, \ang{81} at \qty{100}{\hertz} and \ang{89.9} at \qty{10}{\kilo\hertz}. The \qty{10}{\milli\henry} curve is the same shape a decade higher, with \ang{45} at \qty{159}{\hertz}.
+
+\begin{figure*}
+  \input{plots/sweep-p2}
+  \caption{Part~2b, both inductor strings against frequency: reactance on a log axis (\net{V(1)/I(L1)} and \net{V(1)/I(L2)}, the second session's export) and phase (the first session's export). Each curve is the whole string, so it flattens onto the \qty{10}{\ohm} at low frequency; the dashed lines are $2\pi f L$ alone. The dots mark $\XL = R$, at $f = R/(2\pi L)$: \qty{15.9}{\hertz} and \qty{159}{\hertz}, where the phase is \ang{45}. The Grapher plot is in the appendix (Figure~\ref{fig:grapher-p2}).}
+  \label{fig:sweep-p2}
+\end{figure*}
+
+\begin{question}
+  How does the reactance behave as the frequency of the AC signal goes up?
+\end{question}
+\begin{answer}
+  The reactance rises in proportion to frequency. The phase starts near \ang{0} because \net{V(1)/I(L1)} is the whole string. At \qty{1}{\hertz} the inductor's \qty{0.63}{\ohm} is small next to the \qty{10}{\ohm}, so the string acts almost like a plain resistor. The phase reaches \ang{45} where \XL{} equals R and nears \ang{90} once \XL{} is much larger. An ideal inductor on its own is at \ang{90} at every frequency.
+\end{answer}
+
+\begin{question}
+  How well do they track? Which one has a higher value of reactance for a given frequency?
+\end{question}
+\begin{answer}
+  The two curves track exactly: the \qty{100}{\milli\henry} reactance is ten times the \qty{10}{\milli\henry} at every frequency, and the \qty{100}{\milli\henry} is always the higher of the two.
+\end{answer}
+
+% =====================================================================
+\section{\partlabel{3}Measuring Reactance and Phase (Hardware)}
+
+\begin{marginfigure}
+  \input{plots/circuit-p3}
+  \caption{The Part~3 bench circuit, in the same layout as the Part~1 circuit (Figure~\ref{fig:circuit-p1}): generator, \qty{0.1}{\micro\farad}, \qty{10}{\ohm}, ground, with CH1 at the top of the string and CH2 across the \qty{10}{\ohm}.}
+  \label{fig:circuit-p3}
+\end{marginfigure}
+The capacitor during hardware test read \qtyrange{3.0}{4.4}{\percent} above nominal at the four handout frequencies, with the current leading its voltage by \qtyrange{90.0}{90.5}{\degree}. A sweep from \qty{20}{\hertz} to \qty{1}{\mega\hertz} shows why: the part behaves as \qty{0.0956}{\micro\farad}, \qty{4.4}{\percent} under nominal, in series with about \qty{100}{\nano\henry} that takes over above \qty{300}{\kilo\hertz}.
+
+The SDG2122X was set to a \qty{2}{\Vpp{}} sine on its high-impedance output setting. The SDS2304X read CH1 at the top of the string and CH2 across the \qty{10}{\ohm}, both on 1x probes with the \qty{20}{\mega\hertz} bandwidth limit on. A Python script ran both instruments. At each frequency it set the timebase for about six cycles, sized each channel's V/div from the expected voltage, averaged 16 to 64 acquisitions, downloaded both traces and fitted sines to them.\sidenote{At \qty{100}{\hertz} the current signal (\qty{0.61}{\milli\volt}) sat on the scope's most sensitive range, \qty{1}{\milli\volt}/div, where one converter step is \qty{40}{\micro\volt}.} \VC{} is taken as CH1~$-$~CH2, so unlike in Parts 1 and~2 the \qty{10}{\ohm} is not part of it.
+
+\begin{table*}
+  \fontsize{9}{11}\selectfont
+  \begin{labtable}{X[0.6]X[0.68]X[1.3]X[0.75]X[0.85]X[1.15]X[1.2]X[0.85]X[0.9]X[1.6]}
+    C (\unit{\micro\farad}) & $f$ (\unit{\hertz}) & \XC{} = $(2\pi f C)^{-1}$ (\unit{\ohm}) & \VC{} (\unit{\volt}) & \VR{} (\unit{\milli\volt}) & \IR{} = \VR/10 (\unit{\milli\ampere}) & \XC{} = \VC/\IR{} (\unit{\ohm}) & \XC{} err (\unit{\percent})& $\Delta t$ (\unit{\milli\second}) & $\Theta = \Delta t \cdot f \cdot \ang{360}$ \\
+    0.1 & 100  & \num{15915} & 1.015  & 0.6118 & 0.06118 & \num{16592} & \qty{+4.2}{\percent} & 2.515   & \ang{90.54} \\
+    0.1 & 500  & \num{3183}  & 1.009  & 3.069  & 0.3069  & \num{3288}  & \qty{+3.3}{\percent} & 0.5004  & \ang{90.07} \\
+    0.1 & 1000 & \num{1592}  & 1.009  & 6.156  & 0.6156  & \num{1639}  & \qty{+3.0}{\percent} & 0.2501  & \ang{90.03} \\
+    0.1 & 5000 & 318.3       & 0.9882 & 29.73  & 2.973   & 332.4       & \qty{+4.4}{\percent} & 0.05008 & \ang{90.15} \\
+  \end{labtable}
+  \caption{Part 3, peak values from the fitted sines. $\Theta$ is the current (\VR) against \VC, positive when the current leads; $\Delta t$ is the same angle as a time.}
+  \label{tab:p3}
+\end{table*}
+
+From \qty{20}{\hertz} to about \qty{200}{\kilo\hertz} the error holds at \qty{+4.5}{\percent}~$\pm$~\qty{0.5}{\percent}, however small the signal. A steady offset like that is probably caused by capacitor value error, not noise.\sidenote{The scope's gain doesn't explain the \qty{4.5}{\percent}. From \qty{120}{\kilo\hertz} to \qty{250}{\kilo\hertz} both channels were on the same \qty{100}{\milli\volt}/div range and the error still reads \qtyrange{2.8}{3.8}{\percent}, as the fitted $C$ and $L$ predict. Where the \qty{10}{\ohm} dominates, $|Z|$ matches nominal within \qty{0.8}{\percent}.} Fitting $X = 1/(2\pi f C) - 2\pi f L$ to all 118 points gives
+\begin{equation}
+  C = \qty{0.0956}{\micro\farad} \qquad L = \qty{100}{\nano\henry}
+\end{equation}
+with \qty{0.5}{\percent} rms left over. That $L$ puts the capacitor's self-resonance at \qty{1.6}{\mega\hertz}, just past the sweep; by \qty{1}{\mega\hertz} it has cut the reactance from \qty{1.67}{\ohm} to \qty{1.03}{\ohm}. \qty{100}{\nano\henry} is about what the capacitor's leads and the breadboard strips between the probe points add.
+
+
+\begin{figure*}[p]
+  \input{plots/sweep-p3}
+  \caption{Part~3, the bench sweep: 118 points from \qty{20}{\hertz} to \qty{1}{\mega\hertz}, with the four handout frequencies of Table~\ref{tab:p3} in orange. Top: measured \XC{} and the string's $|Z|$, with the nominal curves and the fitted \qty{0.0956}{\micro\farad} in series with \qty{100}{\nano\henry}. Middle: the phase of the current against \VC{} and against the source, with series-RC theory for the nominal and the fitted part. Bottom: the \XC{} error against nominal, which the fitted part predicts across the sweep; the shaded band is where both channels shared the \qty{100}{\milli\volt}/div range.}
+  \label{fig:sweep-p3}
+\end{figure*}
+
+The current led \VC{} by \ang{90.03} on average from \qty{1}{\kilo\hertz} to \qty{100}{\kilo\hertz}, scattering by about \(\pm\)\ang{0.5} below \qty{100}{\hertz}, where \VR{} is under a millivolt. Above \qty{300}{\kilo\hertz} the angle falls, to \ang{83.7} at \qty{1}{\mega\hertz}.\sidenote{Being \ang{6.3} short of \ang{90} at \qty{1}{\mega\hertz} takes either about \qty{0.11}{\ohm} in series with the capacitor (its ESR and the breadboard contacts) or about \qty{17}{\nano\second} of skew between the channels. This data can't separate the two.}
+
+
+\begin{question}
+  Compare the theoretical and measured values of reactance.
+\end{question}
+\begin{answer}
+  The four measurements are \qtyrange{3.0}{4.4}{\percent} above the nominal \qty{0.1}{\micro\farad}value. Against the sweep's best-fit \qty{0.0956}{\micro\farad}, they come within \qty{1.6}{\percent}.
+\end{answer}
+
+\begin{question}
+  Why is it difficult to measure the voltage across the resistor at low frequencies?
+\end{question}
+\begin{answer}
+  \XC{} is largest there, so the current is smallest: \qty{61}{\micro\ampere} at \qty{100}{\hertz}, or \qty{0.61}{\milli\volt} across the \qty{10}{\ohm}, and \qty{0.12}{\milli\volt} at \qty{20}{\hertz}. On the scope's most sensitive range that is only a few converter steps; averaging and fitting bring it out.
+\end{answer}
+
+\begin{question}
+  Do the theoretical and measured results agree better at higher frequencies? Why?
+\end{question}
+\begin{answer}
+  The scatter shrinks as \VR{} grows: the error ranges over \qtyrange{3.4}{5.6}{\percent} below \qty{100}{\hertz} and \qtyrange{3.8}{4.7}{\percent} from 10 to \qty{100}{\kilo\hertz}. The offset itself doesn't, because it is the capacitor's value. Above \qty{300}{\kilo\hertz} agreement gets worse again as lead inductance cancels part of \XC.
+\end{answer}
+
+\begin{question}
+  What about the phase offset between the voltage and ``current'' waveforms?
+\end{question}
+\begin{answer}
+  The current leads the capacitor's voltage by \ang{90.0} within \(\pm\)\ang{0.5} up to \qty{300}{\kilo\hertz}, as nominal says. Against the source (CH1), the phase follows the series RC, $\arctan(\XC/R)$, from \ang{90} down to \ang{5.8} at \qty{1}{\mega\hertz}.
+\end{answer}
+
+% =====================================================================
+\section*{Conclusion}
+
+The capacitor and inductor behaved as duals. \XC{} fell as $1/f$ and \XL{} rose as $f$, and a part ten times larger in $C$ or $L$ had ten times less or ten times more reactance at every frequency. In simulation both matched nominal within \qty{0.32}{\percent} wherever the reactance was large next to \qty{10}{\ohm}. On the bench the capacitor read \qtyrange{3}{4}{\percent} high, which the \qty{20}{\hertz}--\qty{1}{\mega\hertz} sweep traces to the part itself: \qty{0.0956}{\micro\farad}, with about \qty{100}{\nano\henry} of lead inductance that matters only above \qty{300}{\kilo\hertz}.
+
+The current led the capacitor's voltage and lagged the inductor's, by nearly \ang{90} when the reactance was large. The phase fell short of \ang{90} by $\arctan(R/X)$, which grows as the reactance approaches the \qty{10}{\ohm}: \ang{1.8} for the capacitor at \qty{5}{\kilo\hertz} and \ang{9} for the inductor at \qty{100}{\hertz}.
+
+The \qty{10}{\ohm} was negligible where $X$ was in the kilohms and not where $X$ was tens of ohms. It took less than \qty{0.05}{\percent} of the voltage for the capacitor at every frequency, but for the \qty{100}{\milli\henry} inductor at \qty{100}{\hertz} it added \qty{1.3}{\percent} to the impedance and cost \ang{9} of phase.
+
+% =====================================================================
+\section*{Errors and Difficulties}\label{sec:errors}
+
+\begin{itemize}
+  \item \textbf{Source level.} Part 1a was rerun at \qty{1}{\volt} peak. Part 2a still comes from the first session's \qty{1}{\volt} rms (\qty{1.414}{\volt} peak), because the rerun exported only the Part~2 sweep. Reactance and phase don't depend on it.
+  \item \textbf{Cursor resolution.} At \qty{100}{\hertz} Multisim saved 32 points per period, so cursors land up to \ang{11} from a true peak. That is why the handout's \qty{100}{\hertz} rows read \qty{2.5}{\milli\second} and \qty{2.2}{\milli\second}. Fitting sines to the exports avoids it.
+  \item \textbf{Simulation time step.} The \qty{0.32}{\percent} error in both 2a tables comes from the solver's step. The rerun tried a smaller maximum time step, but the exports still have 32 points per period, so the setting didn't take; the error matches the trapezoidal factor to \qty{0.01}{\percent} either way.
+  \item \textbf{Inductor settling.} The inductor's current needs about \qty{50}{\milli\second} ($5 \times L/R$) to lose its starting offset. The first session's \qty{100}{\hertz} screenshot was read at \qty{24.6}{\milli\second}, which put \VR{} \qty{8}{\percent} high.
+  \item \textbf{First bench capture.} The Nov~2 PicoScope capture at \qty{100}{\hertz} gave \XC{} \qty{1.7}{\percent} high and a phase of \ang{84.4}. Neither repeated on the SDS2304X (\qty{+4.2}{\percent}, \ang{90.5}), so that capture is left out of the results.
+  \item \textbf{Scope automation.} The first sweep attempt is unusable: at \qty{50}{\milli\second}/div and slower the SDS2304X switches to roll mode and stops averaging. The final sweep stops at \qty{20}{\milli\second}/div. A second quirk, where any CH1 V/div change moves the trigger level to \qty{+0.26}{\volt}, stopped the scope triggering above about \qty{150}{\kilo\hertz} until the script reset the level and the top of the sweep was rerun.
+\end{itemize}
+
+% =====================================================================
+\clearpage
+\section*{\headlabel{Appendix}Screenshots}
+
+\widefig{1}{workspace-p1}{Part~1 at \qty{100}{\hertz} in Multisim: the circuit and XSC1, channel~A (red, node~1) at \qty{500}{\milli\volt}/div and channel~B (blue, node~2) at \qty{500}{\micro\volt}/div, \qty{5}{\milli\second}/div.}{fig:workspace-p1}
+
+\begin{figure*}
+  \includegraphics[width=0.49\linewidth]{grapher-p1-one}\hfill
+  \includegraphics[width=0.49\linewidth]{grapher-p1-both}
+  \caption{Part~1b in Multisim's Grapher: \net{V(1)/I(C1)} alone (left), then with \net{V(1)/I(C2)}, the \qty{0.01}{\micro\farad} branch (right), on the handout's linear magnitude axis. Figure~\ref{fig:sweep-p1} redraws them on a log axis.}
+  \label{fig:grapher-p1}
+\end{figure*}
+
+\widefig{0.86}{workspace-p2}{Part~2 at \qty{100}{\hertz} in Multisim, the second session: L1 and L2 each over its own \qty{10}{\ohm}, with XSC1 on the L1 string (channel~A orange, node~1, channel~B blue, above R1).}{fig:workspace-p2}
+
+\begin{figure*}
+  \captionsetup{margin=0pt}
+  \begin{minipage}[b]{0.47\linewidth}
+    \includegraphics[width=\linewidth]{scope-p2-100hz-first}
+    \caption{Part~2 at \qty{100}{\hertz}, first session, with the cursor readout taken during settling: T2 at \qty{24.603}{\milli\second}, channel~B \qty{239.337}{\milli\volt} (Figure~\ref{fig:traces-p2}).}
+    \label{fig:scope-p2}
+  \end{minipage}\hfill
+  \begin{minipage}[b]{0.49\linewidth}
+    \includegraphics[width=\linewidth]{grapher-p2}
+    \caption{Part~2b in Multisim's Grapher: reactance, both inductors (\net{V(1)/I(L1)} red, \net{V(1)/I(L2)} green), cropped at the right edge.}
+    \label{fig:grapher-p2}
+  \end{minipage}
+\end{figure*}
+
+\end{document}
