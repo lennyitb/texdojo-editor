@@ -280,6 +280,9 @@ async function openFile(path: string, cursor?: { line: number; ch: number }) {
     editor.setText(text, cursor);
     editor.view.scrollDOM.addEventListener("scroll", () => onSourceScroll(f!));
     editor.view.contentDOM.addEventListener("focus", () => setFocus("source", false));
+    // a click in the text always takes focus back from the sidebar or the PDF, even when the
+    // browser's focus never left the editor (the chat box can't take it while disabled)
+    editor.view.dom.addEventListener("mousedown", () => S.focus !== "source" && setFocus("source", false), true);
     f = { path, saved: text, editor, el };
     S.files.set(path, f);
     installLeaderKeys(f);
@@ -575,6 +578,9 @@ function installLeaderKeys(f: OpenFile) {
   act("<C-w>l", () => setFocus("pdf"));
   act("<C-w><C-l>", () => setFocus("pdf"));
   act("<C-w>w", () => setFocus("pdf"));
+  // the sidebar is the rightmost pane: ⌃w L (or ⌃w a) goes there without closing anything
+  act("<C-w>L", () => S.agentOpen && setFocus("agent"));
+  act("<C-w>a", () => S.agentOpen && setFocus("agent"));
 }
 
 async function forwardSync() {
@@ -1192,7 +1198,12 @@ function setFocus(p: typeof S.focus, move = true) {
   if (move) {
     if (p === "source") S.current?.editor.focus();
     else if (p === "pdf") pdf.scroller.focus();
-    else if (p === "agent") $("agent-input").focus();
+    else if (p === "agent") {
+      // the chat box is disabled until the server has the agent endpoint: focus the panel then
+      const input = $<HTMLTextAreaElement>("agent-input");
+      if (S.sideTab === "claude" && !input.disabled && !$("agent-input-wrap").hidden) input.focus();
+      else $("agent").focus();
+    }
   }
   renderStatus();
 }
@@ -1239,7 +1250,7 @@ function renderTabs() {
   tabs.replaceChildren(
     ...list.map((p) => {
       const f = S.files.get(p)!;
-      return h("button", { class: "file-tab" + (f === S.current ? " active" : ""), onclick: () => openFile(p), draggable: "true", title: "Drag out to save a copy", ondragstart: (e: DragEvent) => (e.preventDefault(), dragOut(p)) }, p, f.editor.text !== f.saved ? h("span", { class: "mod", text: " ●" }) : null);
+      return h("button", { class: "file-tab" + (f === S.current ? " active" : ""), onclick: () => (f === S.current ? showOutline() : openFile(p)), draggable: "true", title: "Drag out to save a copy", ondragstart: (e: DragEvent) => (e.preventDefault(), dragOut(p)) }, p, f.editor.text !== f.saved ? h("span", { class: "mod", text: " ●" }) : null);
     }),
   );
 }
@@ -1333,6 +1344,30 @@ function wireUi() {
   $("pdf-focus").onclick = () => setFocus("pdf");
   pdf.scroller.addEventListener("focus", () => setFocus("pdf", false));
   for (const b of document.querySelectorAll<HTMLButtonElement>("#drawer .tab")) b.onclick = () => toggleDrawer(b.dataset.tab as typeof S.drawerTab);
+
+  // the sidebar: Escape or ⌃w h (or a click in the text) goes back to the editor, open or not
+  $("agent").addEventListener("keydown", (e) => {
+    const inText = (e.target as HTMLElement).tagName === "TEXTAREA" || (e.target as HTMLElement).tagName === "INPUT";
+    if (e.ctrlKey && e.key === "w") {
+      agentW = true;
+      e.preventDefault();
+      return;
+    }
+    if (agentW && (e.key === "h" || e.key === "w" || e.key === "p")) {
+      agentW = false;
+      e.preventDefault();
+      setFocus(e.key === "p" ? "pdf" : "source");
+      return;
+    }
+    agentW = false;
+    if (e.key === "Escape" && !e.defaultPrevented) {
+      e.preventDefault();
+      setFocus("source");
+    } else if (!inText && e.key === "i") setFocus("source");
+  });
+  $("agent").addEventListener("mousedown", (e) => {
+    if (!(e.target as HTMLElement).closest("textarea, input, button")) setFocus("agent", false);
+  });
 
   // panes: Ctrl-w h/l from the PDF and the agent box, Escape back to the source
   pdf.scroller.addEventListener("keydown", (e) => {
@@ -1440,6 +1475,7 @@ function wireUi() {
   setInterval(renderBuild, 30_000);
 }
 let wPending = false;
+let agentW = false;
 
 function ago(iso: string): string {
   const t = Date.parse(iso);
