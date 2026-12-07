@@ -371,8 +371,8 @@ export class SourceEditor implements VimHost {
     return performance.now() - this.inputAt < 400;
   }
 
-  /** Scrolls so that a (fractional, 1-based) line sits `frac` of the way down the view. */
-  scrollLineTo(line: number, frac = 0.3) {
+  /** The scrollTop that puts a (fractional, 1-based) line `frac` of the way down the view. */
+  private scrollTopFor(line: number, frac: number) {
     const v = this.view;
     const d = v.state.doc;
     const n = Math.max(1, Math.min(d.lines, Math.floor(line)));
@@ -380,8 +380,51 @@ export class SourceEditor implements VimHost {
     const sd = v.scrollDOM;
     const docOff = v.documentTop - sd.getBoundingClientRect().top + sd.scrollTop;
     const y = b.top + (line - n) * b.height + docOff;
-    sd.scrollTop = y - sd.clientHeight * frac;
+    return Math.max(0, Math.min(sd.scrollHeight - sd.clientHeight, y - sd.clientHeight * frac));
   }
+
+  /** Scrolls so that a (fractional, 1-based) line sits `frac` of the way down the view. */
+  scrollLineTo(line: number, frac = 0.3) {
+    this.glide = null;
+    this.view.scrollDOM.scrollTop = this.scrollTopFor(line, frac);
+  }
+
+  /**
+   * Follows a target line smoothly (the PDF's latch). The PDF sends a new target on every
+   * scroll event, and its line mapping moves in uneven steps (a figure is tall on the page
+   * but short in the source), so the editor eases toward the target each frame instead of
+   * jumping. The target is recomputed every frame, which absorbs CodeMirror re-measuring
+   * line heights as they scroll into view.
+   */
+  glideToLine(line: number, frac = 0.3) {
+    const first = !this.glide;
+    this.glide = { line, frac };
+    if (!first) return;
+    const sd = this.view.scrollDOM;
+    if (Math.abs(this.scrollTopFor(line, frac) - sd.scrollTop) > sd.clientHeight * 2) {
+      this.scrollLineTo(line, frac);
+      return;
+    }
+    const step = () => {
+      const g = this.glide;
+      if (!g || this.userDriven()) {
+        this.glide = null;
+        return;
+      }
+      const target = this.scrollTopFor(g.line, g.frac);
+      const cur = sd.scrollTop;
+      const diff = target - cur;
+      if (Math.abs(diff) < 0.5) {
+        sd.scrollTop = target;
+        this.glide = null;
+        return;
+      }
+      sd.scrollTop = cur + diff * 0.3;
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  private glide: { line: number; frac: number } | null = null;
 
   private onKey(e: KeyboardEvent): boolean {
     if (e.isComposing) return false;

@@ -14,6 +14,8 @@ const configs = [
 
 copyFileSync("src/renderer/index.html", "dist/renderer/index.html");
 copyFileSync("src/renderer/app.css", "dist/renderer/app.css");
+mkdirSync("dist/renderer/fonts", { recursive: true });
+copyFileSync("src/renderer/fonts/Rosarivo-Regular.ttf", "dist/renderer/fonts/Rosarivo-Regular.ttf");
 copyFileSync("node_modules/pdfjs-dist/build/pdf.worker.min.mjs", "dist/renderer/pdf.worker.min.mjs");
 
 if (watch) {

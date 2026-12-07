@@ -97,7 +97,7 @@ async function boot() {
     onLatchScroll: (file, line) => {
       const f = S.current;
       if (!f || f.path !== file) return;
-      f.editor.scrollLineTo(line, 0.3);
+      f.editor.glideToLine(line, 0.3);
     },
     onStatus: renderPdfInfo,
   });
@@ -562,10 +562,10 @@ async function gotoDiagnostic(d: Diagnostic) {
 
 // ------------------------------------------------------------------ latching
 
-let latchFromPdf = 0;
 let followRaf = 0;
 function onSourceScroll(f: OpenFile) {
-  if (f !== S.current || !pdf.latched || performance.now() < latchFromPdf) return;
+  // only scrolls the user made here drive the PDF; scrolls the PDF made here must not echo back
+  if (f !== S.current || !pdf.latched || !f.editor.userDriven()) return;
   cancelAnimationFrame(followRaf);
   followRaf = requestAnimationFrame(() => {
     const v = f.editor.view;
