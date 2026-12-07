@@ -16,6 +16,8 @@ body[data-theme="terminal"] {
 }
 
 * { box-sizing: border-box; }
+@font-face { font-family: "Rosarivo"; src: url("./fonts/Rosarivo-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: block; }
+
 html, body { margin: 0; height: 100%; overflow: hidden; }
 body {
   font: 13px/1.4 "IBM Plex Sans", -apple-system, system-ui, sans-serif;
@@ -229,7 +231,7 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 
 .welcome { flex: 1; min-height: 0; display: grid; grid-template-columns: 360px 1fr; gap: 40px; padding: 40px 48px; overflow: auto; }
 .welcome-left { display: flex; flex-direction: column; gap: 28px; }
-.welcome-title { font-size: 30px; letter-spacing: -.02em; margin: 0 0 4px; }
+.welcome-title { font: 400 40px/1.1 "Rosarivo", Georgia, serif; letter-spacing: 0; margin: 0 0 6px; }
 .actions { display: flex; flex-direction: column; gap: 6px; }
 .action { display: grid; grid-template-columns: 26px 1fr; grid-template-rows: auto auto; column-gap: 10px; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
 .action:hover { border-color: var(--accent); }
