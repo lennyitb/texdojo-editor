@@ -51,6 +51,79 @@ export interface Session {
   last_active_at: string;
   ended_at: string | null;
   note: string | null;
+  /** Started for Claude runs (a chat). */
+  agent?: boolean;
+  /** The latest run in this session. */
+  last_run?: string | null;
+}
+
+export type AcceptMode = "auto" | "manual";
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+
+export interface RunUsage {
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  web_searches: number;
+  cost_usd: number;
+}
+
+/** A Claude run: one stretch of a chat, in the chat's session. */
+export interface AgentRun {
+  id: string;
+  document: string;
+  slug: string;
+  session: string;
+  requested_by: string;
+  agent: string;
+  model: string;
+  effort: string | null;
+  accept: AcceptMode;
+  status: "queued" | "starting" | "running" | "done" | "stopped" | "limit" | "failed" | "interrupted";
+  prompt: string;
+  turns: number;
+  limits: { turns: number; minutes: number; tokens: number; usd: number };
+  usage: RunUsage;
+  error: string | null;
+  started_at: string;
+  ended_at: string | null;
+  last_seq: number;
+}
+
+export interface RunTurn {
+  turn: number;
+  commit: string;
+  status: "branch" | "merged" | "conflict" | "reverted";
+  main_commit: string | null;
+  at: string;
+}
+
+/** An event of a run's transcript: `{seq, type, ...}` (docs/api.md in the server repo). */
+export interface RunEvent {
+  seq: number;
+  type: string;
+  at?: string;
+  [k: string]: unknown;
+}
+
+export interface StartRun {
+  prompt: string;
+  model?: string;
+  effort?: string;
+  accept?: AcceptMode;
+  /** A session id, or "new" for a fresh chat. */
+  session?: string;
+}
+
+export interface Volume {
+  name: string;
+  files: number;
+  bytes: number;
+  idle_secs: number;
+  /** Its files, for folders this window attached (the server lists only counts). */
+  paths?: string[];
 }
 
 /** A document opened for editing: text files as strings, everything else kept by main. */
@@ -115,9 +188,36 @@ export interface Bridge {
   sessionEnd(sid: string): Promise<Session>;
   sessionMerge(sid: string): Promise<Session>;
   sessionDiscard(sid: string): Promise<Session>;
-  agentAvailable(): Promise<boolean>;
-  agentSend(sid: string, text: string, streamId: string): Promise<void>;
-  onStream(cb: (streamId: string, ev: StreamEvent) => void): () => void;
+  /** Whether the server runs Claude and has a credential: "ready", "no-credential" or "unavailable". */
+  agentStatus(): Promise<"ready" | "no-credential" | "unavailable">;
+  runs(docId: string): Promise<AgentRun[]>;
+  run(rid: string): Promise<AgentRun>;
+  startRun(docId: string, req: StartRun): Promise<AgentRun>;
+  /** Streams a run's events after `after` to `streamId` until it ends or `unfollowRun`. */
+  followRun(rid: string, after: number, streamId: string): Promise<void>;
+  unfollowRun(streamId: string): void;
+  runMessage(rid: string, text: string): Promise<{ queued: boolean }>;
+  runInterrupt(rid: string): Promise<void>;
+  runStop(rid: string): Promise<void>;
+  runModel(rid: string, model?: string, effort?: string): Promise<void>;
+  runAccept(rid: string, mode: AcceptMode): Promise<AgentRun>;
+  runTurns(rid: string): Promise<RunTurn[]>;
+  revertTurn(rid: string, turn: number): Promise<RunTurn>;
+  /** A PDF of any version (a turn's commit), or null when it has none. */
+  pdfAt(docId: string, rev: string): Promise<Uint8Array | null>;
+  /** Copies files from disk into the document as one commit (or into a chat's session). */
+  addFiles(docId: string, paths: string[], sessionId?: string): Promise<{ added: string[]; commit?: string }>;
+  /** Disk path of a dropped File (Electron's webUtils). */
+  pathForFile(f: File): string;
+  volumes(docId: string): Promise<Volume[]>;
+  /** Picks a folder and attaches it read-only; null when cancelled. */
+  attachVolume(docId: string, path?: string): Promise<Volume | null>;
+  ejectVolume(docId: string, name: string): Promise<void>;
+  /** Volume changes pushed by main: the document's current volumes. */
+  onVolumes(cb: (docId: string, vols: Volume[]) => void): () => void;
+  /** A macOS notification when the window is in the background. */
+  notify(title: string, body: string): void;
+  onStream(cb: (streamId: string, ev: StreamEvent | RunEvent) => void): () => void;
   clipboardRead(): string;
   clipboardWrite(text: string): void;
   getPrefs(): Promise<Prefs>;

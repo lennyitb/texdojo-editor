@@ -49,6 +49,7 @@
             <button id="zoom-in" class="btn small" title="Zoom in (+)">+</button>
             <button id="latch-btn" class="btn small">Latched to source</button>
           </div>
+          <div id="pdf-banner" class="pdf-banner" hidden></div>
           <div id="pdf-host"></div>
           <div id="pdf-note" class="pdf-note muted"></div>
         </section>
@@ -71,11 +72,12 @@
         <div class="grow"></div>
         <button id="agent-refresh" class="btn small">Refresh</button>
       </div>
+      <div id="chat-head" hidden></div>
       <div id="agent-body"></div>
       <div id="comments-body" hidden></div>
       <div id="agent-input-wrap">
-        <textarea id="agent-input" rows="3" placeholder="Ask Claude to change the document"></textarea>
-        <div class="agent-foot muted"><span id="agent-state"></span><span>⏎ send · ⇧⏎ newline · ⎋ editor</span></div>
+        <div id="agent-input"></div>
+        <div class="agent-foot muted"><span id="agent-state"></span><span>⏎ send · ⇧⏎ line · ⎋⎋ editor · ⌘. stop turn</span></div>
       </div>
     </aside>
   </main>
