@@ -1661,6 +1661,7 @@ function wireUi() {
     else if (cmd === "home") showHome("welcome");
     else if (cmd.startsWith("export-")) exportDoc(cmd.slice(7) as "pdf" | "zip" | "folder");
     else if (cmd === "new") home.newDocument();
+    else if (cmd === "new-folder") home.newDocument(undefined, true);
     else if (cmd === "find") {
       if (S.current && !home.visible) search.show(S.current.editor, true);
     }

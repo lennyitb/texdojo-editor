@@ -167,6 +167,10 @@ export interface Bridge {
   listDocuments(q?: string, archived?: boolean): Promise<DocumentInfo[]>;
   createDocument(req: { title: string; slug?: string; template?: string; engine?: string }): Promise<DocumentInfo>;
   updateDocument(id: string, patch: { title?: string; slug?: string; tags?: string[]; archived?: boolean }): Promise<DocumentInfo>;
+  /** Asks for a local folder and reads which of its files would be copied. */
+  pickFolder(): Promise<FolderScan | null>;
+  /** Makes a document from a local folder's files. */
+  createFromFolder(req: { title: string; slug?: string; engine?: string }, dir: string, main: string | null): Promise<DocumentInfo>;
   /** Saves a document's PDF, or its source as a zip or a folder, where the user picks. Null when cancelled. */
   exportDoc(id: string, what: "pdf" | "zip" | "folder", overrides?: Record<string, string>): Promise<string | null>;
   /** Starts dragging document files out of the window (call from dragstart). */
@@ -231,4 +235,14 @@ export interface Prefs {
   lastDocument: string | null;
   latch: boolean;
   vimrc: string;
+}
+
+export interface FolderScan {
+  dir: string;
+  files: { path: string; size: number }[];
+  /** .tex files with a \documentclass, likeliest main file first. */
+  mains: string[];
+  skipped: { path: string; why: string }[];
+  bytes: number;
+  engine: "lualatex" | "xelatex" | "pdflatex" | null;
 }
