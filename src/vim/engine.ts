@@ -129,6 +129,10 @@ interface CmdlineState {
   onDone: (text: string) => void;
   onCancel?: () => void;
   readRegister?: boolean;
+  /** Tab completion in progress: what was typed, the candidates, and which one is shown (list.length = the typed text). */
+  comp?: { base: string; list: string[]; i: number };
+  /** What was typed before ↑/↓ started walking the history; only entries starting with it are shown. */
+  histPrefix?: string;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -154,6 +158,8 @@ export class VimEngine {
   jumps: Pos[] = [];
   jumpIdx = 0;
   cmdHistory: string[] = [];
+  /** Completes an ex command line: whole-line candidates for Tab (set by the host). */
+  completer: ((text: string) => string[]) | null = null;
   searchHistory: string[] = [];
   /** Status message the UI can show. */
   message = "";
@@ -1216,6 +1222,11 @@ export class VimEngine {
       } else if (r) c.text += r.text.replace(/\n$/, "");
       return;
     }
+    if (key !== "<Tab>" && key !== "<S-Tab>") c.comp = undefined;
+    if (!/^<(Up|Down|C-p|C-n)>$/.test(key)) {
+      this.histIdx = -1;
+      c.histPrefix = undefined;
+    }
     switch (key) {
       case "<Esc>":
       case "<C-c>":
@@ -1245,16 +1256,38 @@ export class VimEngine {
         c.readRegister = true;
         return;
       case "<Up>":
-      case "<Down>": {
+      case "<Down>":
+      case "<C-p>":
+      case "<C-n>": {
+        c.comp = undefined;
         const hist = c.prefix === ":" ? this.cmdHistory : this.searchHistory;
         if (!hist.length) return;
-        if (this.histIdx < 0) this.histIdx = hist.length;
-        this.histIdx = Math.max(0, Math.min(hist.length, this.histIdx + (key === "<Up>" ? -1 : 1)));
-        c.text = hist[this.histIdx] ?? "";
+        if (this.histIdx < 0) {
+          this.histIdx = hist.length;
+          c.histPrefix = c.text;
+        }
+        const pre = c.histPrefix ?? "";
+        const dir = key === "<Up>" || key === "<C-p>" ? -1 : 1;
+        let i = this.histIdx + dir;
+        while (i >= 0 && i < hist.length && !hist[i].startsWith(pre)) i += dir;
+        if (i < 0) return; // nothing older matches: stay put
+        this.histIdx = Math.min(hist.length, i);
+        c.text = this.histIdx >= hist.length ? pre : hist[this.histIdx];
         return;
       }
       case "<Tab>":
+      case "<S-Tab>": {
+        if (c.prefix !== ":" || !this.completer) return;
+        if (!c.comp) {
+          const list = this.completer(c.text);
+          if (!list.length) return;
+          c.comp = { base: c.text, list, i: -1 };
+        }
+        const n = c.comp.list.length + 1; // the typed text is the last stop
+        c.comp.i = (((c.comp.i < 0 ? (key === "<Tab>" ? -1 : n - 1) : c.comp.i) + (key === "<Tab>" ? 1 : -1)) % n + n) % n;
+        c.text = c.comp.i === c.comp.list.length ? c.comp.base : c.comp.list[c.comp.i];
         return;
+      }
     }
     if (key.length > 1 && key.startsWith("<") && key !== "<") return;
     c.text += key;

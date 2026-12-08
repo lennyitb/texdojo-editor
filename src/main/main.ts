@@ -471,7 +471,7 @@ function menu() {
       submenu: [
         ...fromTable("View"),
         { type: "separator" },
-        { role: "reload" },
+        { role: "reload", accelerator: "CmdOrCtrl+Alt+R" },
         { role: "toggleDevTools" },
         { role: "togglefullscreen" },
       ],
