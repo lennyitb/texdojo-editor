@@ -230,8 +230,11 @@ export interface Bridge {
   setPrefs(p: Partial<Prefs>): Promise<Prefs>;
 }
 
+/** Light is the paper theme, dark the terminal one; system follows macOS. */
+export type ThemePref = "light" | "dark" | "system";
+
 export interface Prefs {
-  theme: "paper" | "terminal";
+  theme: ThemePref;
   lastDocument: string | null;
   latch: boolean;
   vimrc: string;

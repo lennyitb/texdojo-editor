@@ -6,6 +6,7 @@ import { SourceEditor } from "./editor.js";
 import { parseLog, relPath, type Diagnostic } from "./log.js";
 import { PdfPane } from "./pdf.js";
 import { Home } from "./home.js";
+import { SettingsView } from "./settings.js";
 import { SearchTab } from "./search.js";
 import { OutlinePanel } from "./outline.js";
 import { Comments, COMMENTS_PATH, type Thread } from "./comments.js";
@@ -79,6 +80,7 @@ let pdf: PdfPane;
 let chats: ChatPanel;
 let chatBox: ChatBox;
 let home: Home;
+let settings: SettingsView;
 let search: SearchTab;
 let outline: OutlinePanel;
 const comments = new Comments();
@@ -89,6 +91,20 @@ let me = "Lenny";
 async function boot() {
   S.prefs = await td.getPrefs();
   applyTheme();
+  // Match system: the main process sets themeSource, so this fires when macOS switches
+  systemDark.addEventListener("change", () => applyTheme());
+  settings = new SettingsView(document.getElementById("app")!, {
+    prefs: () => S.prefs,
+    set: async (p) => {
+      S.prefs = await td.setPrefs(p);
+      if (p.theme) applyTheme();
+      if (p.latch !== undefined && pdf.latched !== p.latch) {
+        pdf.latched = p.latch;
+        renderPdfInfo();
+      }
+    },
+    close: () => hideSettings(),
+  });
   pdf = new PdfPane($("pdf-host"), {
     sourceOf: (file) => S.files.get(file)?.editor.text ?? S.texts[file] ?? null,
     onReverse: (t) => {
@@ -686,6 +702,10 @@ function exCommand(cmd: string, args: string, _bang: boolean): boolean {
     case "Theme":
       toggleTheme();
       return true;
+    case "Settings":
+    case "Prefs":
+      showSettings();
+      return true;
     case "Claude":
       toggleSidebar("claude");
       return true;
@@ -725,6 +745,7 @@ function installLeaderKeys(f: OpenFile) {
   act("<leader>q", () => toggleDrawer("problems"));
   act("<leader>h", () => toggleDrawer("history"));
   act("<leader>t", toggleTheme);
+  act("<leader>,", showSettings);
   act("<leader>p", () => setFocus("pdf"));
   act("<leader>j", forwardSync);
   act("<leader>L", toggleLatch);
@@ -1032,6 +1053,8 @@ function paneLeaderKey(e: KeyboardEvent): boolean {
   else if (e.key === "f") showFiles();
   else if (e.key === "v") attachVolume();
   else if (e.key === "d") showDocuments();
+  else if (e.key === "t") toggleTheme();
+  else if (e.key === ",") showSettings();
   else message(`␣${e.key === " " ? "␣" : e.key} does nothing here: ␣e editor · ␣p PDF · ␣c Claude · ␣C comments · ␣n new chat · ␣a accept edits`);
   return true;
 }
@@ -1398,14 +1421,39 @@ function refocus() {
   setFocus(S.focus === "agent" && !S.agentOpen ? "source" : S.focus);
 }
 
-function applyTheme() {
-  document.body.dataset.theme = S.prefs.theme;
-  $("theme-btn").textContent = S.prefs.theme === "paper" ? "Terminal" : "Paper";
+const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+
+/** Light or dark right now, after Match system is worked out. */
+function themeNow(): "light" | "dark" {
+  const t = S.prefs.theme;
+  return t === "system" ? (systemDark.matches ? "dark" : "light") : t;
 }
 
+function applyTheme() {
+  const now = themeNow();
+  document.body.dataset.theme = now === "dark" ? "terminal" : "paper";
+  $("theme-btn").textContent = now === "dark" ? "Light" : "Dark";
+  $("theme-btn").title = `${now === "dark" ? "Light" : "Dark"} theme (␣t). Match system is in Settings (⌘,)`;
+}
+
+/** ␣t: the other of light and dark, kept as the setting (so it no longer matches the system). */
 async function toggleTheme() {
-  S.prefs = await td.setPrefs({ theme: S.prefs.theme === "paper" ? "terminal" : "paper" });
+  S.prefs = await td.setPrefs({ theme: themeNow() === "dark" ? "light" : "dark" });
   applyTheme();
+  settings.render();
+}
+
+function showSettings() {
+  if (search.open) search.close(false);
+  closeOutline();
+  settings.show();
+}
+
+function hideSettings() {
+  settings.hide();
+  if (home.visible) home.el.focus();
+  else refocus();
+  render();
 }
 
 function message(text: string, kind: "info" | "error" = "info") {
@@ -1530,7 +1578,7 @@ function wireUi() {
   $("empty-outline").onclick = () => showOutline();
   // with no file open, space keys still work from the empty source pane
   document.addEventListener("keydown", (e) => {
-    if (S.current || !S.doc || home.visible || !$("overlay").hidden) return;
+    if (S.current || !S.doc || home.visible || settings.visible || !$("overlay").hidden) return;
     const t = e.target as HTMLElement;
     if (t.closest("#agent, #pdf-pane, input, textarea, [contenteditable]")) return;
     paneLeaderKey(e);
@@ -1668,6 +1716,7 @@ function wireUi() {
     else if (cmd === "save") saveAndBuild();
     else if (cmd === "pull") pull();
     else if (cmd === "theme") toggleTheme();
+    else if (cmd === "settings") (settings.visible ? hideSettings() : showSettings());
     else if (cmd === "agent") toggleAgent();
     else if (cmd === "attach") attachVolume();
     else if (cmd === "outline") showOutline();
