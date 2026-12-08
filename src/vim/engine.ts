@@ -158,6 +158,8 @@ export class VimEngine {
   jumps: Pos[] = [];
   jumpIdx = 0;
   cmdHistory: string[] = [];
+  /** Letters for jump labels (easymotion), best first; the plugin's default when null. */
+  labelKeys: string | null = null;
   /** Completes an ex command line: whole-line candidates for Tab (set by the host). */
   completer: ((text: string) => string[]) | null = null;
   searchHistory: string[] = [];

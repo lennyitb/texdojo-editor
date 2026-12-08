@@ -103,6 +103,7 @@ async function boot() {
     set: async (p) => {
       S.prefs = await td.setPrefs(p);
       if (p.theme) applyTheme();
+      if (p.labelKeys) for (const v of [chatBox.vim, ...[...S.files.values()].map((f) => f.editor.vim)]) v.labelKeys = p.labelKeys;
       if (p.latch !== undefined && pdf.latched !== p.latch) {
         pdf.latched = p.latch;
         renderPdfInfo();
@@ -804,6 +805,7 @@ function exCommand(cmd: string, args: string, _bang: boolean): boolean {
 /** The table's ␣ keys and other keys, as vim actions in an engine (an editor or the chat box). */
 function installCommandKeys(e: VimEngine, pane: Pane) {
   e.completer = completeEx;
+  e.labelKeys = S.prefs.labelKeys;
   for (const c of COMMANDS) {
     if (c.leader && (!c.panes || c.panes.includes(pane)))
       e.defineAction(`<leader>${c.leader}`, (eng) => runCommand(c.id, "", { visual: eng.mode.startsWith("visual") }), c.visual ? { modes: ["n", "v"] } : {});

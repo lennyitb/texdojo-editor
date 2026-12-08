@@ -49,7 +49,12 @@ interface Choice<T> {
 }
 interface Text {
   kind: "text";
-  key: "vimrc";
+  key: "vimrc" | "labelKeys";
+  /** One line (an input) rather than a box. */
+  line?: boolean;
+  placeholder?: string;
+  /** Cleans what was typed before saving; null rejects it. */
+  clean?: (v: string) => string | null;
   label: string;
   help: string;
 }
@@ -90,6 +95,20 @@ const SETTINGS: Setting[] = [
     key: "vimrc",
     label: "vimrc",
     help: "Ex commands run in every editor and the chat box, one per line (map, noremap, set…). Lines starting with \" are comments. Applies to documents opened after this.",
+    placeholder: '" e.g.\nnnoremap j gj\nnnoremap k gk',
+  },
+  {
+    section: "Editor",
+    kind: "text",
+    key: "labelKeys",
+    line: true,
+    label: "Jump label letters",
+    help: "The letters easymotion (␣␣w, ␣␣f…) labels targets with, best first: the nearest targets get the first letters, and two-letter labels start from the end of the list. Each letter once; at least two.",
+    placeholder: "aoeuidhtnspyfgcrlqjkxbmwvz",
+    clean: (v) => {
+      const keys = [...new Set([...v.replace(/\s+/g, "")])].join("");
+      return keys.length >= 2 ? keys : null;
+    },
   },
   {
     section: "Updates",
@@ -169,8 +188,11 @@ export class SettingsView {
       } else if (s.kind === "updates") {
         row.append(this.updatesControl(i));
       } else {
-        const ta = h("textarea", { class: "setting-text mono", spellcheck: "false", rows: "8", placeholder: '" e.g.\nnnoremap j gj\nnnoremap k gk' }) as HTMLTextAreaElement;
-        ta.value = prefs.vimrc;
+        const ta = (s.line
+          ? h("input", { class: "setting-line mono", spellcheck: "false", placeholder: s.placeholder })
+          : h("textarea", { class: "setting-text mono", spellcheck: "false", rows: "8", placeholder: s.placeholder })) as HTMLTextAreaElement;
+        ta.dataset.key = s.key;
+        ta.value = prefs[s.key];
         ta.addEventListener("focus", () => {
           this.sel = i;
           this.editing = ta;
@@ -267,14 +289,21 @@ export class SettingsView {
 
   private commitText(ta: HTMLTextAreaElement | HTMLInputElement) {
     if (this.editing === ta) this.editing = null;
-    if (!(ta instanceof HTMLTextAreaElement)) return;
-    if (ta.value !== this.host.prefs().vimrc) this.host.set({ vimrc: ta.value });
+    const s = SETTINGS.find((x) => x.kind === "text" && x.key === ta.dataset.key) as Text | undefined;
+    if (!s) return;
+    const v = s.clean ? s.clean(ta.value) : ta.value;
+    if (v === null) {
+      ta.value = this.host.prefs()[s.key];
+      return;
+    }
+    ta.value = v;
+    if (v !== this.host.prefs()[s.key]) this.host.set({ [s.key]: v });
   }
 
   private onKey(e: KeyboardEvent) {
     if (e.metaKey) return;
     if (this.editing) {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" || (e.key === "Enter" && this.editing instanceof HTMLInputElement)) {
         e.preventDefault();
         this.editing.blur();
         this.el.focus();
