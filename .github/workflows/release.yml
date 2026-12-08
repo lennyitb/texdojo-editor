@@ -87,6 +87,10 @@ jobs:
           fi
 
       - run: npm run dist -- $DIST_ARGS
+        env:
+          # electron-builder skips signing on PR builds by default, which leaves the app
+          # with a broken signature. GitHub never gives fork PRs this repo's secrets.
+          CSC_FOR_PULL_REQUEST: "true"
 
       - name: Check the app
         run: |
