@@ -1,0 +1,25 @@
+# Packages the app for macOS. The release workflow runs it; locally: npm run dist
+appId: zone.lenny.texdojo
+productName: TeX dojo
+copyright: Copyright © 2026 Lenny Phelan
+directories:
+  buildResources: build
+  output: out
+# esbuild bundles every runtime dependency into dist/, so the app ships no node_modules.
+files:
+  - dist/**/*
+  - "!dist/**/*.map"
+  - package.json
+mac:
+  target:
+    - target: dmg
+      arch: [arm64]
+  category: public.app-category.productivity
+  icon: build/icon.icns
+  hardenedRuntime: true
+  # Signs when a Developer ID certificate is given (CSC_LINK); notarizes when Apple
+  # credentials are given (APPLE_API_KEY…). Without them the build is unsigned.
+dmg:
+  title: TeX dojo ${version}
+  artifactName: TeX-dojo-${version}-${arch}.${ext}
+publish: null
