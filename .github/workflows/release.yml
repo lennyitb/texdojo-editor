@@ -73,8 +73,10 @@ jobs:
             echo "Signing with the Developer ID certificate."
           else
             # Ad-hoc signature: without any signature, Apple Silicon Macs call the
-            # downloaded app "damaged" instead of offering Open Anyway.
-            echo "DIST_ARGS=-c.mac.identity=-" >> "$GITHUB_ENV"
+            # downloaded app "damaged" instead of offering Open Anyway. Hardened runtime
+            # is only needed for notarization, and its library validation stops an
+            # ad-hoc signed Electron app from launching.
+            echo "DIST_ARGS=-c.mac.identity=- -c.mac.hardenedRuntime=false" >> "$GITHUB_ENV"
             echo "::warning::No MAC_CERT_P12_BASE64 secret: building an ad-hoc signed app (not notarized)."
           fi
           if [ -n "$MAC_CERT_P12_BASE64" ] && [ -n "$APPLE_API_KEY_P8" ]; then
