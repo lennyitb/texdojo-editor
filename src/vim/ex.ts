@@ -52,6 +52,9 @@ const ABBREV: [string, string][] = [
   ["delm", "delmarks"],
 ];
 
+/** Full names of the ex commands the engine runs itself, for completion. */
+export const EX_NAMES: string[] = [...new Set([...ABBREV.map(([, full]) => full), "substitute", "nohlsearch", "registers", "marks", "delmarks"])].filter((n) => /^[a-z]/.test(n)).sort();
+
 function fullName(name: string): string {
   if (!name) return name;
   for (const [short, full] of ABBREV) if (full.startsWith(name) && name.startsWith(short)) return full;
