@@ -47,7 +47,7 @@ and the chat box's normal mode, except where a command only makes sense in the e
 |  | `:ExportFolder` | Export the source to a folder |
 | `␣b`, ⌘S | `:w` `:write` `:up` `:update` `:wa` `:wall` `:x` `:wq` | Save to the server and build |
 |  | `:Build` `:make` | Build without saving |
-| ⌘⇧P | `:Pull` `:pull` | Pull the server's head (unsaved edits are kept) |
+| ⌘⇧R | `:Pull` `:pull` | Pull the server's head (unsaved edits are kept) |
 | `␣j`, ⌘J | `:Highlight` | Highlight the cursor's word in the PDF |
 | `␣L` | `:Latch` | Scroll latching on or off |
 | `␣l`, ⌘L | `:Log` | Build log |
@@ -57,7 +57,10 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | `[q` | `:cp` `:cprevious` | Previous problem |
 | `␣n` | `:NewChat` | New Claude chat |
 | `␣a` | `:Accept` | Accept edits or manual, for the chat on screen |
-| `␣f` | `:Files` | Files |
+| `␣f`, ⌘P | `:Files` | Open a file (palette) |
+| `␣:`, ⌘⇧P | `:Commands` | Search commands (palette) |
+| ⌘R | `:Goto` | Go to a section, figure, table or label (palette) |
+| ⌘; |  | Ex command line |
 | `␣o` | `:Outline` | Outline and files panel |
 | ⌘F | `:Find` | Find and replace |
 |  | `:AddFiles` | Add files to the document |
@@ -73,6 +76,8 @@ and the chat box's normal mode, except where a command only makes sense in the e
 
 | Keys | Does |
 | --- | --- |
+| In the palette (`␣f` ⌘P) | Search files; start with `>` for commands by name, `@` for the outline, `:` for an ex command. `⌃n`/`⌃p` or ↑/↓ move, Enter picks, Esc closes |
+| `:` (or ⌘;) | Vim's command line, shown in the palette with completions: Tab and ⇧Tab cycle them (command names, then arguments such as `:Theme dark` or `:e results.tex`), ↑/↓ walk the history of commands starting with what you typed |
 | ⌘Q | Save unsaved files to the server and quit, in one press. Only a failed save asks (Cancel or Quit Without Saving) |
 | click TeX dojo | Welcome screen (Esc goes back to the editor) |
 | In All documents | `j`/`k`, Enter, `/`, `n` new, `d` duplicate, `A` archive, `F` new from a folder, `.` or ⋯ document menu |

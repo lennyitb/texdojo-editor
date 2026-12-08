@@ -209,6 +209,8 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 .palette-head { height: 38px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border-bottom: 1px solid var(--line); }
 .palette-head span:first-child { font-weight: 600; color: var(--accent); }
 #palette-input { margin: 8px 10px 6px; background: var(--panel2); }
+#palette-cmd { margin: 8px 10px 6px; padding: 6px 8px; border: 1px solid var(--accent); border-radius: 5px; background: var(--panel2); white-space: pre; overflow: hidden; }
+#palette-cmd .cur { background: var(--ink); opacity: .6; }
 #palette-list { flex: 1; min-height: 0; overflow: auto; padding: 2px 6px 6px; }
 .item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 30px; padding: 4px 8px; border-radius: 5px; }
 .item.sel { background: var(--accent-soft); }

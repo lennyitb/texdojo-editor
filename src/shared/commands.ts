@@ -60,7 +60,7 @@ export const COMMANDS: CommandDef[] = [
   // build
   { id: "save-build", title: "Save and Build", label: "Save to the server and build", group: "Build", ex: ["w", "write", "up", "update", "wa", "wall", "x", "wq"], leader: "b", accel: "CmdOrCtrl+S", menu: "File", sep: true },
   { id: "build", label: "Build without saving", group: "Build", ex: ["Build", "make"] },
-  { id: "pull", title: "Pull from Server", label: "Pull the server's head (unsaved edits are kept)", group: "Build", ex: ["Pull", "pull"], accel: "CmdOrCtrl+Shift+P", menu: "File" },
+  { id: "pull", title: "Pull from Server", label: "Pull the server's head (unsaved edits are kept)", group: "Build", ex: ["Pull", "pull"], accel: "CmdOrCtrl+Shift+R", menu: "File" },
   { id: "edit", label: "Open a file, or pull with no name", group: "Build", ex: ["e", "edit"], args: "file", hidden: true },
   { id: "forward-sync", title: "Highlight in PDF", label: "Highlight the cursor's word in the PDF", group: "Build", ex: ["Highlight"], leader: "j", panes: ["source", "pdf", "agent"], accel: "CmdOrCtrl+J", menu: "Go" },
   { id: "latch", title: "Toggle Scroll Latching", label: "Scroll latching on or off", group: "Build", ex: ["Latch"], leader: "L", menu: "View" },
@@ -77,7 +77,10 @@ export const COMMANDS: CommandDef[] = [
   { id: "accept", label: "Accept edits or manual, for the chat on screen", group: "Claude", ex: ["Accept"], leader: "a" },
 
   // files
-  { id: "files", title: "Files", label: "Files", group: "Files", ex: ["Files"], leader: "f", menu: "View", sep: true },
+  { id: "files", title: "Open File…", label: "Open a file (palette)", group: "Files", ex: ["Files"], leader: "f", accel: "CmdOrCtrl+P", menu: "Go", sep: true },
+  { id: "palette-commands", title: "Commands…", label: "Search commands (palette)", group: "Files", ex: ["Commands"], leader: ":", accel: "CmdOrCtrl+Shift+P", menu: "Go" },
+  { id: "palette-outline", title: "Go to Section…", label: "Go to a section, figure, table or label (palette)", group: "Files", ex: ["Goto"], accel: "CmdOrCtrl+R", menu: "Go" },
+  { id: "palette-ex", title: "Ex Command…", label: "Ex command line", group: "Files", accel: "CmdOrCtrl+;", menu: "Go" },
   { id: "outline", title: "Outline", label: "Outline and files panel", group: "Files", ex: ["Outline"], leader: "o", menu: "View" },
   { id: "find", title: "Find and Replace", label: "Find and replace", group: "Files", ex: ["Find"], accel: "CmdOrCtrl+F", menu: "File" },
   { id: "add-files", title: "Add Files…", label: "Add files to the document", group: "Files", ex: ["AddFiles"], menu: "File" },

@@ -2,7 +2,7 @@
 // the Claude panel, palettes and the status line.
 
 import type { Bridge, DocumentInfo, OpenedDocument, Prefs, Session, StreamEvent, ThemePref, Version, Volume } from "../shared/types.js";
-import { byEx, byLeader, COMMANDS, type Pane } from "../shared/commands.js";
+import { byEx, byLeader, COMMANDS, keysOf, type Pane } from "../shared/commands.js";
 import { SourceEditor } from "./editor.js";
 import type { VimEngine } from "../vim/engine.js";
 import { parseLog, relPath, type Diagnostic } from "./log.js";
@@ -10,7 +10,8 @@ import { PdfPane } from "./pdf.js";
 import { Home } from "./home.js";
 import { SettingsView } from "./settings.js";
 import { SearchTab } from "./search.js";
-import { OutlinePanel } from "./outline.js";
+import { buildOutline, OutlinePanel } from "./outline.js";
+import { EX_NAMES } from "../vim/ex.js";
 import { Comments, COMMENTS_PATH, type Thread } from "./comments.js";
 import { ChatPanel } from "./chat.js";
 import { ChatBox } from "./chatbox.js";
@@ -656,6 +657,9 @@ const RUN: Record<string, (args: string, from: { visual?: boolean }) => void> = 
   "new-chat": () => newChatKey(),
   accept: () => acceptKey(),
   files: () => showFiles(),
+  "palette-commands": () => openPalette(">"),
+  "palette-outline": () => (S.doc ? openPalette("@") : message("Open a document first")),
+  "palette-ex": () => startEx(),
   outline: () => showOutline(),
   find: () => {
     if (S.current && !home.visible) search.show(S.current.editor, true);
@@ -713,6 +717,7 @@ function exCommand(cmd: string, args: string, _bang: boolean): boolean {
 
 /** The table's ␣ keys and other keys, as vim actions in an engine (an editor or the chat box). */
 function installCommandKeys(e: VimEngine, pane: Pane) {
+  e.completer = completeEx;
   for (const c of COMMANDS) {
     if (c.leader && (!c.panes || c.panes.includes(pane)))
       e.defineAction(`<leader>${c.leader}`, (eng) => runCommand(c.id, "", { visual: eng.mode.startsWith("visual") }), c.visual ? { modes: ["n", "v"] } : {});
@@ -790,27 +795,201 @@ interface PaletteItem {
   run: () => void;
 }
 
-let palette: { items: PaletteItem[]; filter: (q: string) => PaletteItem[]; sel: number } | null = null;
+/**
+ * One palette, four modes, picked by what the box starts with: nothing searches files, >
+ * commands by their long names, @ the outline, and : hands over to vim's own command line,
+ * which the palette then shows (with completions) while the keys keep going to vim, so maps
+ * and macros that type : still work.
+ */
+type PaletteMode = "files" | "commands" | "outline" | "ex";
+let palette: { mode: PaletteMode; items: PaletteItem[]; sel: number; engine?: VimEngine } | null = null;
 
-function openPalette(title: string, hint: string, items: PaletteItem[] | ((q: string) => PaletteItem[]), foot = "", placeholder = "") {
-  const all = typeof items === "function" ? null : items;
-  const filter = typeof items === "function" ? items : (q: string) => fuzzy(all!, q);
-  palette = { items: filter(""), filter, sel: 0 };
-  $("overlay").hidden = false;
-  $("palette-title").textContent = title;
-  $("palette-hint").textContent = hint;
-  $("palette-foot").textContent = foot;
+const PALETTE_TITLES: Record<PaletteMode, [string, string]> = {
+  files: ["Files", "⏎ open · > commands · @ outline · : ex · ⎋ close"],
+  commands: ["Commands", "⏎ run · ⎋ close"],
+  outline: ["Go to", "⏎ jump · ⎋ close"],
+  ex: ["Ex command", "Tab completes · ↑↓ history · ⏎ runs · ⎋ cancels"],
+};
+
+/** Opens the palette with this text in its box: "" files, ">" commands, "@" outline. */
+function openPalette(initial = "") {
+  if (initial.startsWith(":")) return startEx(initial.slice(1));
   const input = $<HTMLInputElement>("palette-input");
-  input.value = "";
-  input.placeholder = placeholder;
-  renderPalette();
+  input.hidden = false;
+  $("palette-cmd").hidden = true;
+  $("overlay").hidden = false;
+  input.value = initial;
+  palette = { mode: "files", items: [], sel: 0 };
+  updatePalette();
   input.focus();
 }
 
-function closePalette() {
+/** Re-reads the box: switches mode on its first character and filters. */
+function updatePalette() {
+  if (!palette || palette.mode === "ex") return;
+  const q = $<HTMLInputElement>("palette-input").value;
+  if (q.startsWith(":")) {
+    closePalette(false);
+    return startEx(q.slice(1));
+  }
+  const mode: PaletteMode = q.startsWith(">") ? "commands" : q.startsWith("@") ? "outline" : "files";
+  const rest = mode === "files" ? q : q.slice(1).trimStart();
+  palette.mode = mode;
+  palette.items = fuzzy(mode === "files" ? fileItems() : mode === "commands" ? commandItems() : outlineItems(), rest);
+  palette.sel = 0;
+  const [title, hint] = PALETTE_TITLES[mode];
+  $("palette-title").textContent = title;
+  $("palette-hint").textContent = hint;
+  $("palette-foot").textContent =
+    mode === "files" ? (S.doc ? (S.binary.length ? `${S.binary.length} other files (images, PDFs) stay on the server` : "") : "No document open") : mode === "outline" && !S.doc ? "No document open" : "";
+  renderPalette();
+}
+
+function fileItems(): PaletteItem[] {
+  if (!S.doc) return [];
+  const paths = Object.keys(S.texts).sort((a, b) => (a === S.doc!.main ? -1 : b === S.doc!.main ? 1 : a.localeCompare(b)));
+  return paths.map((p) => ({
+    label: p,
+    meta: S.files.get(p) && S.files.get(p)!.editor.text !== S.files.get(p)!.saved ? "edited" : "",
+    run: () => openFile(p),
+  }));
+}
+
+function commandItems(): PaletteItem[] {
+  return COMMANDS.filter((c) => !c.hidden).map((c) => ({
+    label: c.label,
+    sub: c.ex ? `:${c.ex[0]}${c.args ? ` ${c.args}` : ""}` : undefined,
+    meta: keysOf(c).map((k) => k.replace(/`/g, "")).join("  "),
+    run: () => runCommand(c.id),
+  }));
+}
+
+function outlineItems(): PaletteItem[] {
+  const main = S.doc?.main;
+  if (!main) return [];
+  return buildOutline(main, (p) => S.files.get(p)?.editor.text ?? S.texts[p]).map((e) => {
+    const page = pdf.pageOf(e.file, e.line + 1);
+    return {
+      label: e.label,
+      num: e.num || (e.kind === "label" ? "label" : ""),
+      pad: e.kind === "sec" ? e.depth : 0,
+      meta: page ? `p. ${page}` : "",
+      sub: e.file !== main ? e.file : undefined,
+      run: () => openFile(e.file).then(() => S.current?.editor.goto(e.line, S.current.editor.vim.doc.firstNonBlank(e.line), true)),
+    };
+  });
+}
+
+/** The vim engine that : goes to: the chat box when it has focus, else the source editor. */
+function exEngine(): VimEngine | null {
+  return S.focus === "agent" && S.agentOpen ? chatBox.vim : (S.current?.editor.vim ?? null);
+}
+
+/** Opens vim's command line (which the palette then shows), with text already typed. */
+function startEx(text = "") {
+  const v = exEngine();
+  if (!v) return message("Open a file first: : runs in the editor");
+  if (v === chatBox.vim) setFocus("agent");
+  else setFocus("source");
+  if (v.mode === "insert" || v.mode === "replace") v.feed("<Esc>");
+  if (!v.cmdline) v.feed(":");
+  if (v.cmdline) v.cmdline.text += text;
+  renderStatus();
+}
+
+/** Keeps the palette in step with vim's : command line; called after every key. */
+function syncExPalette() {
+  const v = exEngine();
+  const c = v?.cmdline?.prefix === ":" ? v.cmdline : null;
+  if (!c) {
+    if (palette?.mode === "ex") closePalette(false);
+    return;
+  }
+  if (palette && palette.mode !== "ex") closePalette(false);
+  if (!palette) {
+    palette = { mode: "ex", items: [], sel: 0, engine: v! };
+    $<HTMLInputElement>("palette-input").hidden = true;
+    $("palette-cmd").hidden = false;
+    $("overlay").hidden = false;
+    const [title, hint] = PALETTE_TITLES.ex;
+    $("palette-title").textContent = title;
+    $("palette-hint").textContent = hint;
+    $("palette-foot").textContent = "";
+  }
+  $("palette-cmd").replaceChildren(":" + c.text, h("span", { class: "cur", text: " " }));
+  // a bare range (":12", ":'<,'>") lists nothing until a command name starts; Tab still completes
+  const list = c.comp ? c.comp.list : /^\s*[%.$\d,'<>+\-]+\s*$/.test(c.text) ? [] : completeEx(c.text);
+  const items: PaletteItem[] = list.slice(0, 200).map((t) => ({
+    label: t,
+    sub: exDescription(t),
+    run: () => {
+      if (!v!.cmdline) return;
+      v!.cmdline.text = t;
+      v!.cmdline.comp = undefined;
+      syncExPalette();
+    },
+  }));
+  // nothing typed: recent commands first
+  if (!c.text && v!.cmdHistory.length)
+    items.unshift(
+      ...[...new Set([...v!.cmdHistory].reverse())].slice(0, 6).map((t) => ({
+        label: t,
+        meta: "recent",
+        run: () => {
+          if (!v!.cmdline) return;
+          v!.cmdline.text = t;
+          syncExPalette();
+        },
+      })),
+    );
+  palette.items = items;
+  palette.sel = c.comp ? c.comp.i : -1;
+  renderPalette();
+}
+
+/** The long name of the command an ex line runs, or "vim". */
+function exDescription(line: string): string {
+  const name = /^[\s%.$\d,'<>+\-]*([A-Za-z]+)/.exec(line)?.[1];
+  if (!name) return "";
+  const c = byEx(name);
+  return c ? c.label : EX_NAMES.includes(name) ? "vim" : "";
+}
+
+/** Whole-line completions for the : line: command names, then their arguments. */
+function completeEx(text: string): string[] {
+  const head = /^(\s*[%.$\d,'<>+\-]*\s*)([A-Za-z]*)$/.exec(text);
+  if (head) {
+    const [, range, word] = head;
+    const app = COMMANDS.filter((c) => !c.hidden).flatMap((c) => c.ex ?? []);
+    const names = [...new Set([...app, ...EX_NAMES])];
+    const exact = names.filter((n) => n.startsWith(word));
+    const loose = word ? names.filter((n) => !n.startsWith(word) && n.toLowerCase().startsWith(word.toLowerCase())) : [];
+    return [...exact.sort((a, b) => a.localeCompare(b)), ...loose].filter((n) => n !== word).map((n) => range + n);
+  }
+  const arg = /^(\s*[%.$\d,'<>+\-]*\s*)([A-Za-z]+)(!?\s+)(.*)$/.exec(text);
+  if (!arg) return [];
+  const [, range, name, sep, typed] = arg;
+  let options: string[] = [];
+  const c = byEx(name);
+  if (c?.args?.includes("|")) options = c.args.split("|").map((x) => x.trim());
+  else if (c?.id === "edit") options = Object.keys(S.texts).sort();
+  else if (name === "set" || name === "se") options = ["tabstop=", "shiftwidth=", "expandtab", "noexpandtab", "autoindent", "ignorecase", "noignorecase", "smartcase", "nosmartcase", "wrapscan", "nowrapscan", "textwidth=", "iskeyword=", "hlsearch", "nohlsearch", "clipboard=unnamed"];
+  const last = typed.lastIndexOf(" ") + 1;
+  const done = typed.slice(0, last);
+  const word = typed.slice(last);
+  return options.filter((o) => o.startsWith(word) && o !== word).map((o) => `${range}${name}${sep}${done}${o}`);
+}
+
+function closePalette(refocusAfter = true) {
+  const p = palette;
   palette = null;
   $("overlay").hidden = true;
-  refocus();
+  // leaving the ex palette by a click outside cancels vim's command line
+  if (p?.mode === "ex" && p.engine?.cmdline) {
+    p.engine.feed("<Esc>");
+    renderStatus();
+  }
+  if (refocusAfter) refocus();
 }
 
 function renderPalette() {
@@ -820,7 +999,7 @@ function renderPalette() {
     ...palette.items.map((it, i) =>
       h(
         "button",
-        { class: "item" + (i === palette!.sel ? " sel" : ""), style: it.pad ? `padding-left:${8 + it.pad * 16}px` : undefined, onclick: () => pick(i) },
+        { class: "item" + (i === palette!.sel ? " sel" : ""), style: it.pad ? `padding-left:${8 + it.pad * 16}px` : undefined, onmousedown: (e: MouseEvent) => e.preventDefault(), onclick: () => pick(i) },
         it.num !== undefined ? h("span", { class: "num", text: it.num }) : null,
         h("span", { class: "label" }, it.label, it.sub ? h("span", { class: "sub", text: it.sub }) : null),
         it.badge ? h("span", { class: "badge " + (it.badge.cls ?? ""), text: it.badge.text }) : null,
@@ -828,11 +1007,16 @@ function renderPalette() {
       ),
     ),
   );
-  (list.children[palette.sel] as HTMLElement | undefined)?.scrollIntoView({ block: "nearest" });
+  (list.children[Math.max(0, palette.sel)] as HTMLElement | undefined)?.scrollIntoView({ block: "nearest" });
 }
 
 function pick(i: number) {
-  const it = palette?.items[i];
+  const p = palette;
+  const it = p?.items[i];
+  if (p?.mode === "ex") {
+    it?.run(); // fills vim's command line; Enter runs it
+    return;
+  }
   closePalette();
   it?.run();
 }
@@ -865,13 +1049,7 @@ function showDocuments() {
 
 function showFiles() {
   if (!S.doc) return showDocuments();
-  const paths = Object.keys(S.texts).sort((a, b) => (a === S.doc!.main ? -1 : b === S.doc!.main ? 1 : a.localeCompare(b)));
-  const items = paths.map((p) => ({
-    label: p,
-    meta: S.files.get(p) && S.files.get(p)!.editor.text !== S.files.get(p)!.saved ? "edited" : "",
-    run: () => openFile(p),
-  }));
-  openPalette("Files", "⏎ open · ⎋ close", items, S.binary.length ? `${S.binary.length} other files (images, PDFs) stay on the server` : "");
+  openPalette("");
 }
 
 function showOutline() {
@@ -1513,8 +1691,9 @@ function renderStatus() {
     mode.textContent = m === "visual-line" ? "V-LINE" : m === "visual-block" ? "V-BLOCK" : m === "operator-pending" ? "NORMAL" : m.toUpperCase();
     mode.className = "mode " + (m.startsWith("visual") ? "visual" : m === "insert" ? "insert" : m === "replace" ? "replace" : "");
   }
+  syncExPalette();
   const cl = $("cmdline");
-  if (v?.cmdline) {
+  if (v?.cmdline && v.cmdline.prefix !== ":") {
     cl.replaceChildren(v.cmdline.prefix + v.cmdline.text, h("span", { class: "cur", text: " " }));
   } else cl.replaceChildren();
   $("status-file").textContent = S.focus === "pdf" ? `PDF · page ${pdf.currentPage} of ${pdf.pageCount}` : f ? f.path : "";
@@ -1622,12 +1801,7 @@ function wireUi() {
 
   // palette keys
   const pin = $<HTMLInputElement>("palette-input");
-  pin.addEventListener("input", () => {
-    if (!palette) return;
-    palette.items = palette.filter(pin.value);
-    palette.sel = 0;
-    renderPalette();
-  });
+  pin.addEventListener("input", () => updatePalette());
   pin.addEventListener("keydown", (e) => {
     if (!palette) return;
     const move = (d: number) => {
@@ -1642,6 +1816,10 @@ function wireUi() {
     e.preventDefault();
   });
   $("overlay").addEventListener("mousedown", (e) => e.target === $("overlay") && closePalette());
+  // clicks in the ex palette leave the keys with vim
+  $("palette").addEventListener("mousedown", (e) => {
+    if (palette?.mode === "ex" && (e.target as HTMLElement).id !== "palette-input") e.preventDefault();
+  });
 
   // login
   $("login-form").addEventListener("submit", async (e) => {
