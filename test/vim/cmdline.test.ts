@@ -40,3 +40,18 @@ describe(": command line", () => {
     expect(e.cmdline!.text).toBe("se");
   });
 });
+
+describe("easymotion label letters", () => {
+  it("uses the engine's letters and drops targets beyond what they can label", async () => {
+    const { makeLabels } = await import("../../src/vim/plugins/easymotion");
+    expect(makeLabels(3, "aoeu")).toEqual(["a", "o", "e"]);
+    expect(makeLabels(40, "hjkl").length).toBe(16);
+    const e = new VimEngine(new MemoryHost(Array.from({ length: 30 }, (_, i) => `w${i}`).join(" ")), { leader: " " });
+    const { installPlugins } = await import("../../src/vim/plugins/index");
+    installPlugins(e);
+    e.labelKeys = "hjkl";
+    e.feed("  w");
+    e.feed("hj"); // 29 targets but 16 labels, all two-letter: hh, hj, …
+    expect(e.cursor).toEqual({ line: 0, ch: 6 }); // the second-nearest word
+  });
+});
