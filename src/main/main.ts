@@ -1,6 +1,6 @@
 // Electron main process: the window, the server connection and every network call.
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, normalize, sep } from "node:path";
@@ -69,13 +69,26 @@ function need(): Api {
 // ------------------------------------------------------------------ prefs
 
 const prefsFile = () => join(app.getPath("userData"), "prefs.json");
-const DEFAULT_PREFS: Prefs = { theme: "paper", lastDocument: null, latch: true, vimrc: "" };
+const DEFAULT_PREFS: Prefs = { theme: "system", lastDocument: null, latch: true, vimrc: "" };
 function readPrefs(): Prefs {
+  let p: Prefs;
   try {
-    return { ...DEFAULT_PREFS, ...JSON.parse(readFileSync(prefsFile(), "utf8")) };
+    p = { ...DEFAULT_PREFS, ...JSON.parse(readFileSync(prefsFile(), "utf8")) };
   } catch {
-    return { ...DEFAULT_PREFS };
+    p = { ...DEFAULT_PREFS };
   }
+  // the first themes were named after the mockups
+  const old = p.theme as string;
+  if (old === "paper") p.theme = "light";
+  else if (old === "terminal") p.theme = "dark";
+  else if (old !== "light" && old !== "dark") p.theme = "system";
+  return p;
+}
+
+/** Native parts (dialogs, menus, the renderer's prefers-color-scheme) follow the theme setting. */
+function applyNativeTheme(p: Prefs) {
+  nativeTheme.themeSource = p.theme;
+  win?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#0e0f12" : "#e9e8e3");
 }
 
 // ------------------------------------------------------------------ documents
@@ -394,6 +407,7 @@ function setupIpc() {
     const next = { ...readPrefs(), ...p };
     mkdirSync(dirname(prefsFile()), { recursive: true });
     writeFileSync(prefsFile(), JSON.stringify(next, null, 2));
+    if (p.theme) applyNativeTheme(next);
     return next;
   });
   handle("pickFolder", () => pickFolder());
@@ -409,7 +423,22 @@ function setupIpc() {
 function menu() {
   const send = (cmd: string) => () => win?.webContents.send("command", cmd);
   const tpl: MenuItemConstructorOptions[] = [
-    { role: "appMenu" },
+    {
+      label: app.name,
+      submenu: [
+        { role: "about" },
+        { type: "separator" },
+        { label: "Settings…", accelerator: "CmdOrCtrl+,", click: send("settings") },
+        { type: "separator" },
+        { role: "services" },
+        { type: "separator" },
+        { role: "hide" },
+        { role: "hideOthers" },
+        { role: "unhide" },
+        { type: "separator" },
+        { role: "quit" },
+      ],
+    },
     {
       label: "File",
       submenu: [
@@ -458,13 +487,14 @@ function menu() {
 }
 
 async function createWindow() {
+  nativeTheme.themeSource = readPrefs().theme;
   win = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 900,
     minHeight: 560,
     titleBarStyle: "hiddenInset",
-    backgroundColor: readPrefs().theme === "terminal" ? "#0e0f12" : "#e9e8e3",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#0e0f12" : "#e9e8e3",
     webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true },
   });
   // The renderer blocks unload while files are unsaved; ask instead of silently refusing.
