@@ -7,7 +7,7 @@
 #   APPLE_API_KEY_P8      App Store Connect API key (.p8 file contents), for notarization
 #   APPLE_API_KEY_ID      that key's ID
 #   APPLE_API_ISSUER      the issuer ID shown above the keys list
-# Without them the build is unsigned and macOS asks you to approve it on first open.
+# Without them the build is only ad-hoc signed and macOS asks you to approve it on first open.
 name: Release
 
 on:
@@ -72,8 +72,10 @@ jobs:
             echo "CSC_KEY_PASSWORD=$MAC_CERT_PASSWORD" >> "$GITHUB_ENV"
             echo "Signing with the Developer ID certificate."
           else
-            echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
-            echo "::warning::No MAC_CERT_P12_BASE64 secret: building an unsigned app."
+            # Ad-hoc signature: without any signature, Apple Silicon Macs call the
+            # downloaded app "damaged" instead of offering Open Anyway.
+            echo "DIST_ARGS=-c.mac.identity=-" >> "$GITHUB_ENV"
+            echo "::warning::No MAC_CERT_P12_BASE64 secret: building an ad-hoc signed app (not notarized)."
           fi
           if [ -n "$MAC_CERT_P12_BASE64" ] && [ -n "$APPLE_API_KEY_P8" ]; then
             key="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY_ID.p8"
@@ -84,12 +86,13 @@ jobs:
             echo "Notarizing with the App Store Connect API key."
           fi
 
-      - run: npm run dist
+      - run: npm run dist -- $DIST_ARGS
 
       - name: Check the app
         run: |
           app="$(ls -d out/mac*/*.app | head -1)"
-          codesign -dv --verbose=2 "$app" 2>&1 | grep -E 'Authority|TeamIdentifier|Signature' || true
+          codesign -dv --verbose=2 "$app" 2>&1 | grep -E 'Authority|TeamIdentifier|Signature|flags' || true
+          codesign --verify --deep --strict --verbose=2 "$app"
           spctl -a -vv -t exec "$app" || echo "Gatekeeper does not accept this build (expected when unsigned)."
 
       - uses: actions/upload-artifact@v4
