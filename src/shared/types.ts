@@ -262,6 +262,8 @@ export interface Prefs {
   lastDocument: string | null;
   latch: boolean;
   vimrc: string;
+  /** Letters for easymotion jump labels, best first (the nearest targets get the first ones). */
+  labelKeys: string;
 }
 
 export interface FolderScan {
