@@ -228,6 +228,30 @@ export interface Bridge {
   clipboardWrite(text: string): void;
   getPrefs(): Promise<Prefs>;
   setPrefs(p: Partial<Prefs>): Promise<Prefs>;
+  /** Auto updates: where they stand, a check now, the GitHub token, and restarting into a downloaded one. */
+  updateState(): Promise<UpdateState>;
+  checkForUpdates(): Promise<UpdateState>;
+  /** Stores the token encrypted with the keychain (empty removes it), then checks. */
+  setUpdateToken(token: string): Promise<UpdateState>;
+  hasUpdateToken(): Promise<boolean>;
+  /** Saves unsaved work, quits, installs the update and reopens. False if a failed save kept the app open. */
+  installUpdate(): Promise<boolean>;
+  onUpdate(cb: (s: UpdateState) => void): () => void;
+}
+
+export interface UpdateState {
+  /**
+   * disabled: not the packaged app; no-token: needs a GitHub token in Settings; idle: not checked yet;
+   * none: up to date; downloading; ready: downloaded, installs on quit; error: see message.
+   */
+  phase: "disabled" | "no-token" | "idle" | "checking" | "none" | "downloading" | "ready" | "error";
+  /** This app's version. */
+  current: string;
+  /** The newer version being downloaded or ready. */
+  version?: string;
+  percent?: number;
+  message?: string;
+  checkedAt?: number;
 }
 
 /** Light is the paper theme, dark the terminal one; system follows macOS. */
