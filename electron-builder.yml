@@ -11,9 +11,14 @@ files:
   - "!dist/**/*.map"
   - package.json
 mac:
+  # The .dmg is for installing by hand; the .zip is what auto updates download.
   target:
     - target: dmg
       arch: [arm64]
+    - target: zip
+      arch: [arm64]
+  # No spaces: GitHub renames them in asset names, and latest-mac.yml must match.
+  artifactName: TeX-dojo-${version}-${arch}-mac.${ext}
   category: public.app-category.productivity
   icon: build/icon.icns
   hardenedRuntime: true
@@ -22,4 +27,12 @@ mac:
 dmg:
   title: TeX dojo ${version}
   artifactName: TeX-dojo-${version}-${arch}.${ext}
-publish: null
+# Auto updates read GitHub releases. The release workflow uploads the files itself
+# (npm run dist passes --publish never); this config makes electron-builder write
+# latest-mac.yml and the .blockmap files next to the .zip.
+publish:
+  provider: github
+  owner: lennyitb
+  repo: texdojo-editor
+  private: true
+  releaseType: release

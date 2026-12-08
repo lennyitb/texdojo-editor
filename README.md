@@ -69,6 +69,8 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | `]t` | `:NextComment` | Next comment |
 | `[t` | `:PrevComment` | Previous comment |
 | `␣t`, ⌘⇧T | `:Theme light \| dark \| system` | Switch between the light and dark theme |
+|  | `:Update` `:CheckUpdates` | Check for updates |
+|  | `:Restart` | Restart to install the downloaded update |
 | `␣,`, ⌘, | `:Settings` `:Prefs` | Settings |
 <!-- keys:end -->
 

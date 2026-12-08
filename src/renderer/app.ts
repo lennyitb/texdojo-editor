@@ -1,14 +1,14 @@
 // The app shell: documents from the server, the source and PDF panes, the build drawer,
 // the Claude panel, palettes and the status line.
 
-import type { Bridge, DocumentInfo, OpenedDocument, Prefs, Session, StreamEvent, ThemePref, Version, Volume } from "../shared/types.js";
+import type { Bridge, DocumentInfo, OpenedDocument, Prefs, Session, StreamEvent, ThemePref, UpdateState, Version, Volume } from "../shared/types.js";
 import { byEx, byLeader, COMMANDS, keysOf, type Pane } from "../shared/commands.js";
 import { SourceEditor } from "./editor.js";
 import type { VimEngine } from "../vim/engine.js";
 import { parseLog, relPath, type Diagnostic } from "./log.js";
 import { PdfPane } from "./pdf.js";
 import { Home } from "./home.js";
-import { SettingsView } from "./settings.js";
+import { SettingsView, updateLine } from "./settings.js";
 import { SearchTab } from "./search.js";
 import { buildOutline, OutlinePanel } from "./outline.js";
 import { EX_NAMES } from "../vim/ex.js";
@@ -88,6 +88,8 @@ let search: SearchTab;
 let outline: OutlinePanel;
 const comments = new Comments();
 let me = "Lenny";
+let update: UpdateState = { phase: "idle", current: "" };
+let updateToken = false;
 
 // ------------------------------------------------------------------ boot
 
@@ -107,7 +109,23 @@ async function boot() {
       }
     },
     close: () => hideSettings(),
+    update: () => update,
+    hasUpdateToken: () => updateToken,
+    setUpdateToken: async (t) => {
+      try {
+        update = await td.setUpdateToken(t);
+        updateToken = !!t.trim();
+        message(t.trim() ? "GitHub token saved; checking for updates" : "GitHub token removed; updates are off");
+      } catch (e) {
+        message((e as Error).message, "error");
+      }
+    },
+    checkForUpdates: () => checkForUpdates(),
+    installUpdate: () => restartToUpdate(),
   });
+  [update, updateToken] = await Promise.all([td.updateState(), td.hasUpdateToken()]);
+  td.onUpdate(onUpdate);
+  renderUpdatePill();
   pdf = new PdfPane($("pdf-host"), {
     sourceOf: (file) => S.files.get(file)?.editor.text ?? S.texts[file] ?? null,
     onReverse: (t) => {
@@ -688,7 +706,75 @@ const RUN: Record<string, (args: string, from: { visual?: boolean }) => void> = 
     setTheme(t);
   },
   settings: () => (settings.visible ? hideSettings() : showSettings()),
+  "check-updates": () => checkForUpdates(),
+  "restart-update": () => restartToUpdate(),
 };
+
+// ------------------------------------------------------------------ updates
+
+/** Set by a manual check, so its outcome lands in the status line; launch checks stay quiet. */
+let updateAsked = false;
+/** The pill's Later hides it until the next version. */
+let updateDismissed = "";
+
+function onUpdate(u: UpdateState) {
+  const was = update.phase;
+  update = u;
+  if (u.phase === "ready" && was !== "ready") td.notify("TeX dojo update ready", `Version ${u.version} installs when you quit, or restart now.`);
+  if (updateAsked && (u.phase === "none" || u.phase === "error" || u.phase === "ready" || u.phase === "no-token")) {
+    updateAsked = false;
+    message(updateLine(u), u.phase === "error" ? "error" : "info");
+  } else if (updateAsked && u.phase === "downloading" && was !== "downloading") message(updateLine(u));
+  renderUpdatePill();
+  if (settings.visible) settings.render();
+}
+
+async function checkForUpdates() {
+  if (update.phase === "disabled") return message(updateLine(update));
+  if (update.phase === "ready") return message(updateLine(update) + " :Restart restarts now.");
+  if (!updateToken) {
+    showSettings();
+    return message("Updates need a GitHub token: paste one under Updates", "error");
+  }
+  updateAsked = true;
+  message("Checking for updates…");
+  onUpdate(await td.checkForUpdates());
+}
+
+async function restartToUpdate() {
+  if (update.phase !== "ready") return message(update.phase === "downloading" ? updateLine(update) : "No update is downloaded yet. :Update checks for one.");
+  message(`Saving, then restarting into ${update.version}…`);
+  const ok = await td.installUpdate();
+  if (!ok) message("Still open: saving failed, so the update waits for the next quit", "error");
+}
+
+/** A small corner card once an update is downloaded, above every view (editor, home, settings). */
+function renderUpdatePill() {
+  let el = document.getElementById("update-pill");
+  const show = update.phase === "ready" && updateDismissed !== update.version;
+  if (!show) {
+    el?.remove();
+    return;
+  }
+  if (!el) {
+    el = h("div", { id: "update-pill", role: "status" });
+    document.body.append(el);
+  }
+  el.replaceChildren(
+    h("span", { text: `TeX dojo ${update.version} is ready` }),
+    h("button", { class: "btn small primary", text: "Restart", title: "Saves your work, then restarts into the new version (:Restart)", onclick: () => restartToUpdate() }),
+    h("button", {
+      class: "btn small",
+      text: "Later",
+      title: "It installs when you quit",
+      onclick: () => {
+        updateDismissed = update.version ?? "";
+        renderUpdatePill();
+        refocus();
+      },
+    }),
+  );
+}
 
 /** Runs a command from the table, from any of its keys, its ex names or the menu. */
 function runCommand(id: string, args = "", from: { visual?: boolean } = {}) {
