@@ -93,6 +93,8 @@ export const COMMANDS: CommandDef[] = [
 
   // view
   { id: "theme", title: "Toggle Light/Dark Theme", label: "Switch between the light and dark theme", group: "View", ex: ["Theme"], args: "light | dark | system", leader: "t", accel: "CmdOrCtrl+Shift+T", menu: "View", sep: true },
+  { id: "check-updates", label: "Check for updates", group: "View", ex: ["Update", "CheckUpdates"] },
+  { id: "restart-update", label: "Restart to install the downloaded update", group: "View", ex: ["Restart"] },
   { id: "settings", label: "Settings", group: "View", ex: ["Settings", "Prefs"], leader: ",", accel: "CmdOrCtrl+," },
 ];
 
