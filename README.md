@@ -57,6 +57,30 @@ and LaTeX text objects (`ie`/`ae` environments, `ic`/`ac` commands, `i$`/`a$` ma
 
 In the PDF: `j` `k`, `⌃d` `⌃u`, `J` `K` by page, `gg` `G`, `+` `-` `0` zoom.
 
+## Release
+
+Push a version tag and GitHub Actions builds `TeX-dojo-<version>-arm64.dmg` on a macOS runner
+and attaches it to a GitHub release (`.github/workflows/release.yml`):
+
+```
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+`npm run dist` builds the same .dmg locally into `out/`. The icon is `build/icon.svg` (icon B,
+torii and sun), rendered to `build/icon.png` and `build/icon.icns` (16 to 1024 px, 1x and 2x).
+
+Signing and notarization turn on when these repository secrets are set; without them the
+build is unsigned and macOS asks you to allow it on first open (right-click › Open, or System
+Settings › Privacy & Security › Open Anyway).
+
+| Secret | What it is |
+| --- | --- |
+| `MAC_CERT_P12_BASE64` | Your *Developer ID Application* certificate with its private key, exported from Keychain Access as a .p12, then `base64 -i cert.p12 \| pbcopy` |
+| `MAC_CERT_PASSWORD` | The password you gave the .p12 on export |
+| `APPLE_API_KEY_P8` | An App Store Connect API key (Users and Access › Integrations › Team Keys, Developer access): the whole .p8 file |
+| `APPLE_API_KEY_ID` | That key's Key ID |
+| `APPLE_API_ISSUER` | The Issuer ID shown above the keys list |
+
 ## Tests
 
 `npm test` runs the SyncTeX tests (Lab 08 ground truth) and the vim tests (the neovim oracle
