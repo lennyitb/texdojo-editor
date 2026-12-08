@@ -1,0 +1,133 @@
+// Every app command in one table: its long label (searched with > in the palette), its ex
+// names (:Export zip), its key after ␣ (the leader), its ⌘ key and where it sits in the
+// menu. The renderer installs the vim actions and the : commands from it, the main process
+// builds the menu from it, and the README's key table is generated from it
+// (`npm run keys`), so none of them drift. Handlers live in the renderer, by id.
+
+/** Where a ␣ key works: the source editor, the PDF, the sidebar and chat box, or an empty document. */
+export type Pane = "source" | "pdf" | "agent" | "empty";
+
+export type Group = "Panes" | "Build" | "Claude" | "Files" | "Comments" | "Problems" | "Documents" | "View";
+
+export interface CommandDef {
+  id: string;
+  /** The long name, as in the menu and the > palette. */
+  label: string;
+  group: Group;
+  /** Ex names; the first is the one shown. App names start with a capital (vim's are lowercase). */
+  ex?: string[];
+  /** Usage of the ex arguments, e.g. "pdf | zip | folder". */
+  args?: string;
+  /** The key after ␣. */
+  leader?: string;
+  /** Other normal-mode keys in the source editor, e.g. "]t". */
+  keys?: string[];
+  /** Where the ␣ key works; every pane when left out. */
+  panes?: Pane[];
+  /** The ␣ key works in visual mode too (with the selection). */
+  visual?: boolean;
+  /** An Electron accelerator, shown in the menu: "CmdOrCtrl+Shift+O". */
+  accel?: string;
+  /** The menu item's name (Title Case), for commands that have one. */
+  title?: string;
+  /** The menu it sits in, in table order; sep puts a separator above it. */
+  menu?: "File" | "View" | "Go";
+  sep?: boolean;
+  /** Left out of the > palette and the README (vim spellings that duplicate another command). */
+  hidden?: boolean;
+}
+
+export const COMMANDS: CommandDef[] = [
+  // panes
+  { id: "focus-editor", title: "Editor", label: "Go to the editor", group: "Panes", ex: ["Editor"], leader: "e", accel: "CmdOrCtrl+E", menu: "Go" },
+  { id: "focus-pdf", title: "PDF", label: "Go to the PDF", group: "Panes", ex: ["Pdf", "PDF"], leader: "p", menu: "Go" },
+  { id: "focus-chat", title: "Claude Chat", label: "Go to the Claude chat", group: "Panes", ex: ["Chat"], accel: "CmdOrCtrl+K", menu: "Go" },
+  { id: "normal-mode", title: "Normal Mode", label: "Normal mode (leave insert mode)", group: "Panes", accel: "CmdOrCtrl+N", menu: "Go" },
+  { id: "claude", title: "Claude Sidebar", label: "Claude sidebar: open and move into it, or close it", group: "Panes", ex: ["Claude"], leader: "c", menu: "View" },
+  { id: "comments", title: "Comments Sidebar", label: "Comments sidebar: open and move into it, or close it", group: "Panes", ex: ["Comments"], leader: "C", menu: "View" },
+  { id: "sidebar", title: "Toggle Sidebar", label: "Show or hide the sidebar", group: "Panes", ex: ["Sidebar"], accel: "CmdOrCtrl+B", menu: "View" },
+
+  // documents
+  { id: "home", title: "Home", label: "Welcome screen", group: "Documents", ex: ["Home", "Welcome"], leader: "w", accel: "CmdOrCtrl+Shift+H", menu: "File", sep: true },
+  { id: "documents", title: "All Documents", label: "All documents", group: "Documents", ex: ["Docs", "Documents"], leader: "d", accel: "CmdOrCtrl+O", menu: "File" },
+  { id: "new-document", title: "New Document…", label: "New document", group: "Documents", ex: ["New"], menu: "File" },
+  { id: "new-from-folder", title: "New Document from Folder…", label: "New document from a local folder", group: "Documents", ex: ["NewFromFolder"], menu: "File" },
+  { id: "export-pdf", title: "Export PDF…", label: "Export the PDF", group: "Documents", ex: ["Export"], args: "pdf | zip | folder", accel: "CmdOrCtrl+Shift+E", menu: "File", sep: true },
+  { id: "export-zip", title: "Export Source as Zip…", label: "Export the source as a zip", group: "Documents", ex: ["ExportZip"], menu: "File" },
+  { id: "export-folder", title: "Export Source to Folder…", label: "Export the source to a folder", group: "Documents", ex: ["ExportFolder"], menu: "File" },
+  { id: "quit-hint", label: "Close the window", group: "Documents", ex: ["q", "quit"], hidden: true },
+
+  // build
+  { id: "save-build", title: "Save and Build", label: "Save to the server and build", group: "Build", ex: ["w", "write", "up", "update", "wa", "wall", "x", "wq"], leader: "b", accel: "CmdOrCtrl+S", menu: "File", sep: true },
+  { id: "build", label: "Build without saving", group: "Build", ex: ["Build", "make"] },
+  { id: "pull", title: "Pull from Server", label: "Pull the server's head (unsaved edits are kept)", group: "Build", ex: ["Pull", "pull"], accel: "CmdOrCtrl+Shift+P", menu: "File" },
+  { id: "edit", label: "Open a file, or pull with no name", group: "Build", ex: ["e", "edit"], args: "file", hidden: true },
+  { id: "forward-sync", title: "Highlight in PDF", label: "Highlight the cursor's word in the PDF", group: "Build", ex: ["Highlight"], leader: "j", panes: ["source", "pdf", "agent"], accel: "CmdOrCtrl+J", menu: "Go" },
+  { id: "latch", title: "Toggle Scroll Latching", label: "Scroll latching on or off", group: "Build", ex: ["Latch"], leader: "L", menu: "View" },
+  { id: "log", title: "Build Log", label: "Build log", group: "Build", ex: ["Log"], leader: "l", accel: "CmdOrCtrl+L", menu: "View" },
+  { id: "history", title: "History", label: "History", group: "Build", ex: ["History"], leader: "h", menu: "View" },
+
+  // problems
+  { id: "problems", title: "Problems", label: "Problems list", group: "Problems", ex: ["Problems", "copen"], leader: "q", menu: "View" },
+  { id: "next-problem", title: "Next Problem", label: "Next problem", group: "Problems", ex: ["cn", "cnext"], keys: ["]q"], menu: "Go", sep: true },
+  { id: "prev-problem", title: "Previous Problem", label: "Previous problem", group: "Problems", ex: ["cp", "cprevious"], keys: ["[q"], menu: "Go" },
+
+  // Claude
+  { id: "new-chat", label: "New Claude chat", group: "Claude", ex: ["NewChat"], leader: "n" },
+  { id: "accept", label: "Accept edits or manual, for the chat on screen", group: "Claude", ex: ["Accept"], leader: "a" },
+
+  // files
+  { id: "files", title: "Files", label: "Files", group: "Files", ex: ["Files"], leader: "f", menu: "View", sep: true },
+  { id: "outline", title: "Outline", label: "Outline and files panel", group: "Files", ex: ["Outline"], leader: "o", menu: "View" },
+  { id: "find", title: "Find and Replace", label: "Find and replace", group: "Files", ex: ["Find"], accel: "CmdOrCtrl+F", menu: "File" },
+  { id: "add-files", title: "Add Files…", label: "Add files to the document", group: "Files", ex: ["AddFiles"], menu: "File" },
+  { id: "attach", title: "Attach Folder Read-Only…", label: "Attach a folder read-only", group: "Files", ex: ["Attach"], leader: "v", accel: "CmdOrCtrl+Shift+O", menu: "File" },
+
+  // comments
+  { id: "comment", label: "Comment on the line or selection", group: "Comments", ex: ["Comment"], args: "text", leader: "m", panes: ["source"], visual: true },
+  { id: "next-comment", label: "Next comment", group: "Comments", ex: ["NextComment"], keys: ["]t"] },
+  { id: "prev-comment", label: "Previous comment", group: "Comments", ex: ["PrevComment"], keys: ["[t"] },
+
+  // view
+  { id: "theme", title: "Toggle Light/Dark Theme", label: "Switch between the light and dark theme", group: "View", ex: ["Theme"], args: "light | dark | system", leader: "t", accel: "CmdOrCtrl+Shift+T", menu: "View", sep: true },
+  { id: "settings", label: "Settings", group: "View", ex: ["Settings", "Prefs"], leader: ",", accel: "CmdOrCtrl+," },
+];
+
+export const byId = new Map(COMMANDS.map((c) => [c.id, c]));
+
+/** The command an ex name runs, if any. */
+export function byEx(name: string): CommandDef | undefined {
+  return COMMANDS.find((c) => c.ex?.includes(name));
+}
+
+/** The command a ␣ key runs in a pane, if any. */
+export function byLeader(key: string, pane: Pane): CommandDef | undefined {
+  return COMMANDS.find((c) => c.leader === key && (!c.panes || c.panes.includes(pane)));
+}
+
+/** "CmdOrCtrl+Shift+O" → "⌘⇧O". */
+export function accelLabel(a: string): string {
+  const map: Record<string, string> = { CmdOrCtrl: "⌘", Cmd: "⌘", Command: "⌘", Shift: "⇧", Alt: "⌥", Option: "⌥", Ctrl: "⌃", Control: "⌃" };
+  return a
+    .split("+")
+    .map((p) => map[p] ?? p.toUpperCase())
+    .join("");
+}
+
+/** Every way to run a command, for the README and (later) the palette and overlay. */
+export function keysOf(c: CommandDef): string[] {
+  const out: string[] = [];
+  if (c.leader) out.push(`\`␣${c.leader}\``);
+  for (const k of c.keys ?? []) out.push(`\`${k}\``);
+  if (c.accel) out.push(accelLabel(c.accel));
+  return out;
+}
+
+/** The README's command table, as markdown. */
+export function keyTable(): string {
+  const rows = COMMANDS.filter((c) => !c.hidden).map((c) => {
+    const ex = (c.ex ?? []).map((n, i) => `\`:${n}${i === 0 && c.args ? ` ${c.args}` : ""}\``).join(" ");
+    return `| ${keysOf(c).join(", ")} | ${ex.replace(/\|/g, "\\|")} | ${c.label} |`;
+  });
+  return ["| Keys | Ex command | Does |", "| --- | --- | --- |", ...rows].join("\n");
+}
