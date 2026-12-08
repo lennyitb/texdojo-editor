@@ -14,6 +14,8 @@ export interface ChatBoxHost {
   message(text: string, kind: "info" | "error"): void;
   clipboardRead(): string;
   clipboardWrite(text: string): void;
+  /** App ex commands (:w, :Theme…), as in the source editor. */
+  exCommand?(cmd: string, args: string, bang: boolean): boolean;
 }
 
 export class ChatBox {
@@ -33,7 +35,7 @@ export class ChatBox {
     this.editor = new SourceEditor(
       host,
       {
-        exCommand: () => false,
+        exCommand: (cmd, args, bang) => cb.exCommand?.(cmd, args, bang) ?? false,
         message: (t, k) => cb.message(t, k),
         onState: () => cb.onState(),
         onChange: () => this.showHint(),

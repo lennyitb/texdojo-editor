@@ -1,8 +1,10 @@
 // The app shell: documents from the server, the source and PDF panes, the build drawer,
 // the Claude panel, palettes and the status line.
 
-import type { Bridge, DocumentInfo, OpenedDocument, Prefs, Session, StreamEvent, Version, Volume } from "../shared/types.js";
+import type { Bridge, DocumentInfo, OpenedDocument, Prefs, Session, StreamEvent, ThemePref, Version, Volume } from "../shared/types.js";
+import { byEx, byLeader, COMMANDS, type Pane } from "../shared/commands.js";
 import { SourceEditor } from "./editor.js";
+import type { VimEngine } from "../vim/engine.js";
 import { parseLog, relPath, type Diagnostic } from "./log.js";
 import { PdfPane } from "./pdf.js";
 import { Home } from "./home.js";
@@ -203,19 +205,11 @@ async function boot() {
       message: (t, k) => message(t, k),
       clipboardRead: () => td.clipboardRead(),
       clipboardWrite: (t) => td.clipboardWrite(t),
+      exCommand: (cmd, args, bang) => exCommand(cmd, args, bang),
     },
     S.prefs.vimrc,
   );
-  {
-    const v = chatBox.vim;
-    const act = (keys: string, fn: () => void) => v.defineAction(keys, () => fn());
-    act("<leader>e", () => setFocus("source"));
-    act("<leader>p", () => setFocus("pdf"));
-    act("<leader>c", () => sidebarKey("claude"));
-    act("<leader>C", () => sidebarKey("comments"));
-    act("<leader>n", newChatKey);
-    act("<leader>a", acceptKey);
-  }
+  installCommandKeys(chatBox.vim, "agent");
   wireUi();
   wireDrop();
   const c = await td.connection();
@@ -636,121 +630,100 @@ async function pull() {
 
 // ------------------------------------------------------------------ ex commands and leader keys
 
-function exCommand(cmd: string, args: string, _bang: boolean): boolean {
-  switch (cmd) {
-    case "w":
-    case "write":
-    case "up":
-    case "update":
-    case "wa":
-    case "wall":
-      saveAndBuild();
-      return true;
-    case "x":
-    case "wq":
-      saveAndBuild();
-      return true;
-    case "make":
-    case "Build":
-      build();
-      return true;
-    case "e":
-    case "edit":
-      if (args) openFile(args.trim());
-      else pull();
-      return true;
-    case "pull":
-    case "Pull":
-      pull();
-      return true;
-    case "q":
-    case "quit":
-      message("Close the window with ⌘W");
-      return true;
-    case "Docs":
-    case "Documents":
-      showDocuments();
-      return true;
-    case "Export": {
-      const what = (args.trim() || "pdf").toLowerCase();
-      if (what !== "pdf" && what !== "zip" && what !== "folder") {
-        message("Usage: :Export pdf | zip | folder", "error");
-        return true;
-      }
-      exportDoc(what);
-      return true;
-    }
-    case "Home":
-    case "Welcome":
-      showHome("welcome");
-      return true;
-    case "New":
-      home.newDocument();
-      return true;
-    case "Comment":
-      newComment(false, args.trim() || undefined);
-      return true;
-    case "Comments":
-      toggleSidebar("comments");
-      return true;
-    case "Files":
-      showFiles();
-      return true;
-    case "Outline":
-      showOutline();
-      return true;
-    case "Theme":
-      toggleTheme();
-      return true;
-    case "Settings":
-    case "Prefs":
-      showSettings();
-      return true;
-    case "Claude":
-      toggleSidebar("claude");
-      return true;
-    case "cn":
-    case "cnext":
-      nextProblem(1);
-      return true;
-    case "cp":
-    case "cprevious":
-      nextProblem(-1);
-      return true;
-    case "copen":
-      openDrawer("problems");
-      return true;
+/** What each command in the table (src/shared/commands.ts) does, by id. */
+const RUN: Record<string, (args: string, from: { visual?: boolean }) => void> = {
+  "focus-editor": () => setFocus("source"),
+  "focus-pdf": () => setFocus("pdf"),
+  "focus-chat": () => {
+    if (!(S.agentOpen && S.sideTab === "claude")) toggleSidebar("claude", true);
+    setFocus("agent");
+  },
+  "normal-mode": () => normalMode(),
+  claude: () => sidebarKey("claude"),
+  comments: () => sidebarKey("comments"),
+  sidebar: () => toggleSidebar(S.sideTab, !S.agentOpen),
+  "save-build": () => saveAndBuild(),
+  build: () => build(),
+  pull: () => pull(),
+  edit: (args) => (args.trim() ? openFile(args.trim()) : pull()),
+  "forward-sync": () => forwardSync(),
+  latch: () => toggleLatch(),
+  log: () => toggleDrawer("log"),
+  history: () => toggleDrawer("history"),
+  problems: () => toggleDrawer("problems"),
+  "next-problem": () => nextProblem(1),
+  "prev-problem": () => nextProblem(-1),
+  "new-chat": () => newChatKey(),
+  accept: () => acceptKey(),
+  files: () => showFiles(),
+  outline: () => showOutline(),
+  find: () => {
+    if (S.current && !home.visible) search.show(S.current.editor, true);
+  },
+  "add-files": () => addFilesDialog(),
+  attach: () => attachVolume(),
+  comment: (args, from) => newComment(!!from.visual, args.trim() || undefined),
+  "next-comment": () => nextThread(1),
+  "prev-comment": () => nextThread(-1),
+  home: () => showHome("welcome"),
+  documents: () => showDocuments(),
+  "new-document": () => home.newDocument(),
+  "new-from-folder": () => home.newDocument(undefined, true),
+  "export-pdf": (args) => {
+    const what = (args.trim() || "pdf").toLowerCase();
+    if (what !== "pdf" && what !== "zip" && what !== "folder") return message("Usage: :Export pdf | zip | folder", "error");
+    exportDoc(what);
+  },
+  "export-zip": () => exportDoc("zip"),
+  "export-folder": () => exportDoc("folder"),
+  "quit-hint": () => message("Close the window with ⌘W, or quit with ⌘Q"),
+  theme: (args) => {
+    const t = args.trim().toLowerCase();
+    if (!t) return void toggleTheme();
+    if (t !== "light" && t !== "dark" && t !== "system") return message("Usage: :Theme light | dark | system", "error");
+    setTheme(t);
+  },
+  settings: () => (settings.visible ? hideSettings() : showSettings()),
+};
+
+/** Runs a command from the table, from any of its keys, its ex names or the menu. */
+function runCommand(id: string, args = "", from: { visual?: boolean } = {}) {
+  const fn = RUN[id];
+  if (!fn) return message(`No command ${id}`, "error");
+  try {
+    fn(args, from);
+  } catch (e) {
+    message(String((e as Error).message ?? e), "error");
   }
-  return false;
+}
+
+/** ⌘N: normal mode in whichever vim box has focus. */
+function normalMode() {
+  const v = S.focus === "agent" ? chatBox.vim : S.current?.editor.vim;
+  if (!v) return;
+  if (v.cmdline || v.mode !== "normal") v.feed("<Esc>");
+}
+
+function exCommand(cmd: string, args: string, _bang: boolean): boolean {
+  const c = byEx(cmd);
+  if (!c) return false;
+  runCommand(c.id, args);
+  return true;
+}
+
+/** The table's ␣ keys and other keys, as vim actions in an engine (an editor or the chat box). */
+function installCommandKeys(e: VimEngine, pane: Pane) {
+  for (const c of COMMANDS) {
+    if (c.leader && (!c.panes || c.panes.includes(pane)))
+      e.defineAction(`<leader>${c.leader}`, (eng) => runCommand(c.id, "", { visual: eng.mode.startsWith("visual") }), c.visual ? { modes: ["n", "v"] } : {});
+    if (pane === "source") for (const k of c.keys ?? []) e.defineAction(k, () => runCommand(c.id));
+  }
 }
 
 function installLeaderKeys(f: OpenFile) {
   const e = f.editor.vim;
+  installCommandKeys(e, "source");
   const act = (keys: string, fn: () => void) => e.defineAction(keys, () => fn());
-  act("<leader>b", saveAndBuild);
-  act("<leader>d", showDocuments);
-  act("<leader>w", () => showHome("welcome"));
-  act("<leader>f", showFiles);
-  act("<leader>o", showOutline);
-  act("<leader>c", () => sidebarKey("claude"));
-  act("<leader>n", newChatKey);
-  act("<leader>a", acceptKey);
-  act("<leader>v", () => attachVolume());
-  act("<leader>C", () => sidebarKey("comments"));
-  act("<leader>e", () => setFocus("source"));
-  e.defineAction("<leader>m", (eng) => newComment(eng.mode.startsWith("visual")), { modes: ["n", "v"] });
-  act("]t", () => nextThread(1));
-  act("[t", () => nextThread(-1));
-  act("<leader>l", () => toggleDrawer("log"));
-  act("<leader>q", () => toggleDrawer("problems"));
-  act("<leader>h", () => toggleDrawer("history"));
-  act("<leader>t", toggleTheme);
-  act("<leader>,", showSettings);
-  act("<leader>p", () => setFocus("pdf"));
-  act("<leader>j", forwardSync);
-  act("<leader>L", toggleLatch);
-  act("]q", () => nextProblem(1));
-  act("[q", () => nextProblem(-1));
   act("<C-w>l", () => setFocus("pdf"));
   act("<C-w><C-l>", () => setFocus("pdf"));
   act("<C-w>w", () => setFocus("pdf"));
@@ -1042,20 +1015,14 @@ function paneLeaderKey(e: KeyboardEvent): boolean {
   paneLeader = false;
   showPaneLeader(false);
   e.preventDefault();
-  if (e.key === "e" || e.key === "Escape") setFocus(e.key === "e" ? "source" : S.focus);
-  else if (e.key === "p") setFocus("pdf");
-  else if (e.key === "c") sidebarKey("claude");
-  else if (e.key === "C") sidebarKey("comments");
-  else if (e.key === "n") newChatKey();
-  else if (e.key === "a") acceptKey();
-  else if (e.key === "j" && S.focus === "pdf") forwardSync();
-  else if (e.key === "o") showOutline();
-  else if (e.key === "f") showFiles();
-  else if (e.key === "v") attachVolume();
-  else if (e.key === "d") showDocuments();
-  else if (e.key === "t") toggleTheme();
-  else if (e.key === ",") showSettings();
-  else message(`␣${e.key === " " ? "␣" : e.key} does nothing here: ␣e editor · ␣p PDF · ␣c Claude · ␣C comments · ␣n new chat · ␣a accept edits`);
+  if (e.key === "Escape") return true;
+  const pane: Pane = S.focus === "pdf" ? "pdf" : S.focus === "agent" ? "agent" : "empty";
+  const c = byLeader(e.key, pane);
+  if (c) runCommand(c.id);
+  else {
+    const some = COMMANDS.filter((x) => x.leader && (!x.panes || x.panes.includes(pane))).slice(0, 6);
+    message(`␣${e.key === " " ? "␣" : e.key} does nothing here: ${some.map((x) => `␣${x.leader} ${x.title ?? x.label}`).join(" · ")}`);
+  }
   return true;
 }
 function showPaneLeader(on: boolean) {
@@ -1437,8 +1404,12 @@ function applyTheme() {
 }
 
 /** ␣t: the other of light and dark, kept as the setting (so it no longer matches the system). */
-async function toggleTheme() {
-  S.prefs = await td.setPrefs({ theme: themeNow() === "dark" ? "light" : "dark" });
+function toggleTheme() {
+  return setTheme(themeNow() === "dark" ? "light" : "dark");
+}
+
+async function setTheme(theme: ThemePref) {
+  S.prefs = await td.setPrefs({ theme });
   applyTheme();
   settings.render();
 }
@@ -1704,25 +1675,7 @@ function wireUi() {
     window.addEventListener("mouseup", up);
   });
 
-  window.texdojoCommands.on((cmd) => {
-    if (cmd === "documents") showDocuments();
-    else if (cmd === "home") showHome("welcome");
-    else if (cmd.startsWith("export-")) exportDoc(cmd.slice(7) as "pdf" | "zip" | "folder");
-    else if (cmd === "new") home.newDocument();
-    else if (cmd === "new-folder") home.newDocument(undefined, true);
-    else if (cmd === "find") {
-      if (S.current && !home.visible) search.show(S.current.editor, true);
-    }
-    else if (cmd === "save") saveAndBuild();
-    else if (cmd === "pull") pull();
-    else if (cmd === "theme") toggleTheme();
-    else if (cmd === "settings") (settings.visible ? hideSettings() : showSettings());
-    else if (cmd === "agent") toggleAgent();
-    else if (cmd === "attach") attachVolume();
-    else if (cmd === "outline") showOutline();
-    else if (cmd === "add-files") addFilesDialog();
-    else if (cmd === "log") toggleDrawer("log");
-  });
+  window.texdojoCommands.on((cmd) => runCommand(cmd));
 
   window.texdojoCommands.onQuit(
     () => [...dirtyFiles().map((f) => f.path), ...(comments.dirty ? ["comments"] : [])],
