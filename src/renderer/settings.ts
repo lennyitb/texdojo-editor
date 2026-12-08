@@ -1,12 +1,43 @@
 // The settings view (⌘, or ␣,): full window, like the welcome screen. j/k move between
 // settings, h/l (or ←/→) change a choice, Enter edits a text setting, Esc goes back.
 
-import type { Prefs, ThemePref } from "../shared/types.js";
+import type { Prefs, ThemePref, UpdateState } from "../shared/types.js";
 
 export interface SettingsHost {
   prefs(): Prefs;
   set(p: Partial<Prefs>): Promise<void>;
   close(): void;
+  update(): UpdateState;
+  hasUpdateToken(): boolean;
+  setUpdateToken(token: string): Promise<void>;
+  checkForUpdates(): void;
+  installUpdate(): void;
+}
+
+/** Where to make the read-only token, prefilled as far as GitHub's form allows. */
+export const TOKEN_URL =
+  "https://github.com/settings/personal-access-tokens/new?name=TeX%20dojo%20updates&description=Lets%20the%20TeX%20dojo%20editor%20download%20its%20releases&target_name=lennyitb&expires_in=none&contents=read";
+
+/** One line on where updates stand. */
+export function updateLine(u: UpdateState): string {
+  switch (u.phase) {
+    case "disabled":
+      return u.message ?? "Updates only run in the packaged app.";
+    case "no-token":
+      return `Version ${u.current}. Paste a GitHub token below to turn on updates.`;
+    case "idle":
+      return `Version ${u.current}. Not checked yet.`;
+    case "checking":
+      return `Version ${u.current}. Checking…`;
+    case "none":
+      return `Version ${u.current} is the latest.${u.checkedAt ? ` Checked ${new Date(u.checkedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.` : ""}`;
+    case "downloading":
+      return `Downloading ${u.version ?? "an update"}${u.percent ? ` (${u.percent}%)` : ""}…`;
+    case "ready":
+      return `Version ${u.version} is downloaded. It installs when you quit, or restart now.`;
+    case "error":
+      return `Version ${u.current}. ${u.message ?? "The update check failed."}`;
+  }
 }
 
 interface Choice<T> {
@@ -22,7 +53,12 @@ interface Text {
   label: string;
   help: string;
 }
-type Setting = { section: string } & (Choice<ThemePref> | Choice<boolean> | Text);
+interface Updates {
+  kind: "updates";
+  label: string;
+  help: string;
+}
+type Setting = { section: string } & (Choice<ThemePref> | Choice<boolean> | Text | Updates);
 
 const SETTINGS: Setting[] = [
   {
@@ -55,6 +91,12 @@ const SETTINGS: Setting[] = [
     label: "vimrc",
     help: "Ex commands run in every editor and the chat box, one per line (map, noremap, set…). Lines starting with \" are comments. Applies to documents opened after this.",
   },
+  {
+    section: "Updates",
+    kind: "updates",
+    label: "Auto updates",
+    help: "Checks on launch and every 4 hours, downloads in the background and installs when you quit. :Update checks now. The releases are private, so this needs a GitHub token that can only read this repository's contents; it is stored with the system keychain.",
+  },
 ];
 
 const h = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: (Node | string | null | undefined | false)[]) => {
@@ -74,7 +116,7 @@ export class SettingsView {
   readonly el: HTMLElement;
   visible = false;
   private sel = 0;
-  private editing: HTMLTextAreaElement | null = null;
+  private editing: HTMLTextAreaElement | HTMLInputElement | null = null;
 
   constructor(
     parent: HTMLElement,
@@ -124,6 +166,8 @@ export class SettingsView {
         for (const o of s.options as { value: unknown; label: string }[])
           seg.append(h("button", { class: "seg-opt" + (o.value === cur ? " on" : ""), role: "radio", "aria-checked": String(o.value === cur), text: o.label, onclick: () => this.choose(i, o.value) }));
         row.append(seg);
+      } else if (s.kind === "updates") {
+        row.append(this.updatesControl(i));
       } else {
         const ta = h("textarea", { class: "setting-text mono", spellcheck: "false", rows: "8", placeholder: '" e.g.\nnnoremap j gj\nnnoremap k gk' }) as HTMLTextAreaElement;
         ta.value = prefs.vimrc;
@@ -141,6 +185,58 @@ export class SettingsView {
     this.el.replaceChildren(bar, body);
   }
 
+  /** Status line, token box and buttons for the Updates setting. */
+  private updatesControl(i: number): HTMLElement {
+    const u = this.host.update();
+    const box = h("div", { class: "update-setting" });
+    box.append(h("div", { class: "update-line" + (u.phase === "error" ? " error" : ""), text: updateLine(u) }));
+    const has = this.host.hasUpdateToken();
+    const input = h("input", { class: "setting-input mono", type: "password", spellcheck: "false", autocomplete: "off", placeholder: has ? "Saved · paste a new token to replace it" : "github_pat_…" }) as HTMLInputElement;
+    const save = async () => {
+      const t = input.value.trim();
+      if (!t) return;
+      input.value = "";
+      await this.host.setUpdateToken(t);
+      this.render();
+    };
+    input.addEventListener("focus", () => {
+      this.sel = i;
+      this.editing = input;
+      this.markSel();
+    });
+    input.addEventListener("blur", () => {
+      if (this.editing === input) this.editing = null;
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        save();
+      }
+    });
+    const busy = u.phase === "checking" || u.phase === "downloading";
+    const buttons = h(
+      "div",
+      { class: "row" },
+      input,
+      h("button", { class: "btn small", text: "Save token", onclick: () => save() }),
+      u.phase === "ready"
+        ? h("button", { class: "btn small primary", text: "Restart to update", onclick: () => this.host.installUpdate() })
+        : h("button", { class: "btn small", text: "Check now", disabled: busy || u.phase === "disabled" || !has, onclick: () => this.host.checkForUpdates() }),
+      has ? h("button", { class: "btn small danger", text: "Forget token", onclick: async () => (await this.host.setUpdateToken(""), this.render()) }) : null,
+    );
+    box.append(buttons);
+    box.append(
+      h(
+        "div",
+        { class: "setting-help muted" },
+        "Make the token at ",
+        h("a", { href: TOKEN_URL, target: "_blank", text: "github.com › Fine-grained tokens" }),
+        ": Resource owner lennyitb, Only select repositories › texdojo-editor, Permissions › Contents: Read-only, nothing else.",
+      ),
+    );
+    return box;
+  }
+
   private select(i: number) {
     this.sel = i;
     this.markSel();
@@ -154,6 +250,7 @@ export class SettingsView {
   private async choose(i: number, value: unknown) {
     const s = SETTINGS[i];
     this.sel = i;
+    if (s.kind !== "choice") return;
     await this.host.set({ [s.key]: value } as Partial<Prefs>);
     this.render();
     if (!this.editing) this.el.focus();
@@ -168,8 +265,9 @@ export class SettingsView {
     this.choose(this.sel, next.value);
   }
 
-  private commitText(ta: HTMLTextAreaElement) {
+  private commitText(ta: HTMLTextAreaElement | HTMLInputElement) {
     if (this.editing === ta) this.editing = null;
+    if (!(ta instanceof HTMLTextAreaElement)) return;
     if (ta.value !== this.host.prefs().vimrc) this.host.set({ vimrc: ta.value });
   }
 
@@ -190,7 +288,7 @@ export class SettingsView {
     else if (k === "l" || k === "ArrowRight" || k === " ") this.step(1);
     else if (k === "h" || k === "ArrowLeft") this.step(-1);
     else if (k === "Enter" || k === "i") {
-      const ta = this.el.querySelectorAll(".setting")[this.sel]?.querySelector("textarea");
+      const ta = this.el.querySelectorAll(".setting")[this.sel]?.querySelector<HTMLElement>("textarea, input");
       if (ta) ta.focus();
       else this.step(1);
     } else if (k === "g") this.select(0);

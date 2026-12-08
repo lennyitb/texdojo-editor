@@ -1,7 +1,7 @@
 // The renderer's only door to the outside: window.texdojo.
 
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { Bridge, RunEvent, StreamEvent, Volume } from "../shared/types.js";
+import type { Bridge, RunEvent, StreamEvent, UpdateState, Volume } from "../shared/types.js";
 
 const inv =
   (name: string) =>
@@ -69,6 +69,16 @@ const bridge: Bridge = {
   clipboardWrite: (t) => ipcRenderer.send("clipboardWrite", t),
   getPrefs: inv("getPrefs") as Bridge["getPrefs"],
   setPrefs: inv("setPrefs") as Bridge["setPrefs"],
+  updateState: inv("updateState") as Bridge["updateState"],
+  checkForUpdates: inv("checkForUpdates") as Bridge["checkForUpdates"],
+  setUpdateToken: inv("setUpdateToken") as Bridge["setUpdateToken"],
+  hasUpdateToken: inv("hasUpdateToken") as Bridge["hasUpdateToken"],
+  installUpdate: inv("installUpdate") as Bridge["installUpdate"],
+  onUpdate(cb) {
+    const f = (_e: unknown, s: UpdateState) => cb(s);
+    ipcRenderer.on("update", f);
+    return () => ipcRenderer.off("update", f);
+  },
 };
 
 contextBridge.exposeInMainWorld("texdojo", bridge);

@@ -12,6 +12,7 @@ import { writeZip } from "./zip.js";
 import { scanFolder, type FolderScan } from "./folder.js";
 import type { TarEntry } from "./tar.js";
 import { scan, Volumes } from "./volumes.js";
+import { Updates } from "./updates.js";
 
 let api: Api | null = null;
 let connection: Connection = { url: "", connected: false };
@@ -285,6 +286,14 @@ function send(streamId: string, ev: StreamEvent | RunEvent) {
 /** Run event streams the renderer follows, by stream id. */
 const follows = new Map<string, AbortController>();
 
+let lastUpdatePhase = "";
+const updates = new Updates((s) => {
+  win?.webContents.send("update", s);
+  // the app menu's update item follows the state
+  if (s.phase !== lastUpdatePhase) menu();
+  lastUpdatePhase = s.phase;
+});
+
 const volumes = new Volumes(
   () => api,
   (doc, vols) => win?.webContents.send("volumes", doc, vols),
@@ -411,6 +420,11 @@ function setupIpc() {
     if (p.theme) applyNativeTheme(next);
     return next;
   });
+  handle("updateState", () => updates.get());
+  handle("checkForUpdates", () => updates.check());
+  handle("setUpdateToken", (t: string) => updates.setToken(t));
+  handle("hasUpdateToken", () => updates.hasToken());
+  handle("installUpdate", () => restartToUpdate());
   handle("pickFolder", () => pickFolder());
   handle("createFromFolder", (req: { title: string; slug?: string; engine?: string }, dir: string, main: string | null) => createFromFolder(req, dir, main));
   handle("exportDoc", (id: string, what: "pdf" | "zip" | "folder", overrides?: Record<string, string>) => exportDoc(id, what, overrides));
@@ -434,6 +448,7 @@ function menu() {
       label: app.name,
       submenu: [
         { role: "about" },
+        updateMenuItem(),
         { type: "separator" },
         { label: "Settings…", accelerator: byId.get("settings")!.accel, click: send("settings") },
         { type: "separator" },
@@ -465,6 +480,13 @@ function menu() {
     { role: "windowMenu" },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
+}
+
+/** "Check for Updates…", or "Restart to Update" once one is downloaded. */
+function updateMenuItem(): MenuItemConstructorOptions {
+  const u = updates.get();
+  if (u.phase === "ready") return { label: `Restart to Update to ${u.version}`, click: () => void restartToUpdate() };
+  return { label: "Check for Updates…", enabled: u.phase !== "checking" && u.phase !== "downloading", click: () => win?.webContents.send("command", "check-updates") };
 }
 
 async function createWindow() {
@@ -505,6 +527,7 @@ app.whenReady().then(async () => {
   menu();
   await connect(process.env.TEXDOJO_URL && process.env.TEXDOJO_TOKEN ? { url: process.env.TEXDOJO_URL, token: process.env.TEXDOJO_TOKEN } : (savedLogin() ?? cliLogin()));
   await createWindow();
+  updates.start();
   app.on("activate", () => BrowserWindow.getAllWindows().length === 0 && createWindow());
 });
 app.on("window-all-closed", () => {
@@ -561,6 +584,15 @@ async function confirmQuit(): Promise<boolean> {
     detail: `Unsaved: ${list}. The status bar says why. Pull first if the server has newer changes; your edits are kept.`,
   });
   return again.response === 1;
+}
+
+/** Saves unsaved work like ⌘Q, then quits into the downloaded update, which reopens the app. */
+async function restartToUpdate(): Promise<boolean> {
+  if (updates.get().phase !== "ready") return false;
+  if (!quitAsked && !(await confirmQuit())) return false;
+  quitAsked = true;
+  updates.install();
+  return true;
 }
 
 app.on("before-quit", (e) => {
