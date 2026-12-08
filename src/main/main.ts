@@ -7,6 +7,7 @@ import { basename, dirname, join, normalize, sep } from "node:path";
 import { gunzipSync } from "node:zlib";
 import type { AcceptMode, BuildOutputs, Connection, OpenedDocument, Prefs, RunEvent, StartRun, StreamEvent } from "../shared/types.js";
 import { Api } from "./api.js";
+import { byId, COMMANDS } from "../shared/commands.js";
 import { writeZip } from "./zip.js";
 import { scanFolder, type FolderScan } from "./folder.js";
 import type { TarEntry } from "./tar.js";
@@ -422,13 +423,19 @@ function setupIpc() {
 
 function menu() {
   const send = (cmd: string) => () => win?.webContents.send("command", cmd);
+  // the File, View and Go items come from the command table, in its order
+  const fromTable = (m: "File" | "View" | "Go"): MenuItemConstructorOptions[] =>
+    COMMANDS.filter((c) => c.menu === m).flatMap((c, i): MenuItemConstructorOptions[] => [
+      ...(c.sep && i > 0 ? [{ type: "separator" as const }] : []),
+      { label: c.title ?? c.label, accelerator: c.accel, click: send(c.id) },
+    ]);
   const tpl: MenuItemConstructorOptions[] = [
     {
       label: app.name,
       submenu: [
         { role: "about" },
         { type: "separator" },
-        { label: "Settings…", accelerator: "CmdOrCtrl+,", click: send("settings") },
+        { label: "Settings…", accelerator: byId.get("settings")!.accel, click: send("settings") },
         { type: "separator" },
         { role: "services" },
         { type: "separator" },
@@ -439,31 +446,7 @@ function menu() {
         { role: "quit" },
       ],
     },
-    {
-      label: "File",
-      submenu: [
-        { label: "Home", accelerator: "CmdOrCtrl+Shift+H", click: send("home") },
-        { label: "All Documents", accelerator: "CmdOrCtrl+O", click: send("documents") },
-        { label: "New Document…", accelerator: "CmdOrCtrl+N", click: send("new") },
-        { label: "New Document from Folder…", accelerator: "CmdOrCtrl+Shift+N", click: send("new-folder") },
-        { label: "Find and Replace", accelerator: "CmdOrCtrl+F", click: send("find") },
-        { label: "Save and Build", accelerator: "CmdOrCtrl+S", click: send("save") },
-        { label: "Pull from Server", accelerator: "CmdOrCtrl+Shift+P", click: send("pull") },
-        { label: "Add Files…", click: send("add-files") },
-        { label: "Attach Folder Read-Only…", click: send("attach") },
-        { type: "separator" },
-        {
-          label: "Export",
-          submenu: [
-            { label: "PDF…", accelerator: "CmdOrCtrl+Shift+E", click: send("export-pdf") },
-            { label: "Source as Zip…", click: send("export-zip") },
-            { label: "Source to Folder…", click: send("export-folder") },
-          ],
-        },
-        { type: "separator" },
-        { role: "close" },
-      ],
-    },
+    { label: "File", submenu: [...fromTable("File"), { type: "separator" }, { role: "close" }] },
     {
       label: "Edit",
       submenu: [{ role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }],
@@ -471,16 +454,14 @@ function menu() {
     {
       label: "View",
       submenu: [
-        { label: "Toggle Theme", accelerator: "CmdOrCtrl+Shift+T", click: send("theme") },
-        { label: "Toggle Claude Panel", accelerator: "CmdOrCtrl+J", click: send("agent") },
-        { label: "Outline and Files", click: send("outline") },
-        { label: "Toggle Build Log", accelerator: "CmdOrCtrl+L", click: send("log") },
+        ...fromTable("View"),
         { type: "separator" },
         { role: "reload" },
         { role: "toggleDevTools" },
         { role: "togglefullscreen" },
       ],
     },
+    { label: "Go", submenu: fromTable("Go") },
     { role: "windowMenu" },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));

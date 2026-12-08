@@ -12,7 +12,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "oracle": "node scripts/nvim-oracle.mjs",
-    "dist": "node scripts/build.mjs && electron-builder --mac --publish never"
+    "dist": "node scripts/build.mjs && electron-builder --mac --publish never",
+    "keys": "node scripts/keys.mjs"
   },
   "license": "UNLICENSED",
   "devDependencies": {
