@@ -1,4 +1,5 @@
-# Builds the macOS .dmg and publishes it to a GitHub release.
+# Builds the macOS .dmg (and the .zip + latest-mac.yml that auto updates read) and publishes
+# them to a GitHub release. Installed apps pick up a new release on their next check.
 #   Push a tag like v0.2.0 to release that version, or run it by hand from the Actions tab
 #   (a manual run or a pull request that touches packaging uploads the .dmg as a workflow artifact and makes no release).
 # Signing and notarization switch on by themselves when these repository secrets exist:
@@ -101,6 +102,12 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$app"
           spctl -a -vv -t exec "$app" || echo "Gatekeeper does not accept this build (expected when unsigned)."
 
+      - name: Check the update files
+        run: |
+          ls -l out
+          test -f out/latest-mac.yml && cat out/latest-mac.yml
+          ls out/*-mac.zip
+
       - uses: actions/upload-artifact@v4
         with:
           name: TeX-dojo-dmg
@@ -112,8 +119,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # latest-mac.yml names the .zip (and its blockmap, for smaller downloads next time)
+          files=(out/*.dmg out/*-mac.zip out/*.blockmap out/latest-mac.yml)
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" out/*.dmg --clobber
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" out/*.dmg --title "TeX dojo $GITHUB_REF_NAME" --generate-notes
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "TeX dojo $GITHUB_REF_NAME" --generate-notes
           fi

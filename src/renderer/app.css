@@ -487,3 +487,11 @@ button.ol-file.dir:hover { background: var(--panel); }
 .seg-opt:last-child { border-right: 0; }
 .seg-opt:hover { background: var(--panel2); }
 .seg-opt.on { background: var(--accent); color: var(--on-accent); }
+
+/* auto updates */
+#update-pill { position: fixed; right: 14px; bottom: 36px; z-index: 50; display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; border: 1px solid var(--accent); border-radius: 8px; background: var(--panel); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); font-size: 12.5px; }
+.update-setting { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.update-setting .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.update-line.error { color: var(--err); }
+.setting-input { flex: 1 1 220px; min-width: 0; height: 24px; padding: 0 8px; font-size: 12px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--ink); }
+.update-setting .setting-help a { color: var(--accent); }
