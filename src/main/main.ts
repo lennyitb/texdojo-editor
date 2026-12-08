@@ -468,7 +468,9 @@ async function createWindow() {
     webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true },
   });
   // The renderer blocks unload while files are unsaved; ask instead of silently refusing.
+  // Quitting has already asked (see before-quit), so it lets the window go.
   win.webContents.on("will-prevent-unload", (e) => {
+    if (quitAsked) return e.preventDefault();
     const choice = dialog.showMessageBoxSync(win!, {
       type: "warning",
       buttons: ["Discard changes", "Cancel"],
@@ -479,6 +481,7 @@ async function createWindow() {
     });
     if (choice === 0) e.preventDefault();
   });
+  win.on("closed", () => (win = null));
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: "deny" };
@@ -495,13 +498,85 @@ app.whenReady().then(async () => {
 });
 app.on("window-all-closed", () => {
   // volumes live only while an editor window is open
-  volumes.ejectAll().finally(() => process.platform !== "darwin" && app.quit());
+  volumes.ejectAll();
+  if (process.platform !== "darwin") app.quit();
 });
 
-let ejected = false;
+// ------------------------------------------------------------------ quitting
+//
+// ⌘Q asks once, up front, about unsaved work: Save and Quit, Quit Without Saving, or
+// Cancel. After that nothing else may stop the quit: the window's unload prompt stands down
+// and volumes are ejected with a short cap, so the app is gone within about a second.
+
+/** Set once the person has agreed to quit; cleared if they cancel. */
+let quitAsked = false;
+let quitSeq = 0;
+
+/** Asks the renderer what is unsaved; null if it does not answer in time. */
+function askRenderer<T>(channel: string, timeoutMs: number): Promise<T | null> {
+  const w = win;
+  if (!w || w.isDestroyed() || w.webContents.isCrashed()) return Promise.resolve(null);
+  const id = ++quitSeq;
+  return new Promise((resolve) => {
+    const reply = (_e: unknown, rid: number, value: T) => {
+      if (rid !== id) return;
+      done(value);
+    };
+    const timer = setTimeout(() => done(null), timeoutMs);
+    const done = (v: T | null) => {
+      clearTimeout(timer);
+      ipcMain.off(`${channel}:reply`, reply);
+      resolve(v);
+    };
+    ipcMain.on(`${channel}:reply`, reply);
+    w.webContents.send(channel, id);
+  });
+}
+
+/** What quitting should do about unsaved work: true to go on, false to stay. */
+async function confirmQuit(): Promise<boolean> {
+  const unsaved = await askRenderer<string[]>("quit-check", 1500);
+  if (unsaved === null) return true; // no window, or a hung one: its unload prompt is moot
+  if (!unsaved.length) return true;
+  const list = unsaved.length > 4 ? `${unsaved.slice(0, 4).join(", ")} and ${unsaved.length - 4} more` : unsaved.join(", ");
+  const choice = await dialog.showMessageBox(win!, {
+    type: "warning",
+    buttons: ["Save and Quit", "Quit Without Saving", "Cancel"],
+    defaultId: 0,
+    cancelId: 2,
+    message: "Save your changes to the server before quitting?",
+    detail: `Unsaved: ${list}. They are only in this window.`,
+  });
+  if (choice.response === 2) return false;
+  if (choice.response === 1) return true;
+  const saved = await askRenderer<boolean>("quit-save", 30_000);
+  if (saved) return true;
+  const again = await dialog.showMessageBox(win!, {
+    type: "error",
+    buttons: ["Cancel", "Quit Without Saving"],
+    defaultId: 0,
+    cancelId: 0,
+    message: "Saving failed, so TeX dojo is still open.",
+    detail: "The status bar says why. Pull first if the server has newer changes; your edits are kept.",
+  });
+  return again.response === 1;
+}
+
 app.on("before-quit", (e) => {
-  if (ejected) return;
+  if (quitAsked) return;
   e.preventDefault();
-  ejected = true;
-  Promise.race([volumes.ejectAll(), new Promise((r) => setTimeout(r, 3000))]).finally(() => app.quit());
+  confirmQuit().then((go) => {
+    if (!go) return;
+    quitAsked = true;
+    app.quit();
+  });
+});
+
+let quitDone = false;
+app.on("will-quit", (e) => {
+  // windows are closed by now; give their volume ejects a moment to reach the server
+  if (quitDone) return;
+  e.preventDefault();
+  quitDone = true;
+  Promise.race([volumes.ejectAll(), new Promise((r) => setTimeout(r, 1500))]).finally(() => app.exit(0));
 });
