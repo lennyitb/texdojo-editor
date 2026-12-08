@@ -21,41 +21,79 @@ Leader is Space. In the source pane everything is vim (the engine in `src/vim`, 
 against `nvim --headless`), plus surround, commentary, sneak (`s`), easymotion (`␣␣w`, `␣␣f`…)
 and LaTeX text objects (`ie`/`ae` environments, `ic`/`ac` commands, `i$`/`a$` math).
 
+### Commands
+
+Every command is in one table, `src/shared/commands.ts`: its ␣ key, its ⌘ key, its ex name and
+its long name. The menu and the vim keys come from it, and so does this list (`npm run keys`
+rewrites it; a test fails if it is out of date). ␣ keys work in the editor, the PDF, the sidebar
+and the chat box's normal mode, except where a command only makes sense in the editor.
+
+<!-- keys:start -->
+| Keys | Ex command | Does |
+| --- | --- | --- |
+| `␣e`, ⌘E | `:Editor` | Go to the editor |
+| `␣p` | `:Pdf` `:PDF` | Go to the PDF |
+| ⌘K | `:Chat` | Go to the Claude chat |
+| ⌘N |  | Normal mode (leave insert mode) |
+| `␣c` | `:Claude` | Claude sidebar: open and move into it, or close it |
+| `␣C` | `:Comments` | Comments sidebar: open and move into it, or close it |
+| ⌘B | `:Sidebar` | Show or hide the sidebar |
+| `␣w`, ⌘⇧H | `:Home` `:Welcome` | Welcome screen |
+| `␣d`, ⌘O | `:Docs` `:Documents` | All documents |
+|  | `:New` | New document |
+|  | `:NewFromFolder` | New document from a local folder |
+| ⌘⇧E | `:Export pdf \| zip \| folder` | Export the PDF |
+|  | `:ExportZip` | Export the source as a zip |
+|  | `:ExportFolder` | Export the source to a folder |
+| `␣b`, ⌘S | `:w` `:write` `:up` `:update` `:wa` `:wall` `:x` `:wq` | Save to the server and build |
+|  | `:Build` `:make` | Build without saving |
+| ⌘⇧P | `:Pull` `:pull` | Pull the server's head (unsaved edits are kept) |
+| `␣j`, ⌘J | `:Highlight` | Highlight the cursor's word in the PDF |
+| `␣L` | `:Latch` | Scroll latching on or off |
+| `␣l`, ⌘L | `:Log` | Build log |
+| `␣h` | `:History` | History |
+| `␣q` | `:Problems` `:copen` | Problems list |
+| `]q` | `:cn` `:cnext` | Next problem |
+| `[q` | `:cp` `:cprevious` | Previous problem |
+| `␣n` | `:NewChat` | New Claude chat |
+| `␣a` | `:Accept` | Accept edits or manual, for the chat on screen |
+| `␣f` | `:Files` | Files |
+| `␣o` | `:Outline` | Outline and files panel |
+| ⌘F | `:Find` | Find and replace |
+|  | `:AddFiles` | Add files to the document |
+| `␣v`, ⌘⇧O | `:Attach` | Attach a folder read-only |
+| `␣m` | `:Comment text` | Comment on the line or selection |
+| `]t` | `:NextComment` | Next comment |
+| `[t` | `:PrevComment` | Previous comment |
+| `␣t`, ⌘⇧T | `:Theme light \| dark \| system` | Switch between the light and dark theme |
+| `␣,`, ⌘, | `:Settings` `:Prefs` | Settings |
+<!-- keys:end -->
+
+### More keys
+
 | Keys | Does |
 | --- | --- |
-| `:w`, `␣b`, ⌘S | Save to the server (one commit) and build |
 | ⌘Q | Save unsaved files to the server and quit, in one press. Only a failed save asks (Cancel or Quit Without Saving) |
-| `:e`, `:pull`, ⌘⇧P | Pull the server's head; unsaved edits are kept |
-| `␣w`, ⌘⇧H, click TeX dojo | Welcome screen (Esc goes back to the editor) |
-| `␣d`, ⌘O | All documents, full screen (`j`/`k`, Enter, `/`, `n` new, `d` duplicate, `A` archive) |
-| ⌘N, `:New` | New document |
-| ⌘⇧N, `f` on the welcome screen, `F` in All documents | New document from a local folder: copies its source files (not build output or hidden files) and picks the main file |
-| `/`, `?`, ⌘F | Find and replace tab: Tab to the replace field, Enter replaces one, ⌘Enter all, Esc cancels |
-| `␣f` / `␣o`, click the current file's tab | Files / outline panel (sections, figures, tables, labels with their pages) |
-| `␣m` | Comment on the line or the visual selection (saved in `.texdojo/comments.json` with `:w`) |
-| `]t` `[t`, `␣C` | Next and previous comment, comments panel |
+| click TeX dojo | Welcome screen (Esc goes back to the editor) |
+| In All documents | `j`/`k`, Enter, `/`, `n` new, `d` duplicate, `A` archive, `F` new from a folder, `.` or ⋯ document menu |
+| `f` on the welcome screen | New document from a local folder: copies its source files (not build output or hidden files) and picks the main file |
+| `/`, `?` | Find and replace tab: Tab to the replace field, Enter replaces one, ⌘Enter all, Esc cancels |
+| click the current file's tab | Files / outline panel (sections, figures, tables, labels with their pages) |
 | `gj` `gk`, `g0` `g$` | Move by display line on wrapped lines |
-| ⌘⇧E, File › Export, `:Export pdf\|zip\|folder` | Save the PDF, or the source as a zip or a folder, to your disk |
-| `.` or ⋯ in All documents | Document menu: open, duplicate, archive, export |
 | Drag a file tab or a file in the `␣o` panel | Drops a copy in Finder or another app |
 | ⌥← ⌥→, ⌘← ⌘→, ⌘↑ ⌘↓, ⌥↑ ⌥↓ | macOS moves (word, line, document, paragraph) in every mode; with ⇧ they select in visual mode |
 | ⌥⌫ ⌘⌫, ⌥⌦ ⌘⌦ | Delete a word, or to the line start or end, back or forward |
 | Mouse drag | Visual selection; double click a word, triple click a line, shift click extends |
-| `␣j` | Show the cursor's word in the PDF |
 | double-click or ⌘-click in the PDF | Jump to the source word |
-| `␣L` | Toggle scroll latching |
-| `]q` `[q`, `␣q` | Next and previous problem, problems list |
-| `␣l`, `␣h` | Build log, history |
-| `␣c` / `␣C`, ⌘J | Claude / comments sidebar: opens it and moves into it; pressed in the sidebar, closes it |
-| `␣n` | New Claude chat (each chat is its own session and branch on the server) |
-| `␣a` | Accept edits ⇄ manual for the chat on screen. Accept edits merges each turn into main and pulls it; manual keeps turns on the chat's branch |
 | ⏎, ⇧⏎ in the chat box | Send; new line. The box is vim: it opens in insert mode, Esc gives normal mode, a second Esc goes back to the source |
 | ⌘. (or ⌃C while Claude works) | Stop Claude's current turn. Escape never does |
-| Drop files on the window, or File › Add Files… | Copied into the document as one commit. Dropped on a chat, they go into that chat's workspace only. ⌥-drop a folder to attach it instead |
-| `␣v`, File › Attach Folder Read-Only…, or `attach folder` under Files (`␣o`) | Attach a local folder read-only at `/volumes/<name>` for Claude and builds. It stays in step while the editor runs, is never committed, and ejects (⏏) when the editor closes |
-| `␣e`, `␣p` | Move to the editor / the PDF, from any pane (Esc leaves the chat box for the editor) |
-| `␣t`, ⌘⇧T | Switch between the light (paper) and dark (terminal) theme |
-| ⌘,, `␣,`, `:Settings` | Settings: theme (light, dark, match system), scroll latching, vimrc. `j`/`k` move, `h`/`l` change, Enter edits text, Esc goes back |
+| Drop files on the window | Copied into the document as one commit. Dropped on a chat, they go into that chat's workspace only. ⌥-drop a folder to attach it instead |
+| `attach folder` under Files (`␣o`) | Attach a local folder read-only at `/volumes/<name>` for Claude and builds. It stays in step while the editor runs, is never committed, and ejects (⏏) when the editor closes |
+| In Settings | `j`/`k` move, `h`/`l` change, Enter edits text, Esc goes back |
+
+Comments are saved in `.texdojo/comments.json` with `:w`. Each Claude chat is its own session and
+branch on the server; accept edits merges each turn into main and pulls it, manual keeps turns on
+the chat's branch.
 
 In the PDF: `j` `k`, `⌃d` `⌃u`, `J` `K` by page, `gg` `G`, `+` `-` `0` zoom.
 
