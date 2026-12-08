@@ -483,6 +483,7 @@ button.ol-file.dir:hover { background: var(--panel); }
 .setting.sel { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
 .setting-label { font-weight: 600; }
 .setting-help { grid-column: 2; font-size: 12px; }
+.setting-line { width: 100%; font-size: 12px; }
 .setting-text { width: 100%; resize: vertical; min-height: 120px; font-size: 12px; line-height: 1.5; }
 .seg { display: inline-flex; justify-self: start; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .seg-opt { padding: 4px 12px; border-right: 1px solid var(--line); }

@@ -108,8 +108,9 @@ export function installEasymotion(e: VimEngine, keys = LABEL_KEYS) {
     const compute = (e2: VimEngine, args: string[]) => {
       const arg = needsChar ? args[0] : null;
       const ts = targetsOf(e2, arg).sort((a, b) => dist(e2.cursor, a) - dist(e2.cursor, b));
-      const labels = makeLabels(ts.length, keys);
-      current = { targets: ts, labels };
+      const labels = makeLabels(ts.length, e2.labelKeys || keys);
+      // a short letter list can't label everything with two keys: keep the nearest it can
+      current = { targets: ts.slice(0, labels.length), labels };
       return current;
     };
     const typed = (args: string[]) => args.slice(needsChar ? 1 : 0).join("");

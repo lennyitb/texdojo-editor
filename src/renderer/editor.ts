@@ -649,7 +649,10 @@ export class SourceEditor implements VimHost {
         const l = d.line(Math.min(d.lines, lb.pos.line + 1));
         const at = l.from + Math.min(l.length, lb.pos.ch);
         const end = Math.min(l.to, at + lb.label.length);
-        add(at, end, Decoration.replace({ widget: new LabelWidget(lb.label) }));
+        // on an empty line (or past its end) there is no character to cover: draw the label as a
+        // widget instead, as a zero-length replace is an invalid range and throws, losing every label
+        if (end > at) add(at, end, Decoration.replace({ widget: new LabelWidget(lb.label) }));
+        else add(at, at, Decoration.widget({ widget: new LabelWidget(lb.label), side: 1 }));
       }
     }
 
