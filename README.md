@@ -70,7 +70,7 @@ git tag v0.2.0 && git push origin v0.2.0
 torii and sun), rendered to `build/icon.png` and `build/icon.icns` (16 to 1024 px, 1x and 2x).
 
 Signing and notarization turn on when these repository secrets are set; without them the
-build is unsigned and macOS asks you to allow it on first open (right-click › Open, or System
+build is only ad-hoc signed and macOS asks you to allow it on first open (right-click › Open, or System
 Settings › Privacy & Security › Open Anyway).
 
 | Secret | What it is |
