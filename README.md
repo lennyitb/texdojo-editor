@@ -24,7 +24,7 @@ and LaTeX text objects (`ie`/`ae` environments, `ic`/`ac` commands, `i$`/`a$` ma
 | Keys | Does |
 | --- | --- |
 | `:w`, `␣b`, ⌘S | Save to the server (one commit) and build |
-| ⌘Q | Quit. With unsaved files it asks once: Save and Quit, Quit Without Saving, or Cancel |
+| ⌘Q | Save unsaved files to the server and quit, in one press. Only a failed save asks (Cancel or Quit Without Saving) |
 | `:e`, `:pull`, ⌘⇧P | Pull the server's head; unsaved edits are kept |
 | `␣w`, ⌘⇧H, click TeX dojo | Welcome screen (Esc goes back to the editor) |
 | `␣d`, ⌘O | All documents, full screen (`j`/`k`, Enter, `/`, `n` new, `d` duplicate, `A` archive) |

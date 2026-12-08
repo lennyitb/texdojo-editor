@@ -1,5 +1,6 @@
 // Checks the ⌘Q flow without a server: fakes an unsaved file, stubs the dialogs with the
-// given answers, quits, and reports whether the app went away.
+// given answers, quits, and reports whether the app went away. A successful save-and-quit
+// needs a server, so it is not covered here.
 // Usage: npm run build && xvfb-run -a node scripts/quit-smoke.mjs   (or plain node on a Mac)
 import { _electron as electron } from "playwright";
 
@@ -24,7 +25,6 @@ async function trial(name, dirty, responses) {
   if (!exited) app.process().kill("SIGKILL");
 }
 await trial("clean", false, []);
-await trial("unsaved, Cancel", true, [2]);
-await trial("unsaved, Quit Without Saving", true, [1]);
-await trial("unsaved, Save and Quit fails, Cancel", true, [0, 0]);
-await trial("unsaved, Save and Quit fails, Quit Without Saving", true, [0, 1]);
+// with no server the save fails, so these reach the one dialog quitting can show
+await trial("unsaved, save fails, Cancel", true, [0]);
+await trial("unsaved, save fails, Quit Without Saving", true, [1]);
