@@ -470,3 +470,20 @@ button.ol-file.dir:hover { background: var(--panel); }
 .folder-info[hidden] { display: none; }
 .folder-path { font-size: 12px; overflow-wrap: anywhere; }
 .folder-info .link { align-self: flex-start; }
+
+/* settings (⌘, or ␣,) */
+#settings { position: fixed; inset: 0; z-index: 35; display: flex; flex-direction: column; background: var(--bg); outline: none; }
+#settings[hidden] { display: none; }
+.settings-body { flex: 1; min-height: 0; overflow: auto; width: 100%; max-width: 680px; margin: 0 auto; padding: 32px 24px 48px; display: flex; flex-direction: column; gap: 8px; }
+.settings-body .section-title { margin: 18px 0 2px; }
+.settings-body .section-title:first-child { margin-top: 0; }
+.setting { display: grid; grid-template-columns: 140px minmax(0, 1fr); align-items: center; gap: 6px 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.setting.sel { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.setting-label { font-weight: 600; }
+.setting-help { grid-column: 2; font-size: 12px; }
+.setting-text { width: 100%; resize: vertical; min-height: 120px; font-size: 12px; line-height: 1.5; }
+.seg { display: inline-flex; justify-self: start; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg-opt { padding: 4px 12px; border-right: 1px solid var(--line); }
+.seg-opt:last-child { border-right: 0; }
+.seg-opt:hover { background: var(--panel2); }
+.seg-opt.on { background: var(--accent); color: var(--on-accent); }

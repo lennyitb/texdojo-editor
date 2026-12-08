@@ -53,7 +53,8 @@ and LaTeX text objects (`ie`/`ae` environments, `ic`/`ac` commands, `i$`/`a$` ma
 | Drop files on the window, or File › Add Files… | Copied into the document as one commit. Dropped on a chat, they go into that chat's workspace only. ⌥-drop a folder to attach it instead |
 | `␣v`, File › Attach Folder Read-Only…, or `attach folder` under Files (`␣o`) | Attach a local folder read-only at `/volumes/<name>` for Claude and builds. It stays in step while the editor runs, is never committed, and ejects (⏏) when the editor closes |
 | `␣e`, `␣p` | Move to the editor / the PDF, from any pane (Esc leaves the chat box for the editor) |
-| `␣t`, ⌘⇧T | Paper or terminal theme |
+| `␣t`, ⌘⇧T | Switch between the light (paper) and dark (terminal) theme |
+| ⌘,, `␣,`, `:Settings` | Settings: theme (light, dark, match system), scroll latching, vimrc. `j`/`k` move, `h`/`l` change, Enter edits text, Esc goes back |
 
 In the PDF: `j` `k`, `⌃d` `⌃u`, `J` `K` by page, `gg` `G`, `+` `-` `0` zoom.
 
