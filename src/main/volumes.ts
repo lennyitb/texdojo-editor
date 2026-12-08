@@ -106,6 +106,7 @@ export class Volumes {
     private changed: (doc: string, vols: Volume[]) => void,
   ) {
     this.beat = setInterval(() => this.heartbeat(), HEARTBEAT_MS);
+    this.beat.unref();
   }
 
   private async refresh(doc: string) {
@@ -173,11 +174,15 @@ export class Volumes {
     this.refresh(doc);
   }
 
-  /** Ejects every volume this window attached (on quit). */
-  async ejectAll() {
-    clearInterval(this.beat);
+  /** Ejects in flight, which quitting waits for (briefly). */
+  pending: Promise<unknown> = Promise.resolve();
+
+  /** Ejects every volume this window attached (when the window closes). */
+  ejectAll(): Promise<unknown> {
     const all = [...this.list];
-    await Promise.allSettled(all.map((v) => this.eject(v.doc, v.name)));
+    if (!all.length) return this.pending;
+    this.pending = Promise.allSettled([this.pending, ...all.map((v) => this.eject(v.doc, v.name))]);
+    return this.pending;
   }
 
   private heartbeat() {

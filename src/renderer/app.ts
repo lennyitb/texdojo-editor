@@ -16,7 +16,7 @@ import type { ChangeSet, Text } from "@codemirror/state";
 declare global {
   interface Window {
     texdojo: Bridge;
-    texdojoCommands: { on(cb: (cmd: string) => void): void };
+    texdojoCommands: { on(cb: (cmd: string) => void): void; onQuit(check: () => string[], save: () => Promise<boolean>): void };
   }
 }
 
@@ -1675,6 +1675,10 @@ function wireUi() {
     else if (cmd === "log") toggleDrawer("log");
   });
 
+  window.texdojoCommands.onQuit(
+    () => [...dirtyFiles().map((f) => f.path), ...(comments.dirty ? ["comments"] : [])],
+    () => save(),
+  );
   window.addEventListener("beforeunload", (e) => {
     if (hasUnsaved()) e.returnValue = "unsaved";
   });

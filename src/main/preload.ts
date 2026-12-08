@@ -76,4 +76,17 @@ contextBridge.exposeInMainWorld("texdojoCommands", {
   on(cb: (cmd: string) => void) {
     ipcRenderer.on("command", (_e, cmd: string) => cb(cmd));
   },
+  /** Quitting asks what is unsaved, then maybe to save it; each answer goes back by id. */
+  onQuit(check: () => string[], save: () => Promise<boolean>) {
+    ipcRenderer.on("quit-check", (_e, id: number) => ipcRenderer.send("quit-check:reply", id, check()));
+    ipcRenderer.on("quit-save", async (_e, id: number) => {
+      let ok = false;
+      try {
+        ok = await save();
+      } catch {
+        ok = false;
+      }
+      ipcRenderer.send("quit-save:reply", id, ok);
+    });
+  },
 });
