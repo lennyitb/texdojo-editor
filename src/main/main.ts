@@ -504,11 +504,11 @@ app.on("window-all-closed", () => {
 
 // ------------------------------------------------------------------ quitting
 //
-// ⌘Q asks once, up front, about unsaved work: Save and Quit, Quit Without Saving, or
-// Cancel. After that nothing else may stop the quit: the window's unload prompt stands down
-// and volumes are ejected with a short cap, so the app is gone within about a second.
+// ⌘Q saves unsaved work to the server (no build) and quits, in one press. Only a failed
+// save asks anything. After that nothing else may stop the quit: the window's unload prompt
+// stands down and volumes are ejected with a short cap, so the app is gone quickly.
 
-/** Set once the person has agreed to quit; cleared if they cancel. */
+/** Set once quitting may go on (saved, or nothing to save). */
 let quitAsked = false;
 let quitSeq = 0;
 
@@ -533,31 +533,21 @@ function askRenderer<T>(channel: string, timeoutMs: number): Promise<T | null> {
   });
 }
 
-/** What quitting should do about unsaved work: true to go on, false to stay. */
+/** Saves unsaved work and says whether quitting may go on. Only a failed save asks anything. */
 async function confirmQuit(): Promise<boolean> {
   const unsaved = await askRenderer<string[]>("quit-check", 1500);
   if (unsaved === null) return true; // no window, or a hung one: its unload prompt is moot
   if (!unsaved.length) return true;
-  const list = unsaved.length > 4 ? `${unsaved.slice(0, 4).join(", ")} and ${unsaved.length - 4} more` : unsaved.join(", ");
-  const choice = await dialog.showMessageBox(win!, {
-    type: "warning",
-    buttons: ["Save and Quit", "Quit Without Saving", "Cancel"],
-    defaultId: 0,
-    cancelId: 2,
-    message: "Save your changes to the server before quitting?",
-    detail: `Unsaved: ${list}. They are only in this window.`,
-  });
-  if (choice.response === 2) return false;
-  if (choice.response === 1) return true;
   const saved = await askRenderer<boolean>("quit-save", 30_000);
   if (saved) return true;
+  const list = unsaved.length > 4 ? `${unsaved.slice(0, 4).join(", ")} and ${unsaved.length - 4} more` : unsaved.join(", ");
   const again = await dialog.showMessageBox(win!, {
     type: "error",
     buttons: ["Cancel", "Quit Without Saving"],
     defaultId: 0,
     cancelId: 0,
     message: "Saving failed, so TeX dojo is still open.",
-    detail: "The status bar says why. Pull first if the server has newer changes; your edits are kept.",
+    detail: `Unsaved: ${list}. The status bar says why. Pull first if the server has newer changes; your edits are kept.`,
   });
   return again.response === 1;
 }
