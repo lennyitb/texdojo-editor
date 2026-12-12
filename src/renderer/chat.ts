@@ -611,3 +611,16 @@ function ago(iso: string): string {
   if (s < 86400) return `${Math.round(s / 3600)} h`;
   return new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
+
+/**
+ * A visual selection as a quote for the chat box (␣c, ␣n or ⌘K in visual mode): where it is,
+ * then the text in a fence, so Claude sees exactly what was picked even before it's saved.
+ * Lines are 1-based.
+ */
+export function selectionQuote(file: string, from: number, to: number, text: string): string {
+  const where = from === to ? `line ${from}` : `lines ${from}–${to}`;
+  const body = text.replace(/\n$/, "");
+  const fence = "`".repeat(Math.max(3, ...[...body.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+  const lang = /\.(tex|sty|cls|bib|ltx|dtx)$/i.test(file) ? (file.toLowerCase().endsWith(".bib") ? "bibtex" : "latex") : "";
+  return `${file}, ${where}:\n${fence}${lang}\n${body}\n${fence}\n`;
+}
