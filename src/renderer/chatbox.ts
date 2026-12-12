@@ -91,6 +91,21 @@ export class ChatBox {
     this.showHint();
   }
 
+  /** Adds text at the end of the box (after a blank line) and leaves you typing after it. */
+  append(text: string) {
+    if (this.vim.cmdline) this.vim.feed("<Esc>");
+    if (this.vim.mode !== "normal") this.vim.feed("<Esc>");
+    const cur = this.text;
+    const last = this.editor.lineCount() - 1;
+    const end = { line: last, ch: this.editor.getLine(last).length };
+    if (!cur.trim()) this.editor.replaceRange(text, { line: 0, ch: 0 }, end);
+    else this.editor.replaceRange((cur.endsWith("\n\n") ? "" : cur.endsWith("\n") ? "\n" : "\n\n") + text, end);
+    this.editor.checkpoint();
+    this.vim.cursor = this.vim.doc.clip({ line: this.editor.lineCount() - 1, ch: 0 });
+    this.vim.feed("A");
+    this.showHint();
+  }
+
   private showHint() {
     this.hint.hidden = !!this.text;
   }

@@ -13,7 +13,7 @@ import { SearchTab } from "./search.js";
 import { buildOutline, OutlinePanel } from "./outline.js";
 import { EX_NAMES } from "../vim/ex.js";
 import { Comments, COMMENTS_PATH, type Thread } from "./comments.js";
-import { ChatPanel } from "./chat.js";
+import { ChatPanel, selectionQuote } from "./chat.js";
 import { ChatBox } from "./chatbox.js";
 import type { ChangeSet, Text } from "@codemirror/state";
 
@@ -807,10 +807,40 @@ function installCommandKeys(e: VimEngine, pane: Pane) {
   e.completer = completeEx;
   e.labelKeys = S.prefs.labelKeys;
   for (const c of COMMANDS) {
+    // every ␣ key works in visual mode too (v, V and ⌃V), see leaderInVisual
     if (c.leader && (!c.panes || c.panes.includes(pane)))
-      e.defineAction(`<leader>${c.leader}`, (eng) => runCommand(c.id, "", { visual: eng.mode.startsWith("visual") }), c.visual ? { modes: ["n", "v"] } : {});
+      e.defineAction(`<leader>${c.leader}`, (eng) => (eng.mode.startsWith("visual") ? leaderInVisual(c.id, !!c.visual, eng, pane) : runCommand(c.id)), { modes: ["n", "v"] });
     if (pane === "source") for (const k of c.keys ?? []) e.defineAction(k, () => runCommand(c.id));
   }
+}
+
+/** The commands that take a source selection along to the chat box when run from visual mode. */
+const CHAT_TAKES_SELECTION = new Set(["claude", "new-chat", "focus-chat"]);
+
+/**
+ * A ␣ key pressed with a selection. Commands that work on a selection (␣m comment) get it.
+ * From the source pane, ␣c and ␣n open the chat and quote the selection into the chat box
+ * (file, lines and the text), ready to type a question after it. Everything else ends the
+ * selection first, like Esc, so the cursor stays where it was and then the command runs.
+ */
+function leaderInVisual(id: string, takesVisual: boolean, eng: VimEngine, pane: Pane) {
+  if (takesVisual) return runCommand(id, "", { visual: true });
+  const f = S.current;
+  if (pane === "source" && f && CHAT_TAKES_SELECTION.has(id)) {
+    const r = eng.visualRange();
+    const text = eng.rangeText(r).text;
+    const from = Math.min(eng.anchor.line, eng.cursor.line) + 1;
+    const to = Math.max(eng.anchor.line, eng.cursor.line) + 1;
+    eng.feed("<Esc>");
+    // always open and move into the chat (␣c alone toggles, but a selection means "ask about this")
+    runCommand(id === "new-chat" ? "new-chat" : "focus-chat");
+    if (chatBox.disabled) return;
+    chatBox.append(selectionQuote(f.path, from, to, text));
+    setFocus("agent");
+    return;
+  }
+  eng.feed("<Esc>");
+  runCommand(id);
 }
 
 function installLeaderKeys(f: OpenFile) {
