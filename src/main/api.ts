@@ -2,7 +2,7 @@
 // never leaves this process.
 
 import { gunzipSync, gzipSync } from "node:zlib";
-import type { AcceptMode, AgentRun, DocumentInfo, RunEvent, RunTurn, SaveResult, Session, StartRun, StreamEvent, Version, Volume } from "../shared/types.js";
+import type { AcceptMode, AgentRun, DocEvent, DocumentInfo, RunEvent, RunTurn, SaveResult, Session, StartRun, StreamEvent, Version, Volume } from "../shared/types.js";
 import { readTar, writeTar, type TarEntry } from "./tar.js";
 
 export class ApiError extends Error {
@@ -177,6 +177,11 @@ export class Api {
   }
   startRun(docId: string, req: StartRun) {
     return this.post<AgentRun>(`/documents/${enc(docId)}/agent/runs`, req);
+  }
+  /** Reads a document's change feed (ndjson) until the server hangs up or `signal` aborts. */
+  async followDocument(docId: string, onEvent: (e: DocEvent) => void, signal?: AbortSignal): Promise<void> {
+    const r = await this.req(`/documents/${enc(docId)}/events`, { signal, headers: { Accept: "application/x-ndjson" } });
+    await readLines(r, (l) => onEvent(JSON.parse(l) as DocEvent));
   }
   /** Reads a run's events (ndjson) from after `after` until the run ends or `signal` aborts. */
   async followRun(rid: string, after: number, onEvent: (e: RunEvent) => void, signal?: AbortSignal): Promise<void> {

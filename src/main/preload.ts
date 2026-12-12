@@ -1,7 +1,7 @@
 // The renderer's only door to the outside: window.texdojo.
 
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { Bridge, RunEvent, StreamEvent, UpdateState, Volume } from "../shared/types.js";
+import type { Bridge, DocEvent, RunEvent, StreamEvent, UpdateState, Volume } from "../shared/types.js";
 
 const inv =
   (name: string) =>
@@ -60,6 +60,12 @@ const bridge: Bridge = {
   pickFolder: inv("pickFolder") as Bridge["pickFolder"],
   createFromFolder: inv("createFromFolder") as Bridge["createFromFolder"],
   dragOut: (id, paths, texts) => ipcRenderer.send("dragOut", id, paths, texts),
+  watch: (id) => ipcRenderer.send("watch", id),
+  onDocEvent(cb) {
+    const f = (_e: unknown, doc: string, ev: DocEvent) => cb(doc, ev);
+    ipcRenderer.on("doc-event", f);
+    return () => ipcRenderer.off("doc-event", f);
+  },
   onStream(cb) {
     const f = (_e: unknown, id: string, ev: StreamEvent | RunEvent) => cb(id, ev);
     ipcRenderer.on("stream", f);

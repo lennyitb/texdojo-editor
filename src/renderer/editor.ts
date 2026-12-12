@@ -9,6 +9,7 @@ import { Decoration, EditorView, GutterMarker, WidgetType, drawSelection, gutter
 import { StreamLanguage, syntaxHighlighting, HighlightStyle, bracketMatching } from "@codemirror/language";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
 import { tags as t } from "@lezer/highlight";
+import { diffLines, mapLine } from "../shared/merge.js";
 import { VimEngine } from "../vim/engine.js";
 import { keyFromEvent } from "../vim/keys.js";
 import { installPlugins } from "../vim/plugins/index.js";
@@ -335,10 +336,28 @@ export class SourceEditor implements VimHost {
   replaceAll(text: string) {
     const cur = this.view.state.doc.toString();
     if (cur === text) return;
+    // only the changed lines, last first, so the cursor and view stay where they were
+    const a = cur.split("\n");
+    const b = text.split("\n");
+    const hunks = diffLines(a, b);
+    const cursor = { ...this.vim.cursor };
+    const line = mapLine(hunks, cursor.line);
     this.vim.startChange();
-    this.replaceRange(text, { line: 0, ch: 0 }, { line: this.lineCount() - 1, ch: this.getLine(this.lineCount() - 1).length });
+    for (const h of [...hunks].reverse()) {
+      const ins = b.slice(h.b0, h.b1);
+      if (h.a0 === h.a1) {
+        // pure insert before line a0 (or after the last line)
+        if (h.a0 < a.length) this.replaceRange(ins.join("\n") + "\n", { line: h.a0, ch: 0 });
+        else this.replaceRange("\n" + ins.join("\n"), { line: a.length - 1, ch: a[a.length - 1].length });
+      } else if (h.b0 === h.b1) {
+        // pure delete of lines a0..a1
+        if (h.a1 < a.length) this.replaceRange("", { line: h.a0, ch: 0 }, { line: h.a1, ch: 0 });
+        else if (h.a0 > 0) this.replaceRange("", { line: h.a0 - 1, ch: a[h.a0 - 1].length }, { line: h.a1 - 1, ch: a[h.a1 - 1].length });
+        else this.replaceRange("", { line: 0, ch: 0 }, { line: h.a1 - 1, ch: a[h.a1 - 1].length });
+      } else this.replaceRange(ins.join("\n"), { line: h.a0, ch: 0 }, { line: h.a1 - 1, ch: a[h.a1 - 1].length });
+    }
     this.vim.endChange();
-    this.vim.cursor = this.vim.doc.clip(this.vim.cursor);
+    this.vim.cursor = this.vim.doc.clip({ line, ch: cursor.ch });
     this.render();
   }
 

@@ -14,6 +14,7 @@ import { scanFolder, type FolderScan } from "./folder.js";
 import type { TarEntry } from "./tar.js";
 import { scan, Volumes } from "./volumes.js";
 import { Updates } from "./updates.js";
+import { DocWatch } from "./watch.js";
 
 let api: Api | null = null;
 let connection: Connection = { url: "", connected: false };
@@ -295,6 +296,11 @@ const updates = new Updates((s) => {
   lastUpdatePhase = s.phase;
 });
 
+const docWatch = new DocWatch(
+  () => api,
+  (doc, ev) => win?.webContents.send("doc-event", doc, ev),
+);
+
 const volumes = new Volumes(
   () => api,
   (doc, vols) => win?.webContents.send("volumes", doc, vols),
@@ -346,6 +352,7 @@ function setupIpc() {
   handle("whoami", async () => (api ? api.whoami().catch(() => null) : null));
   handle("open", openDoc);
   handle("pull", openDoc);
+  ipcMain.on("watch", (_e, id: string | null) => docWatch.watch(id));
   handle("save", save);
   handle("build", async (id: string, streamId: string) => {
     try {

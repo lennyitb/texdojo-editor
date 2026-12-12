@@ -1,9 +1,10 @@
 // The app shell: documents from the server, the source and PDF panes, the build drawer,
 // the Claude panel, palettes and the status line.
 
-import type { Bridge, DocumentInfo, OpenedDocument, Prefs, Session, StreamEvent, ThemePref, UpdateState, Version, Volume } from "../shared/types.js";
+import type { Bridge, DocEvent, DocumentInfo, OpenedDocument, Prefs, Session, StreamEvent, ThemePref, UpdateState, Version, Volume } from "../shared/types.js";
 import { byEx, byLeader, COMMANDS, keysOf, type Pane } from "../shared/commands.js";
 import { SourceEditor } from "./editor.js";
+import { firstConflict, merge3 } from "../shared/merge.js";
 import type { VimEngine } from "../vim/engine.js";
 import { parseLog, relPath, type Diagnostic } from "./log.js";
 import { PdfPane } from "./pdf.js";
@@ -74,6 +75,14 @@ const S = {
   /** A chat turn's PDF shown in the PDF pane instead of the document's last build. */
   turnPdf: null as string | null,
   volumes: [] as Volume[],
+  /** main's tip as the change feed last told it, and who moved it. */
+  remoteHead: null as string | null,
+  remoteEditor: null as string | null,
+  /** Open files whose last reload left conflict markers. */
+  conflicts: [] as string[],
+  /** The pull in flight (pulls run one at a time) and the save in flight. */
+  pulling: Promise.resolve() as Promise<void>,
+  saving: Promise.resolve() as Promise<unknown>,
 };
 
 /** One register set shared by every file's engine. */
@@ -197,6 +206,7 @@ async function boot() {
     attachVolume: () => attachVolume(),
     ejectVolume: (name) => ejectVolume(name),
   });
+  td.onDocEvent(onDocEvent);
   td.onVolumes((doc, vols) => {
     if (doc !== S.doc?.id) return;
     S.volumes = vols;
@@ -315,6 +325,7 @@ async function openDocument(id: string) {
   S.turnPdf = null;
   pdf.clear();
   loadOpened(o, true);
+  td.watch(o.doc.id);
   S.prefs = await td.setPrefs({ lastDocument: o.doc.id });
   message(`${o.doc.title} at ${o.commit.slice(0, 7)}`);
   refreshOutputs();
@@ -435,15 +446,17 @@ function loadOpened(o: OpenedDocument, fresh: boolean) {
   S.binary = o.binary;
   if (fresh || !comments.dirty) comments.load(o.text[COMMENTS_PATH]);
   else comments.saved = o.text[COMMENTS_PATH] ?? "";
-  // files already open: take the server text unless edited here
+  // files already open: take the server's text, merging it into unsaved edits
+  const conflicted: string[] = [];
   for (const [p, f] of S.files) {
     const t = o.text[p];
-    if (t === undefined) continue;
-    if (f.editor.text === f.saved) {
-      f.editor.replaceAll(t);
-      f.saved = t;
-    } else f.saved = t; // keep local edits; they now diff against the new base
+    if (t === undefined || t === f.saved) continue;
+    const m = merge3(f.saved, f.editor.text, t);
+    f.editor.replaceAll(m.text);
+    f.saved = t; // unsaved edits now diff against the server's text
+    if (m.conflicts) conflicted.push(p);
   }
+  S.conflicts = conflicted;
   const main = o.text[o.doc.main] !== undefined ? o.doc.main : Object.keys(o.text).find((p) => p.endsWith(".tex")) ?? Object.keys(o.text).find((p) => !p.startsWith(".texdojo/"));
   const target = (!fresh && current && o.text[current] !== undefined ? current : main) ?? null;
   if (target) openFile(target, keepCursor.get(target));
@@ -529,9 +542,24 @@ function hasUnsaved() {
 
 // ------------------------------------------------------------------ save & build
 
-async function save(): Promise<boolean> {
+function save(): Promise<boolean> {
+  const p = saveNow();
+  S.saving = p.catch(() => {});
+  return p;
+}
+
+async function saveNow(): Promise<boolean> {
   if (!S.doc) return false;
+  await S.pulling;
   const dirty = dirtyFiles();
+  const marked = dirty.filter((f) => firstConflict(f.editor.text) >= 0);
+  if (marked.length) {
+    const f = marked[0];
+    openFile(f.path);
+    f.editor.goto(firstConflict(f.editor.text), 0, true);
+    message(`${marked.map((f) => f.path).join(", ")} still ha${marked.length > 1 ? "ve" : "s"} conflict markers from a reload: keep the lines you want, delete the markers, then save`, "error");
+    return false;
+  }
   const cdirty = comments.dirty;
   if (!dirty.length && !cdirty) return true;
   const files: Record<string, string> = {};
@@ -557,7 +585,10 @@ async function save(): Promise<boolean> {
     return true;
   } catch (e) {
     const msg = String((e as Error).message ?? e);
-    if (/409|head|base|pull/i.test(msg)) message("The server has newer changes. Pull first (⌘⇧P or :pull), your edits are kept.", "error");
+    if (/409|head|base|pull/i.test(msg)) {
+      message("The server has newer changes: reloading them into your edits, then save again", "error");
+      pull();
+    }
     else message(`Save failed: ${msg}`, "error");
     return false;
   }
@@ -644,13 +675,78 @@ function applyDiagnostics() {
   renderDrawer();
 }
 
-async function pull() {
-  if (!S.doc) return;
-  const o = await td.pull(S.doc.id);
-  loadOpened(o, false);
-  message(`Pulled ${o.commit.slice(0, 7)}${dirtyFiles().length ? "; your unsaved edits are kept" : ""}`);
-  refreshOutputs();
-  loadHistory();
+/**
+ * Fetches the server's head into the open files and reloads the PDF. Unsaved edits are merged
+ * with the server's changes; where both changed the same lines, both versions stay between
+ * conflict markers. Pulls run one at a time. `auto` is a pull the change feed asked for: quiet
+ * when nothing changed for the open files.
+ */
+function pull(auto = false): Promise<void> {
+  const run = async () => {
+    if (!S.doc) return;
+    if (auto && !S.remoteHead) return;
+    if (auto && S.remoteHead === S.commit) return;
+    const id = S.doc.id;
+    let o: OpenedDocument;
+    try {
+      o = await td.pull(id);
+    } catch (e) {
+      if (!auto) message(`Reload failed: ${(e as Error).message}`, "error");
+      return;
+    }
+    if (S.doc?.id !== id) return;
+    const was = S.commit;
+    loadOpened(o, false);
+    if (!auto || o.commit !== was) await refreshOutputs();
+    const short = o.commit.slice(0, 7);
+    if (S.conflicts.length) {
+      message(`${who()} changed lines you were editing in ${S.conflicts.join(", ")}: both versions are kept between <<<<<<< and >>>>>>> markers; resolve them, then save`, "error");
+      const f = S.files.get(S.conflicts[0]);
+      if (f) {
+        openFile(f.path);
+        const line = firstConflict(f.editor.text);
+        if (line >= 0) f.editor.goto(line, 0, true);
+      }
+    } else if (!auto) message(o.commit === was ? `Up to date at ${short}` : `Reloaded ${short}${dirtyFiles().length ? "; your unsaved edits are merged in" : ""}`);
+    else if (o.commit !== was) message(`${who()} changed the document: reloaded ${short}${dirtyFiles().length ? ", your unsaved edits merged in" : ""}`);
+    S.remoteEditor = null;
+    loadHistory();
+  };
+  const next = S.pulling.then(run, run);
+  S.pulling = next.catch(() => {});
+  return next;
+}
+
+/** Who moved main, as the change feed said. */
+function who(): string {
+  return S.remoteEditor ?? "The server";
+}
+
+/** The open document's change feed: main moved (an MCP edit, another Claude, the CLI) or a build ended. */
+function onDocEvent(docId: string, ev: DocEvent) {
+  if (docId !== S.doc?.id) return;
+  if (ev.type === "head") {
+    S.remoteHead = ev.commit;
+    if (ev.editor) S.remoteEditor = ev.editor;
+    if (ev.commit && ev.commit !== S.commit) schedulePull();
+  } else if (ev.type === "build" && ev.status !== "running") {
+    // the editor's own builds load their PDF themselves
+    if (S.building || S.turnPdf) return;
+    if (ev.commit === S.commit) refreshOutputs();
+    else if (ev.commit === S.remoteHead) S.pulling.then(() => {
+      if (S.commit === ev.commit) refreshOutputs();
+    });
+  }
+}
+
+let pullTimer: ReturnType<typeof setTimeout> | undefined;
+/** Pulls soon: a burst of edits (an agent's tool calls) becomes one reload, and a save in flight lands first. */
+function schedulePull() {
+  clearTimeout(pullTimer);
+  pullTimer = setTimeout(async () => {
+    await S.saving;
+    pull(true);
+  }, 400);
 }
 
 // ------------------------------------------------------------------ ex commands and leader keys
