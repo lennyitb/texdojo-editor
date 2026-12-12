@@ -1,5 +1,6 @@
 // Electron main process: the window, the server connection and every network call.
 
+import { pdfFileName } from "../shared/names.js";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -178,7 +179,7 @@ async function exportDoc(id: string, what: "pdf" | "zip" | "folder", overrides: 
   if (what === "pdf") {
     const pdf = await a.pdf(id);
     if (!pdf) throw new Error("This document has no PDF yet: build it first");
-    const r = await dialog.showSaveDialog(win!, { title: "Export PDF", defaultPath: join(downloads, `${doc.slug}.pdf`), filters: [{ name: "PDF", extensions: ["pdf"] }] });
+    const r = await dialog.showSaveDialog(win!, { title: "Export PDF", defaultPath: join(downloads, pdfFileName(doc.title, doc.slug)), filters: [{ name: "PDF", extensions: ["pdf"] }] });
     if (r.canceled || !r.filePath) return null;
     writeFileSync(r.filePath, pdf);
     shell.showItemInFolder(r.filePath);
