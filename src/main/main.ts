@@ -518,7 +518,7 @@ async function createWindow() {
   });
   win.on("closed", () => (win = null));
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) shell.openExternal(url);
+    if (/^(https?|mailto):/i.test(url)) shell.openExternal(url);
     return { action: "deny" };
   });
   await win.loadFile(join(__dirname, "renderer", "index.html"));
