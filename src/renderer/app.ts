@@ -667,6 +667,8 @@ const RUN: Record<string, (args: string, from: { visual?: boolean }) => void> = 
   pull: () => pull(),
   edit: (args) => (args.trim() ? openFile(args.trim()) : pull()),
   "forward-sync": () => forwardSync(),
+  "pdf-back": () => pdf.back(),
+  "pdf-forward": () => pdf.forward(),
   latch: () => toggleLatch(),
   log: () => toggleDrawer("log"),
   history: () => toggleDrawer("history"),
