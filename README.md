@@ -47,7 +47,7 @@ and the chat box's normal mode, except where a command only makes sense in the e
 |  | `:ExportFolder` | Export the source to a folder |
 | `␣b`, ⌘S | `:w` `:write` `:up` `:update` `:wa` `:wall` `:x` `:wq` | Save to the server and build |
 |  | `:Build` `:make` | Build without saving |
-| ⌘⇧R | `:Pull` `:pull` | Pull the server's head (unsaved edits are kept) |
+| `␣r`, ⌘⇧R | `:Reload` `:Pull` `:pull` | Reload the files and PDF from the server (unsaved edits are merged in) |
 | `␣j`, ⌘J | `:Highlight` | Highlight the cursor's word in the PDF |
 | `␣L` | `:Latch` | Scroll latching on or off |
 | `␣l`, ⌘L | `:Log` | Build log |
