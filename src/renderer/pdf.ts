@@ -79,7 +79,8 @@ export class PdfPane {
     });
     this.scroller.addEventListener("scroll", () => this.onScroll());
     const mark = () => (this.inputAt = performance.now());
-    this.scroller.addEventListener("wheel", mark, { passive: true });
+    // A trackpad pinch arrives as wheel events with ctrlKey set; those zoom, they don't scroll.
+    this.scroller.addEventListener("wheel", (e) => (e.ctrlKey ? this.onPinch(e) : mark()), { passive: false });
     this.scroller.addEventListener("pointerdown", mark);
     this.scroller.addEventListener("keydown", mark);
     this.scroller.addEventListener("dblclick", (e) => this.onClick(e));
@@ -185,6 +186,7 @@ export class PdfPane {
 
   private queue(n: number) {
     const v = this.pages[n - 1];
+    if (this.pinchTimer) return; // the stretched canvases stand in until the pinch settles
     if (!v || v.rendered === this.scale || this.renderQueue.has(n) || !this.doc) return;
     this.renderQueue.add(n);
     const doc = this.doc;
@@ -202,6 +204,14 @@ export class PdfPane {
   private relayout() {
     const keep = this.position();
     if (this.fitWidth) this.scale = this.fitScale(this.pages);
+    this.size();
+    this.restore(keep);
+    for (const v of this.pages) if (this.isNear(v)) this.queue(v.n);
+    this.cb.onStatus();
+  }
+
+  /** Sets every page's box to the current scale; canvases stretch until they are redrawn. */
+  private size() {
     for (const v of this.pages) {
       v.div.style.width = `${v.width * this.scale}px`;
       v.div.style.height = `${v.height * this.scale}px`;
@@ -210,9 +220,6 @@ export class PdfPane {
         v.canvas.style.height = v.div.style.height;
       }
     }
-    this.restore(keep);
-    for (const v of this.pages) if (this.isNear(v)) this.queue(v.n);
-    this.cb.onStatus();
   }
 
   zoom(f: number | "fit") {
@@ -222,6 +229,56 @@ export class PdfPane {
       this.scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, this.scale * f));
     }
     this.relayout();
+  }
+
+  // ------------------------------------------------------------------ pinch zoom
+
+  private pinchTimer = 0;
+
+  private onPinch(e: WheelEvent) {
+    e.preventDefault();
+    if (!this.doc) return;
+    // Trackpad pinches send small pixel deltas; a ctrl+mouse wheel sends big ones, so cap a step.
+    const d = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    this.zoomAt(Math.exp(-Math.max(-50, Math.min(50, d)) / 100), e.clientX, e.clientY);
+  }
+
+  /**
+   * Zooms by `f` keeping the document point under (cx, cy) fixed on screen. Pages are only
+   * resized while the gesture runs; they are redrawn sharp once it has been still for a moment.
+   */
+  zoomAt(f: number, cx: number, cy: number) {
+    const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, this.scale * f));
+    if (next === this.scale) return;
+    const at = this.pointAt(cx, cy);
+    this.fitWidth = false;
+    this.scale = next;
+    this.size();
+    if (at) {
+      const r = at.v.div.getBoundingClientRect();
+      this.quiet();
+      this.scroller.scrollLeft += r.left + at.x * this.scale - cx;
+      this.scroller.scrollTop += r.top + at.y * this.scale - cy;
+    }
+    clearTimeout(this.pinchTimer);
+    this.pinchTimer = window.setTimeout(() => {
+      this.pinchTimer = 0;
+      for (const v of this.pages) if (this.isNear(v)) this.queue(v.n);
+    }, 160);
+    this.cb.onStatus();
+  }
+
+  /** The page nearest (cx, cy) on screen and that point in page points (may lie off the page). */
+  private pointAt(cx: number, cy: number): { v: PageView; x: number; y: number } | null {
+    let best: { v: PageView; r: DOMRect; d: number } | null = null;
+    for (const v of this.pages) {
+      const r = v.div.getBoundingClientRect();
+      const d = cy < r.top ? r.top - cy : cy > r.bottom ? cy - r.bottom : 0;
+      if (!best || d < best.d) best = { v, r, d };
+      if (d === 0 || r.top > cy) break;
+    }
+    if (!best) return null;
+    return { v: best.v, x: (cx - best.r.left) / this.scale, y: (cy - best.r.top) / this.scale };
   }
 
   private isNear(v: PageView) {
