@@ -63,6 +63,8 @@ export const COMMANDS: CommandDef[] = [
   { id: "pull", title: "Pull from Server", label: "Pull the server's head (unsaved edits are kept)", group: "Build", ex: ["Pull", "pull"], accel: "CmdOrCtrl+Shift+R", menu: "File" },
   { id: "edit", label: "Open a file, or pull with no name", group: "Build", ex: ["e", "edit"], args: "file", hidden: true },
   { id: "forward-sync", title: "Highlight in PDF", label: "Highlight the cursor's word in the PDF", group: "Build", ex: ["Highlight"], leader: "j", panes: ["source", "pdf", "agent"], accel: "CmdOrCtrl+J", menu: "Go" },
+  { id: "pdf-back", title: "Back in PDF", label: "Back to where the last followed PDF link was clicked", group: "Build", ex: ["Back"], leader: "[", panes: ["pdf"], menu: "Go" },
+  { id: "pdf-forward", title: "Forward in PDF", label: "Forward again after going back in the PDF", group: "Build", ex: ["Forward"], leader: "]", panes: ["pdf"], menu: "Go" },
   { id: "latch", title: "Toggle Scroll Latching", label: "Scroll latching on or off", group: "Build", ex: ["Latch"], leader: "L", menu: "View" },
   { id: "log", title: "Build Log", label: "Build log", group: "Build", ex: ["Log"], leader: "l", accel: "CmdOrCtrl+L", menu: "View" },
   { id: "history", title: "History", label: "History", group: "Build", ex: ["History"], leader: "h", menu: "View" },

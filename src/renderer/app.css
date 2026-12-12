@@ -135,6 +135,9 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 .pdf-page { position: relative; background: #fffefb; box-shadow: 0 1px 3px rgba(0,0,0,.25); flex: none; }
 .pdf-page canvas { display: block; }
 .pdf-overlay { position: absolute; inset: 0; pointer-events: none; }
+.pdf-links { position: absolute; inset: 0; pointer-events: none; }
+.pdf-link { position: absolute; pointer-events: auto; cursor: pointer; border-radius: 2px; }
+.pdf-link:hover { background: rgba(44, 63, 209, .08); }
 .pdf-hl { position: absolute; border-radius: 3px; transition: opacity 1.2s; }
 .pdf-hl-word { background: rgba(44, 63, 209, .18); outline: 1.5px solid var(--accent); }
 .pdf-hl-line { background: rgba(44, 63, 209, .10); }
