@@ -14,7 +14,7 @@ import { SearchTab } from "./search.js";
 import { buildOutline, OutlinePanel } from "./outline.js";
 import { EX_NAMES } from "../vim/ex.js";
 import { Comments, COMMENTS_PATH, type Thread } from "./comments.js";
-import { ChatPanel } from "./chat.js";
+import { ChatPanel, selectionLabel, withSelection, type EditorSelection } from "./chat.js";
 import { ChatBox } from "./chatbox.js";
 import type { ChangeSet, Text } from "@codemirror/state";
 
@@ -164,6 +164,11 @@ async function boot() {
     serverLabel: () => serverLabel,
     lastDocument: () => S.prefs.lastDocument,
     exportDoc: (d, what) => exportDoc(what, d),
+    renamed: (d) => {
+      if (S.doc?.id !== d.id) return;
+      S.doc = { ...S.doc, ...d };
+      render();
+    },
   });
   search = new SearchTab(
     $("panes"),
@@ -224,7 +229,7 @@ async function boot() {
   chatBox = new ChatBox(
     $("agent-input"),
     {
-      send: (t) => chats.send(t).catch((err) => message(`Claude: ${err.message}`, "error")),
+      send: (t) => chats.send(withSelection(t, editorSelection())).catch((err) => message(`Claude: ${err.message}`, "error")),
       leave: () => setFocus("source"),
       interrupt: () => {
         if (!chats.live()) return false;
@@ -321,7 +326,7 @@ async function openDocument(id: string) {
   pdf.clear();
   loadOpened(o, true);
   td.watch(o.doc.id);
-  S.prefs = await td.setPrefs({ lastDocument: o.doc.slug });
+  S.prefs = await td.setPrefs({ lastDocument: o.doc.id });
   message(`${o.doc.title} at ${o.commit.slice(0, 7)}`);
   refreshOutputs();
   loadHistory();
@@ -763,6 +768,8 @@ const RUN: Record<string, (args: string, from: { visual?: boolean }) => void> = 
   pull: () => pull(),
   edit: (args) => (args.trim() ? openFile(args.trim()) : pull()),
   "forward-sync": () => forwardSync(),
+  "pdf-back": () => pdf.back(),
+  "pdf-forward": () => pdf.forward(),
   latch: () => toggleLatch(),
   log: () => toggleDrawer("log"),
   history: () => toggleDrawer("history"),
@@ -788,6 +795,11 @@ const RUN: Record<string, (args: string, from: { visual?: boolean }) => void> = 
   documents: () => showDocuments(),
   "new-document": () => home.newDocument(),
   "new-from-folder": () => home.newDocument(undefined, true),
+  "rename-document": () => {
+    const d = home.selected() ?? S.doc;
+    if (!d) return message("Open or select a document to rename", "error");
+    home.rename(d);
+  },
   "export-pdf": (args) => {
     const what = (args.trim() || "pdf").toLowerCase();
     if (what !== "pdf" && what !== "zip" && what !== "folder") return message("Usage: :Export pdf | zip | folder", "error");
@@ -903,10 +915,50 @@ function installCommandKeys(e: VimEngine, pane: Pane) {
   e.completer = completeEx;
   e.labelKeys = S.prefs.labelKeys;
   for (const c of COMMANDS) {
+    // every ␣ key works in visual mode too (v, V and ⌃V), see leaderInVisual
     if (c.leader && (!c.panes || c.panes.includes(pane)))
-      e.defineAction(`<leader>${c.leader}`, (eng) => runCommand(c.id, "", { visual: eng.mode.startsWith("visual") }), c.visual ? { modes: ["n", "v"] } : {});
+      e.defineAction(`<leader>${c.leader}`, (eng) => (eng.mode.startsWith("visual") ? leaderInVisual(c.id, !!c.visual, eng, pane) : runCommand(c.id)), { modes: ["n", "v"] });
     if (pane === "source") for (const k of c.keys ?? []) e.defineAction(k, () => runCommand(c.id));
   }
+}
+
+/** The ␣ keys that go to the chat; from the source they leave its selection in place. */
+const TO_CHAT = new Set(["claude", "new-chat", "focus-chat"]);
+
+/**
+ * A ␣ key pressed with a selection. Commands that work on a selection (␣m comment) get it.
+ * ␣c and ␣n from the source move to the chat and leave the selection as it is, still
+ * highlighted, so the chat sees it (see editorSelection) like an editor's selection in VS
+ * Code. Everything else ends the selection first, like Esc, then runs.
+ */
+function leaderInVisual(id: string, takesVisual: boolean, eng: VimEngine, pane: Pane) {
+  if (takesVisual) return runCommand(id, "", { visual: true });
+  if (pane === "source" && TO_CHAT.has(id)) return runCommand(id === "claude" ? "focus-chat" : id);
+  eng.feed("<Esc>");
+  runCommand(id);
+}
+
+/** The source editor's visual selection, which the chat box sends along with a message. */
+function editorSelection(): EditorSelection | null {
+  const f = S.current;
+  const v = f?.editor.vim;
+  if (!f || !v || !v.mode.startsWith("visual")) return null;
+  return {
+    file: f.path,
+    from: Math.min(v.anchor.line, v.cursor.line) + 1,
+    to: Math.max(v.anchor.line, v.cursor.line) + 1,
+    text: v.rangeText(v.visualRange()).text,
+    unsaved: f.editor.text !== f.saved,
+  };
+}
+
+/** The chip over the chat box naming the selection the next message takes along. */
+function renderSelectionChip() {
+  const el = $("agent-selection");
+  const sel = editorSelection();
+  el.hidden = !sel;
+  el.textContent = sel ? selectionLabel(sel) : "";
+  el.title = sel ? `Sent with your next message. ⎋ in the editor drops it.\n\n${sel.text}` : "";
 }
 
 function installLeaderKeys(f: OpenFile) {
@@ -1860,6 +1912,7 @@ function renderBuild() {
 }
 
 function renderStatus() {
+  renderSelectionChip();
   const f = S.current;
   const mode = $("mode");
   const v = f?.editor.vim;

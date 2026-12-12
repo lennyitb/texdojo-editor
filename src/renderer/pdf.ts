@@ -4,6 +4,7 @@
 import * as pdfjs from "pdfjs-dist";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { AnchorMap, buildIndex, findTag, forward, lineMap, parseSyncTeX, reverse, type LineIndex, type LineMap, type SyncTeX } from "../synctex/index.js";
+import { actionPage, destPoint, JumpList, pageLinks, type LinkAnnotation, type LinkTarget } from "./links.js";
 import { contextAt, locateWord, refineWithWords, runsToWords, sourceContextAt, type PdfWord, type TextRun } from "../synctex/words.js";
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("./pdf.worker.min.mjs", import.meta.url).toString();
@@ -34,6 +35,9 @@ interface PageView {
   height: number;
   rendered: number; // scale it was rendered at, 0 when not
   words: PdfWord[] | null;
+  /** Clickable link boxes, above the canvas. */
+  links: HTMLDivElement;
+  linksLoaded: boolean;
 }
 
 const MIN_SCALE = 0.4;
@@ -79,9 +83,18 @@ export class PdfPane {
     });
     this.scroller.addEventListener("scroll", () => this.onScroll());
     const mark = () => (this.inputAt = performance.now());
-    this.scroller.addEventListener("wheel", mark, { passive: true });
+    // A trackpad pinch arrives as wheel events with ctrlKey set; those zoom, they don't scroll.
+    this.scroller.addEventListener("wheel", (e) => (e.ctrlKey ? this.onPinch(e) : mark()), { passive: false });
     this.scroller.addEventListener("pointerdown", mark);
     this.scroller.addEventListener("keydown", mark);
+    // Mouse back and forward buttons walk the link history.
+    this.scroller.addEventListener("mouseup", (e) => {
+      if (e.button === 3 || e.button === 4) {
+        e.preventDefault();
+        if (e.button === 3) this.back();
+        else this.forward();
+      }
+    });
     this.scroller.addEventListener("dblclick", (e) => this.onClick(e));
     this.scroller.addEventListener("click", (e) => (e.metaKey || e.ctrlKey) && this.onClick(e));
     this.scroller.addEventListener("keydown", (e) => this.onKey(e));
@@ -106,7 +119,7 @@ export class PdfPane {
     for (let n = 1; n <= doc.numPages; n++) {
       const p = await doc.getPage(n);
       const [x0, y0, x1, y1] = p.view;
-      views.push({ n, div: null as unknown as HTMLDivElement, canvas: null, overlay: null as unknown as HTMLDivElement, width: x1 - x0, height: y1 - y0, rendered: 0, words: null });
+      views.push({ n, div: null as unknown as HTMLDivElement, canvas: null, overlay: null as unknown as HTMLDivElement, width: x1 - x0, height: y1 - y0, rendered: 0, words: null, links: null as unknown as HTMLDivElement, linksLoaded: false });
     }
     const scale = this.fitWidth ? this.fitScale(views) : this.scale;
     // draw the pages that will be visible before swapping
@@ -136,6 +149,7 @@ export class PdfPane {
   }
 
   clear() {
+    this.jumps.clear();
     this.task?.destroy();
     this.task = null;
     this.doc = null;
@@ -156,10 +170,14 @@ export class PdfPane {
     d.dataset.page = String(v.n);
     d.style.width = `${v.width * this.scale}px`;
     d.style.height = `${v.height * this.scale}px`;
+    const l = document.createElement("div");
+    l.className = "pdf-links";
+    d.appendChild(l);
     const o = document.createElement("div");
     o.className = "pdf-overlay";
     d.appendChild(o);
     v.div = d;
+    v.links = l;
     v.overlay = o;
     return d;
   }
@@ -181,10 +199,12 @@ export class PdfPane {
     else v.div.insertBefore(c, v.overlay);
     v.canvas = c;
     v.rendered = scale;
+    if (!v.linksLoaded) this.loadLinks(v);
   }
 
   private queue(n: number) {
     const v = this.pages[n - 1];
+    if (this.pinchTimer) return; // the stretched canvases stand in until the pinch settles
     if (!v || v.rendered === this.scale || this.renderQueue.has(n) || !this.doc) return;
     this.renderQueue.add(n);
     const doc = this.doc;
@@ -202,6 +222,14 @@ export class PdfPane {
   private relayout() {
     const keep = this.position();
     if (this.fitWidth) this.scale = this.fitScale(this.pages);
+    this.size();
+    this.restore(keep);
+    for (const v of this.pages) if (this.isNear(v)) this.queue(v.n);
+    this.cb.onStatus();
+  }
+
+  /** Sets every page's box to the current scale; canvases stretch until they are redrawn. */
+  private size() {
     for (const v of this.pages) {
       v.div.style.width = `${v.width * this.scale}px`;
       v.div.style.height = `${v.height * this.scale}px`;
@@ -210,9 +238,6 @@ export class PdfPane {
         v.canvas.style.height = v.div.style.height;
       }
     }
-    this.restore(keep);
-    for (const v of this.pages) if (this.isNear(v)) this.queue(v.n);
-    this.cb.onStatus();
   }
 
   zoom(f: number | "fit") {
@@ -222,6 +247,56 @@ export class PdfPane {
       this.scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, this.scale * f));
     }
     this.relayout();
+  }
+
+  // ------------------------------------------------------------------ pinch zoom
+
+  private pinchTimer = 0;
+
+  private onPinch(e: WheelEvent) {
+    e.preventDefault();
+    if (!this.doc) return;
+    // Trackpad pinches send small pixel deltas; a ctrl+mouse wheel sends big ones, so cap a step.
+    const d = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    this.zoomAt(Math.exp(-Math.max(-50, Math.min(50, d)) / 100), e.clientX, e.clientY);
+  }
+
+  /**
+   * Zooms by `f` keeping the document point under (cx, cy) fixed on screen. Pages are only
+   * resized while the gesture runs; they are redrawn sharp once it has been still for a moment.
+   */
+  zoomAt(f: number, cx: number, cy: number) {
+    const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, this.scale * f));
+    if (next === this.scale) return;
+    const at = this.pointAt(cx, cy);
+    this.fitWidth = false;
+    this.scale = next;
+    this.size();
+    if (at) {
+      const r = at.v.div.getBoundingClientRect();
+      this.quiet();
+      this.scroller.scrollLeft += r.left + at.x * this.scale - cx;
+      this.scroller.scrollTop += r.top + at.y * this.scale - cy;
+    }
+    clearTimeout(this.pinchTimer);
+    this.pinchTimer = window.setTimeout(() => {
+      this.pinchTimer = 0;
+      for (const v of this.pages) if (this.isNear(v)) this.queue(v.n);
+    }, 160);
+    this.cb.onStatus();
+  }
+
+  /** The page nearest (cx, cy) on screen and that point in page points (may lie off the page). */
+  private pointAt(cx: number, cy: number): { v: PageView; x: number; y: number } | null {
+    let best: { v: PageView; r: DOMRect; d: number } | null = null;
+    for (const v of this.pages) {
+      const r = v.div.getBoundingClientRect();
+      const d = cy < r.top ? r.top - cy : cy > r.bottom ? cy - r.bottom : 0;
+      if (!best || d < best.d) best = { v, r, d };
+      if (d === 0 || r.top > cy) break;
+    }
+    if (!best) return null;
+    return { v: best.v, x: (cx - best.r.left) / this.scale, y: (cy - best.r.top) / this.scale };
   }
 
   private isNear(v: PageView) {
@@ -468,11 +543,139 @@ export class PdfPane {
     setTimeout(() => d.remove(), 700);
   }
 
+  // ------------------------------------------------------------------ links
+
+  /** Places a link jumped from, for ⌃o / ␣[ (back) and ⌃i / ␣] (forward). */
+  private jumps = new JumpList<{ page: number; y: number }>();
+
+  private async loadLinks(v: PageView) {
+    const doc = this.doc;
+    if (!doc) return;
+    v.linksLoaded = true;
+    let annots: LinkAnnotation[];
+    let view: number[];
+    try {
+      const page = await doc.getPage(v.n);
+      view = page.view;
+      annots = (await page.getAnnotations({ intent: "display" })) as LinkAnnotation[];
+    } catch {
+      return;
+    }
+    if (this.doc !== doc) return;
+    const els = pageLinks(annots, view).map((l) => {
+      const a = document.createElement("a");
+      a.className = "pdf-link";
+      // percentages, so zooming needs no redraw
+      a.style.left = `${(l.x / v.width) * 100}%`;
+      a.style.top = `${(l.y / v.height) * 100}%`;
+      a.style.width = `${(l.w / v.width) * 100}%`;
+      a.style.height = `${(l.h / v.height) * 100}%`;
+      a.title = l.target.kind === "url" ? l.target.url : "";
+      a.addEventListener("click", (e) => {
+        // ⌘-click stays SyncTeX; a plain click follows the link
+        if (e.metaKey || e.ctrlKey || e.detail > 1) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.followLink(l.target);
+      });
+      // a double click on a link would follow it, then jump to the source at the target
+      a.addEventListener("dblclick", (e) => e.stopPropagation());
+      return a;
+    });
+    v.links.replaceChildren(...els);
+  }
+
+  private async followLink(t: LinkTarget) {
+    if (t.kind === "url") {
+      window.open(t.url, "_blank"); // the main process hands http(s) and mailto to the system
+      this.message = `Opened ${t.url.replace(/^mailto:/, "")}`;
+      this.cb.onStatus();
+      return;
+    }
+    if (t.kind === "action") {
+      if (t.action === "GoBack") return this.back();
+      if (t.action === "GoForward") return this.forward();
+      const n = actionPage(t.action, this.currentPage, this.pages.length);
+      if (n != null) this.jumpTo(n, null, null);
+      return;
+    }
+    const doc = this.doc;
+    if (!doc) return;
+    try {
+      const dest = typeof t.dest === "string" ? await doc.getDestination(t.dest) : (t.dest as unknown[]);
+      if (!Array.isArray(dest) || this.doc !== doc) throw new Error("no such destination");
+      const ref = dest[0];
+      const index = typeof ref === "number" ? ref : await doc.getPageIndex(ref as Parameters<typeof doc.getPageIndex>[0]);
+      const page = await doc.getPage(index + 1);
+      if (this.doc !== doc) return;
+      const p = destPoint(dest, page.view);
+      this.jumpTo(index + 1, p.x, p.y);
+    } catch {
+      this.message = "That link's target isn't in this PDF";
+      this.cb.onStatus();
+    }
+  }
+
+  /** Follows a link to (page, y in points; null means the page top), remembering where from. */
+  private jumpTo(page: number, x: number | null, y: number | null) {
+    const v = this.pages[page - 1];
+    if (!v) return;
+    this.jumps.push(this.position());
+    // the target a little below the top edge, so the line above it gives context
+    this.go({ page, y: Math.max(0, (y ?? 0) - 24 / this.scale) });
+    if (y != null) this.mark(page, x != null && x > 0 ? x : 36, y + 6);
+    this.message = "␣[ or ⌃o goes back";
+    this.cb.onStatus();
+  }
+
+  /** Back to where the last followed link was clicked. */
+  back() {
+    const p = this.jumps.goBack(this.position());
+    if (!p) {
+      this.message = "No link to go back from";
+      this.cb.onStatus();
+      return;
+    }
+    this.go(p);
+    this.message = this.jumps.canBack ? "" : this.jumps.canForward ? "␣] or ⌃i goes forward again" : "";
+    this.cb.onStatus();
+  }
+
+  forward() {
+    const p = this.jumps.goForward(this.position());
+    if (!p) {
+      this.message = "Nothing to go forward to";
+      this.cb.onStatus();
+      return;
+    }
+    this.go(p);
+    this.message = "";
+    this.cb.onStatus();
+  }
+
+  /** Shows (page, y) at the top of the view; when latched the source follows, as for a scroll. */
+  private go(p: { page: number; y: number }) {
+    this.restore(p);
+    this.onScroll();
+    if (this.latched && this.latchFile) {
+      const line = this.lineAtView(this.latchFile);
+      if (line != null) this.cb.onLatchScroll(this.latchFile, line);
+    }
+  }
+
   // ------------------------------------------------------------------ keyboard
 
   private pending = "";
   private onKey(e: KeyboardEvent) {
-    if (e.metaKey) return;
+    if (e.metaKey) {
+      // ⌘[ and ⌘], as in a browser
+      if (e.key === "[" || e.key === "]") {
+        e.preventDefault();
+        if (e.key === "[") this.back();
+        else this.forward();
+      }
+      return;
+    }
     const s = this.scroller;
     const step = 60;
     const k = e.key;
@@ -480,6 +683,8 @@ export class PdfPane {
     const by = (dy: number) => s.scrollBy({ top: dy });
     let handled = true;
     if (this.pending === "g" && k === "g") s.scrollTop = 0;
+    else if (k === "o" && e.ctrlKey) this.back();
+    else if ((k === "i" || k === "Tab") && e.ctrlKey) this.forward();
     else if (k === "j" || k === "ArrowDown") by(step);
     else if (k === "k" || k === "ArrowUp") by(-step);
     else if (k === "d" && e.ctrlKey) by(s.clientHeight / 2);

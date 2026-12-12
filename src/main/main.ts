@@ -1,5 +1,6 @@
 // Electron main process: the window, the server connection and every network call.
 
+import { pdfFileName } from "../shared/names.js";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -179,7 +180,7 @@ async function exportDoc(id: string, what: "pdf" | "zip" | "folder", overrides: 
   if (what === "pdf") {
     const pdf = await a.pdf(id);
     if (!pdf) throw new Error("This document has no PDF yet: build it first");
-    const r = await dialog.showSaveDialog(win!, { title: "Export PDF", defaultPath: join(downloads, `${doc.slug}.pdf`), filters: [{ name: "PDF", extensions: ["pdf"] }] });
+    const r = await dialog.showSaveDialog(win!, { title: "Export PDF", defaultPath: join(downloads, pdfFileName(doc.title, doc.slug)), filters: [{ name: "PDF", extensions: ["pdf"] }] });
     if (r.canceled || !r.filePath) return null;
     writeFileSync(r.filePath, pdf);
     shell.showItemInFolder(r.filePath);
@@ -507,6 +508,8 @@ async function createWindow() {
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#0e0f12" : "#e9e8e3",
     webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true },
   });
+  // Pinch zooms the PDF preview (see pdf.ts), never the whole window.
+  win.webContents.setVisualZoomLevelLimits(1, 1);
   // The renderer blocks unload while files are unsaved; ask instead of silently refusing.
   // Quitting has already asked (see before-quit), so it lets the window go.
   win.webContents.on("will-prevent-unload", (e) => {
@@ -523,7 +526,7 @@ async function createWindow() {
   });
   win.on("closed", () => (win = null));
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) shell.openExternal(url);
+    if (/^(https?|mailto):/i.test(url)) shell.openExternal(url);
     return { action: "deny" };
   });
   await win.loadFile(join(__dirname, "renderer", "index.html"));
