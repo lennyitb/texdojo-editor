@@ -184,6 +184,10 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 .card .title { font-weight: 600; }
 .notice { border: 1px dashed var(--line); border-radius: 6px; padding: 10px; color: var(--mute); }
 #agent-input-wrap { padding: 10px; border-top: 1px solid var(--line); }
+.sel-chip { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px "IBM Plex Mono", monospace; color: var(--mute); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; }
+#agent-input-wrap > .sel-chip { margin-bottom: 6px; }
+.msg-user > .sel-chip { display: block; width: fit-content; margin-bottom: 4px; }
+.sel-chip[hidden] { display: none; }
 #agent-input { position: relative; width: 100%; min-height: 54px; max-height: 180px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 #agent-input .cm-editor { max-height: 178px; font: 12px "IBM Plex Mono", monospace; }
 #agent-input .cm-gutters { display: none; }
