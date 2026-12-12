@@ -2,6 +2,7 @@
 // documents browser (nav, table, preview), plus the new-document form. Laid out after the
 // Welcome and All documents mockups.
 
+import { validSlug } from "../shared/names.js";
 import type { Bridge, DocumentInfo, FolderScan, Session } from "../shared/types.js";
 import { renderThumb } from "./pdf.js";
 
@@ -16,6 +17,8 @@ export interface HomeHost {
   lastDocument(): string | null;
   /** Saves a document's PDF or source to the local disk. */
   exportDoc(d: DocumentInfo, what: "pdf" | "zip" | "folder"): void;
+  /** A document's name or short name changed on the server. */
+  renamed(d: DocumentInfo): void;
 }
 
 type View = "welcome" | "documents";
@@ -414,6 +417,7 @@ export class Home {
     this.closeMenu();
     const items: ([string, string, () => void] | null)[] = [
       ["Open", "⏎", () => this.host.open(d.id)],
+      ["Rename…", "R", () => this.rename(d)],
       ["Duplicate…", "d", () => this.newDocument(d)],
       [d.archived ? "Restore" : "Archive", "A", () => this.archive(d)],
       null,
@@ -484,7 +488,7 @@ export class Home {
     if (!this.visible) this.show(this.view);
     this.closeForm();
     const title = h("input", { value: from ? `${from.title} (copy)` : "", placeholder: "Lab 10: Resonance", spellcheck: "false" }) as HTMLInputElement;
-    const slug = h("input", { placeholder: "made from the title", spellcheck: "false", class: "mono" }) as HTMLInputElement;
+    const slug = h("input", { placeholder: "left empty, Claude picks one", spellcheck: "false", class: "mono" }) as HTMLInputElement;
     const template = h(
       "select",
       {},
@@ -541,8 +545,8 @@ export class Home {
       "form",
       { class: "new-doc" },
       h("h2", { text: from ? "Duplicate document" : "New document" }),
-      h("label", {}, "Title", title),
-      h("label", {}, "Slug", slug, h("span", { class: "muted small", text: "Also the SSH user name. Letters, digits and dashes." })),
+      h("label", {}, "Name", title, h("span", { class: "muted small", text: "Shown in your documents and used for the exported PDF." })),
+      h("label", {}, "Short name", slug, h("span", { class: "muted small", text: "The path name: links, the SSH user name. Lower-case letters, digits and dashes." })),
       h("div", { class: "row2" }, h("label", {}, "Start from", template), h("label", {}, "Engine", engine)),
       folderInfo,
       err,
@@ -552,13 +556,13 @@ export class Home {
       e.preventDefault();
       const t = title.value.trim();
       if (!t) {
-        err.textContent = "A title is needed.";
+        err.textContent = "A name is needed.";
         title.focus();
         return;
       }
       const s = slug.value.trim();
-      if (s && !/^[a-z0-9][a-z0-9-]*$/.test(s)) {
-        err.textContent = "The slug takes lower-case letters, digits and dashes.";
+      if (s && !validSlug(s)) {
+        err.textContent = "The short name takes up to 40 lower-case letters, digits and dashes.";
         slug.focus();
         return;
       }
@@ -597,6 +601,69 @@ export class Home {
       template.value = "folder";
       pick();
     }
+  }
+
+  /** The rename form: a document's friendly name and its short path name. */
+  rename(d: DocumentInfo) {
+    this.closeMenu();
+    this.closeForm();
+    const title = h("input", { value: d.title, spellcheck: "false" }) as HTMLInputElement;
+    const slug = h("input", { value: d.slug, spellcheck: "false", class: "mono" }) as HTMLInputElement;
+    const err = h("div", { class: "error" });
+    const submit = h("button", { class: "btn primary big", type: "submit", text: "Rename" }) as HTMLButtonElement;
+    const form = h(
+      "form",
+      { class: "new-doc" },
+      h("h2", { text: "Rename document" }),
+      h("label", {}, "Name", title, h("span", { class: "muted small", text: "Shown in your documents and used for the exported PDF." })),
+      h("label", {}, "Short name", slug, h("span", { class: "muted small", text: "The path name: links, the SSH user name. Changing it frees the old one, so ssh lines and ~/.ssh/config entries need the new one." })),
+      err,
+      h("div", { class: "row-end" }, h("button", { class: "btn big", type: "button", text: "Cancel", onclick: () => this.closeForm() }), submit),
+    ) as HTMLFormElement;
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const t = title.value.trim();
+      const s = slug.value.trim();
+      if (!t) {
+        err.textContent = "A name is needed.";
+        return title.focus();
+      }
+      if (!validSlug(s)) {
+        err.textContent = "The short name takes up to 40 lower-case letters, digits and dashes.";
+        return slug.focus();
+      }
+      const patch: { title?: string; slug?: string } = {};
+      if (t !== d.title) patch.title = t;
+      if (s !== d.slug) patch.slug = s;
+      if (!patch.title && !patch.slug) return this.closeForm();
+      submit.disabled = true;
+      err.textContent = "";
+      try {
+        const n = await this.host.td.updateDocument(d.id, patch);
+        this.closeForm();
+        this.host.message(`Renamed to ${n.title} (${n.slug})`);
+        this.host.renamed(n);
+        if (this.visible) {
+          await this.load();
+          this.render();
+        }
+      } catch (x) {
+        err.textContent = `The server said: ${(x as Error).message.replace(/^Error invoking remote method '\w+': (Error: )?/, "")}`;
+        submit.disabled = false;
+      }
+    });
+    form.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this.closeForm();
+      }
+      e.stopPropagation();
+    });
+    this.form = h("div", { class: "modal" }, form);
+    // the home view may be hidden when renaming the open document
+    (this.el.parentElement ?? this.el).appendChild(this.form);
+    title.focus();
+    title.select();
   }
 
   private closeForm() {
@@ -647,6 +714,7 @@ export class Home {
       else if (k === "Enter" && cur) this.host.open(cur.id);
       else if (k === "/") this.el.querySelector<HTMLInputElement>(".doc-search")?.focus();
       else if (k === "d" && cur) this.newDocument(cur);
+      else if (k === "R" && cur) this.rename(cur);
       else if (k === "A" && cur) this.archive(cur);
       else if (k === "." && cur) {
         const row = this.el.querySelector<HTMLElement>(".doc-row.sel .row-menu");
