@@ -167,6 +167,13 @@ export type DocEvent =
   | { type: "keepalive" };
 
 /** What the preload script puts on window.texdojo. */
+/** One page to print: a PNG of it and its size in points (1/72 in). */
+export interface PrintPage {
+  png: Uint8Array;
+  width: number;
+  height: number;
+}
+
 export interface Bridge {
   connection(): Promise<Connection>;
   login(url: string, token: string): Promise<Connection>;
@@ -179,6 +186,8 @@ export interface Bridge {
   createFromFolder(req: { title: string; slug?: string; engine?: string }, dir: string, main: string | null): Promise<DocumentInfo>;
   /** Saves a document's PDF, or its source as a zip or a folder, where the user picks. Null when cancelled. */
   exportDoc(id: string, what: "pdf" | "zip" | "folder", overrides?: Record<string, string>): Promise<string | null>;
+  /** Opens the system print dialog for pages drawn by the renderer; false if cancelled. */
+  print(title: string, pages: PrintPage[]): Promise<boolean>;
   /** Starts dragging document files out of the window (call from dragstart). */
   dragOut(id: string, paths: string[], texts: Record<string, string>): void;
   /** The last kept PDF of a document, for thumbnails; null when it has none. */

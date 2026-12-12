@@ -57,6 +57,7 @@ const bridge: Bridge = {
   },
   notify: (title, body) => ipcRenderer.send("notify", title, body),
   exportDoc: inv("exportDoc") as Bridge["exportDoc"],
+  print: inv("print") as Bridge["print"],
   pickFolder: inv("pickFolder") as Bridge["pickFolder"],
   createFromFolder: inv("createFromFolder") as Bridge["createFromFolder"],
   dragOut: (id, paths, texts) => ipcRenderer.send("dragOut", id, paths, texts),
