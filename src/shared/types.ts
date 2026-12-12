@@ -160,6 +160,12 @@ export interface Connection {
   error?: string;
 }
 
+/** A line of a document's change feed (docs/api.md in lennyitb/texdojo). */
+export type DocEvent =
+  | { type: "head"; commit: string | null; editor?: string }
+  | { type: "build"; build_id: string; commit: string; status: "running" | "ok" | "failed" | "timeout" | "error" }
+  | { type: "keepalive" };
+
 /** What the preload script puts on window.texdojo. */
 export interface Bridge {
   connection(): Promise<Connection>;
@@ -181,6 +187,9 @@ export interface Bridge {
   whoami(): Promise<{ id: string; name: string; kind: string } | null>;
   open(id: string): Promise<OpenedDocument>;
   pull(id: string): Promise<OpenedDocument>;
+  /** Follows a document's change feed (null stops); its events come to `onDocEvent`. */
+  watch(id: string | null): void;
+  onDocEvent(cb: (docId: string, ev: DocEvent) => void): () => void;
   save(id: string, files: Record<string, string>, deleted: string[], message?: string): Promise<SaveResult>;
   build(id: string, streamId: string): Promise<void>;
   outputs(id: string, main: string, rev?: string): Promise<BuildOutputs>;

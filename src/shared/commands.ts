@@ -60,7 +60,7 @@ export const COMMANDS: CommandDef[] = [
   // build
   { id: "save-build", title: "Save and Build", label: "Save to the server and build", group: "Build", ex: ["w", "write", "up", "update", "wa", "wall", "x", "wq"], leader: "b", accel: "CmdOrCtrl+S", menu: "File", sep: true },
   { id: "build", label: "Build without saving", group: "Build", ex: ["Build", "make"] },
-  { id: "pull", title: "Pull from Server", label: "Pull the server's head (unsaved edits are kept)", group: "Build", ex: ["Pull", "pull"], accel: "CmdOrCtrl+Shift+R", menu: "File" },
+  { id: "pull", title: "Reload from Server", label: "Reload the files and PDF from the server (unsaved edits are merged in)", group: "Build", ex: ["Reload", "Pull", "pull"], leader: "r", accel: "CmdOrCtrl+Shift+R", menu: "File" },
   { id: "edit", label: "Open a file, or pull with no name", group: "Build", ex: ["e", "edit"], args: "file", hidden: true },
   { id: "forward-sync", title: "Highlight in PDF", label: "Highlight the cursor's word in the PDF", group: "Build", ex: ["Highlight"], leader: "j", panes: ["source", "pdf", "agent"], accel: "CmdOrCtrl+J", menu: "Go" },
   { id: "latch", title: "Toggle Scroll Latching", label: "Scroll latching on or off", group: "Build", ex: ["Latch"], leader: "L", menu: "View" },
