@@ -281,6 +281,8 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 .card-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thumb-page { aspect-ratio: 8.5 / 11; background: #fff; box-shadow: 0 1px 4px var(--shadow); overflow: hidden; display: flex; align-items: center; justify-content: center; max-width: 100%; }
 .thumb-page canvas, .thumb-page img { display: block; width: 100%; height: auto; align-self: flex-start; }
+.thumb-page.loaded { background: none; box-shadow: none; }
+.thumb-page.loaded canvas { align-self: center; max-width: 100%; max-height: 100%; background: #fff; box-shadow: 0 1px 4px var(--shadow); }
 .thumb-page.blank { background: var(--panel2); box-shadow: inset 0 0 0 1px var(--line); }
 
 .docs { flex: 1; min-height: 0; display: grid; grid-template-columns: 210px minmax(0, 1fr) 300px; }
