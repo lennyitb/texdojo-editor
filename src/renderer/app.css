@@ -131,7 +131,7 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 /* PDF */
 #pdf-host { flex: 1; min-height: 0; position: relative; }
 .pdf-scroll { position: absolute; inset: 0; overflow: auto; outline: none; }
-.pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 14px 18px; }
+.pdf-pages { box-sizing: border-box; width: max-content; min-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 14px 18px; }
 .pdf-page { position: relative; background: #fffefb; box-shadow: 0 1px 3px rgba(0,0,0,.25); flex: none; }
 .pdf-page canvas { display: block; }
 .pdf-overlay { position: absolute; inset: 0; pointer-events: none; }

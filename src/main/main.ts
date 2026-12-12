@@ -500,6 +500,8 @@ async function createWindow() {
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#0e0f12" : "#e9e8e3",
     webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true },
   });
+  // Pinch zooms the PDF preview (see pdf.ts), never the whole window.
+  win.webContents.setVisualZoomLevelLimits(1, 1);
   // The renderer blocks unload while files are unsaved; ask instead of silently refusing.
   // Quitting has already asked (see before-quit), so it lets the window go.
   win.webContents.on("will-prevent-unload", (e) => {
