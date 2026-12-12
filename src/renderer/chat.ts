@@ -517,8 +517,10 @@ export class ChatPanel {
 
   private renderItem(c: Chat, it: Item): HTMLElement {
     switch (it.kind) {
-      case "user":
-        return h("div", { class: "msg-user", text: it.text });
+      case "user": {
+        const { sel, text } = splitSelection(it.text);
+        return h("div", { class: "msg-user" }, sel ? h("div", { class: "sel-chip", title: sel.text, text: selectionLabel(sel) }) : null, text);
+      }
       case "text":
         return h("div", { class: "msg-agent", text: it.text });
       case "note":
@@ -594,6 +596,7 @@ export class ChatPanel {
 }
 
 export function firstLine(s: string, max = 80): string {
+  s = splitSelection(s).text;
   const l = (s.split("\n").find((x) => x.trim()) ?? "").trim();
   return l.length > max ? l.slice(0, max - 1) + "…" : l;
 }
@@ -612,15 +615,40 @@ function ago(iso: string): string {
   return new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+/** The editor selection the chat box sees (the source pane in visual mode). Lines are 1-based. */
+export interface EditorSelection {
+  file: string;
+  from: number;
+  to: number;
+  text: string;
+  unsaved?: boolean;
+}
+
+export function selectionLabel(s: EditorSelection): string {
+  const n = s.to - s.from + 1;
+  return `${s.file}:${s.from}${s.to > s.from ? "–" + s.to : ""} · ${n} line${n > 1 ? "s" : ""} selected`;
+}
+
+const SEL_OPEN = /^<editor_selection file="([^"]*)" lines="(\d+)-(\d+)"( unsaved="true")?>\n/;
+const SEL_CLOSE = "\n</editor_selection>\n\n";
+
 /**
- * A visual selection as a quote for the chat box (␣c, ␣n or ⌘K in visual mode): where it is,
- * then the text in a fence, so Claude sees exactly what was picked even before it's saved.
- * Lines are 1-based.
+ * A message with the editor selection ahead of it, as Claude gets it: the selected text in an
+ * <editor_selection> block naming the file and lines (unsaved="true" when the editor has edits
+ * the server's copy doesn't). The chat shows the block as a chip, not as text.
  */
-export function selectionQuote(file: string, from: number, to: number, text: string): string {
-  const where = from === to ? `line ${from}` : `lines ${from}–${to}`;
-  const body = text.replace(/\n$/, "");
-  const fence = "`".repeat(Math.max(3, ...[...body.matchAll(/`+/g)].map((m) => m[0].length + 1)));
-  const lang = /\.(tex|sty|cls|bib|ltx|dtx)$/i.test(file) ? (file.toLowerCase().endsWith(".bib") ? "bibtex" : "latex") : "";
-  return `${file}, ${where}:\n${fence}${lang}\n${body}\n${fence}\n`;
+export function withSelection(text: string, sel: EditorSelection | null): string {
+  if (!sel) return text;
+  const attr = (v: string) => v.replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
+  return `<editor_selection file="${attr(sel.file)}" lines="${sel.from}-${sel.to}"${sel.unsaved ? ' unsaved="true"' : ""}>\n${sel.text.replace(/\n$/, "")}${SEL_CLOSE}${text}`;
+}
+
+/** Splits a message sent with withSelection back into the selection and what was typed. */
+export function splitSelection(msg: string): { sel: EditorSelection | null; text: string } {
+  const m = SEL_OPEN.exec(msg);
+  const end = m ? msg.indexOf(SEL_CLOSE, m[0].length - 1) : -1;
+  if (!m || end < 0) return { sel: null, text: msg };
+  const file = m[1].replace(/&#(\d+);/g, (_, d) => String.fromCharCode(+d));
+  const body = end < m[0].length ? "" : msg.slice(m[0].length, end);
+  return { sel: { file, from: +m[2], to: +m[3], text: body, unsaved: !!m[4] }, text: msg.slice(end + SEL_CLOSE.length) };
 }
