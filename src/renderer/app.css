@@ -131,10 +131,13 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 /* PDF */
 #pdf-host { flex: 1; min-height: 0; position: relative; }
 .pdf-scroll { position: absolute; inset: 0; overflow: auto; outline: none; }
-.pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 14px 18px; }
+.pdf-pages { box-sizing: border-box; width: max-content; min-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 14px 18px; }
 .pdf-page { position: relative; background: #fffefb; box-shadow: 0 1px 3px rgba(0,0,0,.25); flex: none; }
 .pdf-page canvas { display: block; }
 .pdf-overlay { position: absolute; inset: 0; pointer-events: none; }
+.pdf-links { position: absolute; inset: 0; pointer-events: none; }
+.pdf-link { position: absolute; pointer-events: auto; cursor: pointer; border-radius: 2px; }
+.pdf-link:hover { background: rgba(44, 63, 209, .08); }
 .pdf-hl { position: absolute; border-radius: 3px; transition: opacity 1.2s; }
 .pdf-hl-word { background: rgba(44, 63, 209, .18); outline: 1.5px solid var(--accent); }
 .pdf-hl-line { background: rgba(44, 63, 209, .10); }
@@ -184,6 +187,10 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 .card .title { font-weight: 600; }
 .notice { border: 1px dashed var(--line); border-radius: 6px; padding: 10px; color: var(--mute); }
 #agent-input-wrap { padding: 10px; border-top: 1px solid var(--line); }
+.sel-chip { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px "IBM Plex Mono", monospace; color: var(--mute); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; }
+#agent-input-wrap > .sel-chip { margin-bottom: 6px; }
+.msg-user > .sel-chip { display: block; width: fit-content; margin-bottom: 4px; }
+.sel-chip[hidden] { display: none; }
 #agent-input { position: relative; width: 100%; min-height: 54px; max-height: 180px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 #agent-input .cm-editor { max-height: 178px; font: 12px "IBM Plex Mono", monospace; }
 #agent-input .cm-gutters { display: none; }

@@ -42,6 +42,7 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | `␣d`, ⌘O | `:Docs` `:Documents` | All documents |
 |  | `:New` | New document |
 |  | `:NewFromFolder` | New document from a local folder |
+|  | `:Rename` | Rename the document (its name and short name) |
 | ⌘⇧E | `:Export pdf \| zip \| folder` | Export the PDF |
 |  | `:ExportZip` | Export the source as a zip |
 |  | `:ExportFolder` | Export the source to a folder |
@@ -49,6 +50,8 @@ and the chat box's normal mode, except where a command only makes sense in the e
 |  | `:Build` `:make` | Build without saving |
 | `␣r`, ⌘⇧R | `:Reload` `:Pull` `:pull` | Reload the files and PDF from the server (unsaved edits are merged in) |
 | `␣j`, ⌘J | `:Highlight` | Highlight the cursor's word in the PDF |
+| `␣[` | `:Back` | Back to where the last followed PDF link was clicked |
+| `␣]` | `:Forward` | Forward again after going back in the PDF |
 | `␣L` | `:Latch` | Scroll latching on or off |
 | `␣l`, ⌘L | `:Log` | Build log |
 | `␣h` | `:History` | History |
@@ -92,6 +95,7 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | ⌥⌫ ⌘⌫, ⌥⌦ ⌘⌦ | Delete a word, or to the line start or end, back or forward |
 | Mouse drag | Visual selection; double click a word, triple click a line, shift click extends |
 | double-click or ⌘-click in the PDF | Jump to the source word |
+| click a link in the PDF | Follow it: `\ref`, `\cite` and contents entries jump within the PDF, `\url` and `\href` open in the browser. Back with `␣[`, `⌃o`, `⌘[` or the mouse's back button; forward with `␣]`, `⌃i`, `⌘]`. ⌘-click a link to jump to its source instead |
 | ⏎, ⇧⏎ in the chat box | Send; new line. The box is vim: it opens in insert mode, Esc gives normal mode, a second Esc goes back to the source |
 | ⌘. (or ⌃C while Claude works) | Stop Claude's current turn. Escape never does |
 | Drop files on the window | Copied into the document as one commit. Dropped on a chat, they go into that chat's workspace only. ⌥-drop a folder to attach it instead |
