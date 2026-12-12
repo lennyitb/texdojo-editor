@@ -13,7 +13,7 @@ import { SearchTab } from "./search.js";
 import { buildOutline, OutlinePanel } from "./outline.js";
 import { EX_NAMES } from "../vim/ex.js";
 import { Comments, COMMENTS_PATH, type Thread } from "./comments.js";
-import { ChatPanel, selectionQuote } from "./chat.js";
+import { ChatPanel, selectionLabel, withSelection, type EditorSelection } from "./chat.js";
 import { ChatBox } from "./chatbox.js";
 import type { ChangeSet, Text } from "@codemirror/state";
 
@@ -214,7 +214,7 @@ async function boot() {
   chatBox = new ChatBox(
     $("agent-input"),
     {
-      send: (t) => chats.send(t).catch((err) => message(`Claude: ${err.message}`, "error")),
+      send: (t) => chats.send(withSelection(t, editorSelection())).catch((err) => message(`Claude: ${err.message}`, "error")),
       leave: () => setFocus("source"),
       interrupt: () => {
         if (!chats.live()) return false;
@@ -814,33 +814,43 @@ function installCommandKeys(e: VimEngine, pane: Pane) {
   }
 }
 
-/** The commands that take a source selection along to the chat box when run from visual mode. */
-const CHAT_TAKES_SELECTION = new Set(["claude", "new-chat", "focus-chat"]);
+/** The ␣ keys that go to the chat; from the source they leave its selection in place. */
+const TO_CHAT = new Set(["claude", "new-chat", "focus-chat"]);
 
 /**
  * A ␣ key pressed with a selection. Commands that work on a selection (␣m comment) get it.
- * From the source pane, ␣c and ␣n open the chat and quote the selection into the chat box
- * (file, lines and the text), ready to type a question after it. Everything else ends the
- * selection first, like Esc, so the cursor stays where it was and then the command runs.
+ * ␣c and ␣n from the source move to the chat and leave the selection as it is, still
+ * highlighted, so the chat sees it (see editorSelection) like an editor's selection in VS
+ * Code. Everything else ends the selection first, like Esc, then runs.
  */
 function leaderInVisual(id: string, takesVisual: boolean, eng: VimEngine, pane: Pane) {
   if (takesVisual) return runCommand(id, "", { visual: true });
-  const f = S.current;
-  if (pane === "source" && f && CHAT_TAKES_SELECTION.has(id)) {
-    const r = eng.visualRange();
-    const text = eng.rangeText(r).text;
-    const from = Math.min(eng.anchor.line, eng.cursor.line) + 1;
-    const to = Math.max(eng.anchor.line, eng.cursor.line) + 1;
-    eng.feed("<Esc>");
-    // always open and move into the chat (␣c alone toggles, but a selection means "ask about this")
-    runCommand(id === "new-chat" ? "new-chat" : "focus-chat");
-    if (chatBox.disabled) return;
-    chatBox.append(selectionQuote(f.path, from, to, text));
-    setFocus("agent");
-    return;
-  }
+  if (pane === "source" && TO_CHAT.has(id)) return runCommand(id === "claude" ? "focus-chat" : id);
   eng.feed("<Esc>");
   runCommand(id);
+}
+
+/** The source editor's visual selection, which the chat box sends along with a message. */
+function editorSelection(): EditorSelection | null {
+  const f = S.current;
+  const v = f?.editor.vim;
+  if (!f || !v || !v.mode.startsWith("visual")) return null;
+  return {
+    file: f.path,
+    from: Math.min(v.anchor.line, v.cursor.line) + 1,
+    to: Math.max(v.anchor.line, v.cursor.line) + 1,
+    text: v.rangeText(v.visualRange()).text,
+    unsaved: f.editor.text !== f.saved,
+  };
+}
+
+/** The chip over the chat box naming the selection the next message takes along. */
+function renderSelectionChip() {
+  const el = $("agent-selection");
+  const sel = editorSelection();
+  el.hidden = !sel;
+  el.textContent = sel ? selectionLabel(sel) : "";
+  el.title = sel ? `Sent with your next message. ⎋ in the editor drops it.\n\n${sel.text}` : "";
 }
 
 function installLeaderKeys(f: OpenFile) {
@@ -1794,6 +1804,7 @@ function renderBuild() {
 }
 
 function renderStatus() {
+  renderSelectionChip();
   const f = S.current;
   const mode = $("mode");
   const v = f?.editor.vim;

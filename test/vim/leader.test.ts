@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { VimEngine } from "../../src/vim/engine.js";
 import { MemoryHost } from "../../src/vim/memhost.js";
 import { installPlugins } from "../../src/vim/plugins/index.js";
-import { selectionQuote } from "../../src/renderer/chat.js";
+import { firstLine, splitSelection, withSelection } from "../../src/renderer/chat.js";
 
 function engine() {
   const host = new MemoryHost("one two\nthree four\nfive six");
@@ -39,12 +39,21 @@ describe("leader keys in visual mode", () => {
   });
 });
 
-describe("selectionQuote", () => {
-  it("names the file and lines and fences the text", () => {
-    expect(selectionQuote("main.tex", 3, 5, "a\nb\n")).toBe("main.tex, lines 3–5:\n```latex\na\nb\n```\n");
-    expect(selectionQuote("notes.txt", 2, 2, "x")).toBe("notes.txt, line 2:\n```\nx\n```\n");
+describe("editor selection in chat messages", () => {
+  const sel = { file: "chapters/intro.tex", from: 3, to: 5, text: "a\nb\nc\n" };
+  it("puts the selection ahead of the message, and splits it back off for the chat", () => {
+    const m = withSelection("Tighten this", sel);
+    expect(m).toBe('<editor_selection file="chapters/intro.tex" lines="3-5">\na\nb\nc\n</editor_selection>\n\nTighten this');
+    expect(splitSelection(m)).toEqual({ sel: { ...sel, text: "a\nb\nc", unsaved: false }, text: "Tighten this" });
+    expect(firstLine(m)).toBe("Tighten this");
   });
-  it("uses a longer fence when the text has backticks", () => {
-    expect(selectionQuote("a.md", 1, 1, "```x```")).toBe("a.md, line 1:\n````\n```x```\n````\n");
+  it("marks unsaved edits and escapes odd file names", () => {
+    const m = withSelection("x", { file: 'a"b.tex', from: 1, to: 1, text: "", unsaved: true });
+    expect(m.startsWith('<editor_selection file="a&#34;b.tex" lines="1-1" unsaved="true">')).toBe(true);
+    expect(splitSelection(m)).toEqual({ sel: { file: 'a"b.tex', from: 1, to: 1, text: "", unsaved: true }, text: "x" });
+  });
+  it("leaves plain messages alone", () => {
+    expect(withSelection("hi", null)).toBe("hi");
+    expect(splitSelection("<editor_selection> hi")).toEqual({ sel: null, text: "<editor_selection> hi" });
   });
 });
