@@ -155,6 +155,11 @@ async function boot() {
     serverLabel: () => serverLabel,
     lastDocument: () => S.prefs.lastDocument,
     exportDoc: (d, what) => exportDoc(what, d),
+    renamed: (d) => {
+      if (S.doc?.id !== d.id) return;
+      S.doc = { ...S.doc, ...d };
+      render();
+    },
   });
   search = new SearchTab(
     $("panes"),
@@ -310,7 +315,7 @@ async function openDocument(id: string) {
   S.turnPdf = null;
   pdf.clear();
   loadOpened(o, true);
-  S.prefs = await td.setPrefs({ lastDocument: o.doc.slug });
+  S.prefs = await td.setPrefs({ lastDocument: o.doc.id });
   message(`${o.doc.title} at ${o.commit.slice(0, 7)}`);
   refreshOutputs();
   loadHistory();
@@ -692,6 +697,11 @@ const RUN: Record<string, (args: string, from: { visual?: boolean }) => void> = 
   documents: () => showDocuments(),
   "new-document": () => home.newDocument(),
   "new-from-folder": () => home.newDocument(undefined, true),
+  "rename-document": () => {
+    const d = home.selected() ?? S.doc;
+    if (!d) return message("Open or select a document to rename", "error");
+    home.rename(d);
+  },
   "export-pdf": (args) => {
     const what = (args.trim() || "pdf").toLowerCase();
     if (what !== "pdf" && what !== "zip" && what !== "folder") return message("Usage: :Export pdf | zip | folder", "error");

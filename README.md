@@ -42,6 +42,7 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | `␣d`, ⌘O | `:Docs` `:Documents` | All documents |
 |  | `:New` | New document |
 |  | `:NewFromFolder` | New document from a local folder |
+|  | `:Rename` | Rename the document (its name and short name) |
 | ⌘⇧E | `:Export pdf \| zip \| folder` | Export the PDF |
 |  | `:ExportZip` | Export the source as a zip |
 |  | `:ExportFolder` | Export the source to a folder |
