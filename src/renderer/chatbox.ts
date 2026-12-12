@@ -1,6 +1,7 @@
 // The chat box: the same vim engine as the source pane, in a small editor. It opens in insert
 // mode; Enter sends, Shift+Enter adds a line, Esc gives normal mode and a second Esc goes back
-// to the source. ⌘. (or ⌃C while Claude works) interrupts; Escape never does.
+// to the source. ⌘. (or ⌃C while Claude works) interrupts; Escape never does. The arrow keys
+// move by screen line, as in any text box, since a message is usually one long wrapped line.
 
 import { SourceEditor } from "./editor.js";
 
@@ -45,6 +46,7 @@ export class ChatBox {
       },
       vimrc,
     );
+    this.screenLineArrows();
     // ahead of the editor's own key handling
     host.addEventListener("keydown", (e) => this.onKey(e), true);
     // a click in the box means typing: back to insert mode (vim keys stay one Esc away)
@@ -89,6 +91,36 @@ export class ChatBox {
     this.editor.setText("");
     this.vim.feed("i");
     this.showHint();
+  }
+
+  /** ↑/↓ by screen line in every mode; in insert mode the top and bottom lines go to the ends
+   * of the message. Mappings from the user's vimrc win. */
+  private screenLineArrows() {
+    const v = this.vim;
+    for (const [key, g] of [
+      ["<Up>", "g<Up>"],
+      ["<Down>", "g<Down>"],
+    ]) {
+      if (!v.maps.n.has(key)) v.map("n", key, g, true);
+      if (!v.maps.v.has(key)) v.map("v", key, g, true);
+    }
+    const move = (dir: 1 | -1) => (e: typeof v) => {
+      const next = e.host.moveDisplayLine?.(e.cursor, dir);
+      if (next) e.cursor = next;
+      else if (dir < 0) e.cursor = { line: 0, ch: 0 };
+      else {
+        const last = e.doc.lines - 1;
+        e.cursor = { line: last, ch: e.doc.len(last) };
+      }
+      // a fresh insert from here, as vim does after a cursor key
+      const st = e.insertState;
+      if (st) {
+        st.start = { ...e.cursor };
+        st.count = 1;
+      }
+    };
+    v.insertKeys.set("<Up>", move(-1));
+    v.insertKeys.set("<Down>", move(1));
   }
 
   private showHint() {
