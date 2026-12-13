@@ -156,3 +156,19 @@ describe("helpers", () => {
     expect(m.toOld(1)).toBe(1);
   });
 });
+
+describe("shiftPages", () => {
+  it("moves a cropped page's records by its offset", async () => {
+    const { parseSyncTeX, shiftPages } = await import("../src/synctex/index.js");
+    const text = "SyncTeX Version:1\nInput:1:/work/snippets.tex\nOutput:pdf\nMagnification:1000\nUnit:1\nX Offset:0\nY Offset:0\nContent:\n!1\n{1\n[1,4:657818,657818:1000000,100000,0\n(1,4:657818,1315636:500000,50000,0\ng1,4:1315636,1315636\n)\n]\n}1\nPostamble:\n";
+    const st = parseSyncTeX(text);
+    const b = st.pages.get(1)!.boxes[0];
+    const x = b.x, y = b.y;
+    const leaf = st.pages.get(1)!.leaves[0];
+    const lx = leaf.x;
+    shiftPages(st, new Map([[1, [5, 7] as [number, number]]]));
+    expect(b.x).toBeCloseTo(x - 5);
+    expect(b.y).toBeCloseTo(y - 7);
+    expect(leaf.x).toBeCloseTo(lx - 5);
+  });
+});

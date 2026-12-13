@@ -4,7 +4,8 @@
 import * as pdfjs from "pdfjs-dist";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import type { PrintPage } from "../shared/types.js";
-import { AnchorMap, buildIndex, findTag, forward, lineMap, parseSyncTeX, reverse, type LineIndex, type LineMap, type SyncTeX } from "../synctex/index.js";
+import { AnchorMap, buildIndex, findTag, forward, lineMap, parseSyncTeX, reverse, shiftPages, type LineIndex, type LineMap, type SyncTeX } from "../synctex/index.js";
+import type { SnippetBuild, SnippetInfo } from "../shared/types.js";
 import { fromView, rectFromView, rectToView, toView } from "./pagebox.js";
 import { actionPage, destPoint, JumpList, pageLinks, type LinkAnnotation, type LinkTarget } from "./links.js";
 import { contextAt, locateWord, refineWithWords, runsToWords, sourceContextAt, type PdfWord, type TextRun } from "../synctex/words.js";
@@ -53,6 +54,15 @@ interface PageView {
 
 const MIN_SCALE = 0.4;
 const MAX_SCALE = 4;
+/** Snippet documents start at this zoom: fit-to-width would blow a one-line equation up to the pane. */
+export const SNIPPET_SCALE = 1.5;
+
+/** A snippet document's build, as the PDF pane shows it. */
+export interface SnippetView {
+  build: SnippetBuild;
+  /** The snippets file, for jumps from a label. */
+  file: string;
+}
 
 export class PdfPane {
   readonly scroller: HTMLDivElement;
@@ -73,6 +83,8 @@ export class PdfPane {
   private renderQueue = new Set<number>();
   private observer: IntersectionObserver;
   currentPage = 1;
+  /** Set while a snippet document's build is shown: labels and error cards around its pages. */
+  snippets: SnippetView | null = null;
   /** Last wheel, pointer or key input here: only those scrolls drive the source. */
   inputAt = 0;
   message = "";
@@ -122,7 +134,13 @@ export class PdfPane {
    * Shows a new build. The old pages stay up until the new ones around the current view are
    * drawn, then everything swaps in one frame at the same reading position.
    */
-  async load(pdf: Uint8Array, synctex: string | null, sources: Record<string, string>) {
+  async load(pdf: Uint8Array, synctex: string | null, sources: Record<string, string>, snippets: SnippetView | null = null) {
+    // Snippet documents open at a fixed zoom; others fit the width, as before.
+    if (snippets && !this.snippets) {
+      this.fitWidth = false;
+      this.scale = SNIPPET_SCALE;
+    } else if (!snippets && this.snippets) this.fitWidth = true;
+    this.snippets = snippets;
     const keep = this.position();
     const task = pdfjs.getDocument({ data: pdf });
     const doc = await task.promise;
@@ -148,13 +166,19 @@ export class PdfPane {
     this.scale = scale;
     this.pages = views;
     this.observer.disconnect();
-    this.pagesEl.replaceChildren(...views.map((v) => this.pageDiv(v)));
+    const divs = views.map((v) => this.pageDiv(v));
+    this.pagesEl.replaceChildren(...(snippets ? this.snippetLayout(snippets, divs) : divs));
     for (const [n, c] of fresh) this.attachCanvas(views[n - 1], c, scale);
     this.restore(keep);
     for (const v of views) this.observer.observe(v.div);
     old?.destroy();
 
     this.st = synctex ? parseSyncTeX(synctex) : null;
+    if (this.st && snippets) {
+      const offsets = new Map<number, [number, number]>();
+      for (const sn of snippets.build.snippets) if (sn.page && sn.offset) offsets.set(sn.page, sn.offset);
+      shiftPages(this.st, offsets);
+    }
     this.idx = this.st ? buildIndex(this.st) : null;
     this.anchors.clear();
     this.maps.clear();
@@ -177,6 +201,82 @@ export class PdfPane {
     this.pagesEl.replaceChildren();
     this.st = null;
     this.idx = null;
+  }
+
+  /**
+   * The pages of a snippet build in source order, each under a label with its title, with its
+   * errors under it. A snippet that made no page gets a card in its place.
+   */
+  private snippetLayout(sv: SnippetView, divs: HTMLDivElement[]): HTMLElement[] {
+    const out: HTMLElement[] = [];
+    const jump = (line: number) => () => this.cb.onReverse({ file: sv.file, line, col: null, approximate: false });
+    const el = (cls: string, text: string, line?: number) => {
+      const d = document.createElement("div");
+      d.className = cls;
+      d.textContent = text;
+      if (line) {
+        d.title = `Line ${line}: click to go there`;
+        d.addEventListener("click", jump(line));
+      }
+      return d;
+    };
+    const errs = (list: { file: string; line: number; message: string }[], whole: boolean) => {
+      const d = document.createElement("div");
+      d.className = whole ? "pdf-snip-card" : "pdf-snip-errors";
+      for (const e of list) {
+        const row = el("pdf-snip-error", `${e.file}:${e.line}  ${e.message}`, e.file === sv.file ? e.line : undefined);
+        d.appendChild(row);
+      }
+      return d;
+    };
+    if (sv.build.errors.length) out.push(el("pdf-snip-label", "Setup"), errs(sv.build.errors, true));
+    const used = new Set<number>();
+    const ordered: SnippetInfo[] = [...sv.build.snippets].sort((a, b) => a.line - b.line);
+    ordered.forEach((sn, i) => {
+      out.push(el("pdf-snip-label", sn.title || `Snippet ${i + 1}`, sn.line));
+      const div = sn.page ? divs[sn.page - 1] : undefined;
+      if (div && sn.page && !used.has(sn.page)) {
+        used.add(sn.page);
+        out.push(div);
+        if (sn.errors.length) out.push(errs(sn.errors, false));
+      } else out.push(sn.errors.length ? errs(sn.errors, true) : el("pdf-snip-card", "Nothing to show", sn.line));
+    });
+    divs.forEach((d, i) => used.has(i + 1) || out.push(d));
+    return out;
+  }
+
+  /** The snippet whose page is `n`, in a snippet build. */
+  snippetOfPage(n: number): SnippetInfo | null {
+    return this.snippets?.build.snippets.find((s) => s.page === n) ?? null;
+  }
+
+  /** The snippet holding source line `line` (1-based), in a snippet build. */
+  snippetAt(line: number): SnippetInfo | null {
+    return this.snippets?.build.snippets.find((s) => s.line <= line && line <= s.end_line) ?? null;
+  }
+
+  /** Draws page `n` at `scale` (2 = twice its size in points) as a PNG. */
+  async pagePng(n: number, scale = 2): Promise<Uint8Array | null> {
+    if (!this.doc) return null;
+    const page = await this.doc.getPage(n);
+    const vp = page.getViewport({ scale });
+    const c = document.createElement("canvas");
+    c.width = Math.ceil(vp.width);
+    c.height = Math.ceil(vp.height);
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, c.width, c.height);
+    await page.render({ canvas: c, viewport: vp }).promise;
+    const blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/png"));
+    return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+  }
+
+  /** Scrolls a page into view (its label too). */
+  showPage(n: number) {
+    const v = this.pages[n - 1];
+    if (!v) return;
+    this.quiet();
+    this.scroller.scrollTop = Math.max(0, v.div.offsetTop - 40);
   }
 
   private fitScale(views: PageView[]) {
