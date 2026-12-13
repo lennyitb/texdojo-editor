@@ -97,6 +97,15 @@ jobs:
           # electron-builder skips signing on PR builds by default, which leaves the app
           # with a broken signature. GitHub never gives fork PRs this repo's secrets.
           CSC_FOR_PULL_REQUEST: "true"
+          DEBUG: "electron-osx-sign*,electron-builder:*sign*"
+
+      - name: Signing diagnostics
+        run: |
+          app="$(ls -d out/mac*/*.app | head -1)"
+          echo "Mach-O files:"; find "$app" -type f -perm +111 | wc -l
+          echo "All files:"; find "$app" -type f | wc -l
+          du -sh "$app"
+          for i in 1 2 3; do /usr/bin/time -p curl -s -o /dev/null http://timestamp.apple.com/ts01; done 2>&1 | grep real
 
       - name: Check the app
         run: |
