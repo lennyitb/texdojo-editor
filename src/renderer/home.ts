@@ -162,7 +162,7 @@ export class Home {
         h(
           "div",
           { class: "actions" },
-          ...actions.map(([k, label, note, run]) => h("button", { class: "action", onclick: run }, h("span", { class: "key", text: k }), h("span", { class: "action-label", text: label }), h("span", { class: "muted small", text: note }))),
+          ...actions.map(([k, label, note, run]) => h("button", { class: "action", onclick: run }, h("span", { class: "key", text: k }), h("span", { class: "action-label", text: label, title: label }), h("span", { class: "muted small", text: note }))),
         ),
         h("div", { class: "waiting" }, h("div", { class: "section-title", text: "Waiting on you" }), ...(waiting.length ? waiting : [h("div", { class: "muted", text: "Nothing right now." })])),
       ),
