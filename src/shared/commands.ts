@@ -60,6 +60,7 @@ export const COMMANDS: CommandDef[] = [
   { id: "print", title: "Print…", label: "Print the PDF", group: "Documents", ex: ["Print", "hardcopy", "ha"], leader: "P", accel: "CmdOrCtrl+Alt+P", menu: "File" },
   { id: "export-zip", title: "Export Source as Zip…", label: "Export the source as a zip", group: "Documents", ex: ["ExportZip"], menu: "File" },
   { id: "export-folder", title: "Export Source to Folder…", label: "Export the source to a folder", group: "Documents", ex: ["ExportFolder"], menu: "File" },
+  { id: "close", title: "Close Tab", label: "Close the tab; with one tab left, go to the welcome screen; there, close the window (⌘⇧W closes it at once)", group: "Files", accel: "CmdOrCtrl+W", menu: "File", sep: true },
   { id: "close-tab", label: "Close the file's tab (! drops unsaved edits)", group: "Files", ex: ["q", "quit", "clo", "close", "bd", "bdelete"] },
   { id: "next-tab", label: "Next tab (in the editor or the preview; {count}gt goes to tab count)", group: "Files", ex: ["tabn", "tabnext"], keys: ["gt"] },
   { id: "prev-tab", label: "Previous tab (in the editor or the preview)", group: "Files", ex: ["tabp", "tabprevious", "tabN"], keys: ["gT"] },

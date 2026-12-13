@@ -155,15 +155,20 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 .pdf-snip-errors { margin-top: -6px; }
 .pdf-snip-error { white-space: pre-wrap; cursor: pointer; }
 .pdf-snip-error:hover { text-decoration: underline; }
-/* snippet boards: a bar on top, a Current tile, buttons over each page on hover */
+/* snippet boards: a bar on top, a Current tile, buttons in each page's title bar */
 .pdf-board-bar { position: sticky; top: 0; z-index: 3; align-self: stretch; display: flex; align-items: center; gap: 8px; padding: 6px 10px; margin: -14px -18px 0; background: var(--panel); border-bottom: 1px solid var(--line); font: 12px/1.3 system-ui, sans-serif; }
 .pdf-board-bar .name { font-weight: 600; }
 .pdf-board-bar .grow { flex: 1; }
 .pdf-board-bar button, .pdf-board-bar select, .pdf-tile-bar button { white-space: nowrap; font: 11px/1.2 system-ui, sans-serif; padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--ink); cursor: pointer; }
 .pdf-board-bar button:hover, .pdf-tile-bar button:hover { border-color: var(--ink); }
-.pdf-tile-bar { position: absolute; top: 4px; right: 4px; max-width: calc(100% - 8px); z-index: 2; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; opacity: 0; transition: opacity .12s; pointer-events: none; }
-.pdf-page:hover .pdf-tile-bar { opacity: 1; pointer-events: auto; }
-.pdf-tile-bar button { background: color-mix(in srgb, var(--panel) 92%, transparent); box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+/* a snippet page under its own title bar (label left, board buttons right), as wide as the page */
+.pdf-snip-tile { display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 300px; margin-top: 12px; flex: none; }
+.pdf-snip-tile:first-child { margin-top: 0; }
+.pdf-snip-head { align-self: stretch; contain: inline-size; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 22px; }
+.pdf-snip-head .pdf-snip-label { align-self: auto; margin: 0; max-width: none; flex: 1 1 120px; min-width: 0; }
+.pdf-tile-bar { flex: 0 1 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; opacity: .55; transition: opacity .12s; }
+.pdf-snip-tile:hover .pdf-tile-bar, .pdf-tile-bar:focus-within { opacity: 1; }
+.pdf-tile-bar button { padding: 2px 6px; }
 .pdf-tile-bar button.danger:hover { border-color: var(--err); color: var(--err); }
 .pdf-snip-label.current { color: var(--ink); font-weight: 600; }
 .pdf-snip-note { align-self: center; max-width: min(560px, 90%); font: 12px/1.4 system-ui, sans-serif; color: var(--mute); }
@@ -298,10 +303,10 @@ button.hist { width: 100%; text-align: left; }
 .welcome-title { font: 400 40px/1.1 "Rosarivo", Georgia, serif; letter-spacing: 0; margin: 0 0 6px; }
 .actions { display: flex; flex-direction: column; gap: 6px; }
 .action { display: flex; align-items: baseline; gap: 10px; text-align: left; padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); white-space: nowrap; overflow: hidden; }
-.action .muted { font-weight: 400; font-size: 12px; color: var(--mute); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.action .muted { flex: none; max-width: 60%; font-weight: 400; font-size: 12px; color: var(--mute); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .action:hover { border-color: var(--accent); }
-.action .key { align-self: center; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: 5px; background: var(--accent-soft); color: var(--accent); font: 600 12px "IBM Plex Mono", monospace; }
-.action-label { font-weight: 600; flex: none; }
+.action .key { flex: none; align-self: center; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: 5px; background: var(--accent-soft); color: var(--accent); font: 600 12px "IBM Plex Mono", monospace; }
+.action-label { font-weight: 600; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .section-title { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--mute); margin-bottom: 8px; }
 .waiting { display: flex; flex-direction: column; gap: 6px; }
 .wait { text-align: left; padding: 9px 12px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); }
