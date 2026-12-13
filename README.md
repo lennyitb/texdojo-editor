@@ -61,6 +61,12 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | `[q` | `:cp` `:cprevious` | Previous problem |
 | `␣n` | `:NewChat` | New Claude chat |
 | `␣a` | `:Accept` | Accept edits or manual, for the chat on screen |
+| `␣R` | `:ReviewResolution` | Review Claude's latest merge of your edits with its clashing turn |
+|  | `:UndoResolve` | Undo Claude's latest resolution: your text comes back |
+|  | `:Resolve` | Ask Claude (in the chat on screen) to resolve the conflict markers in this file |
+|  | `:Ours` | Conflict under the cursor: keep your edits |
+|  | `:Theirs` | Conflict under the cursor: keep the server's version |
+|  | `:Both` | Conflict under the cursor: keep both, yours first |
 | `␣f`, ⌘P | `:Files` | Open a file (palette) |
 | `␣:`, ⌘⇧P | `:Commands` | Search commands (palette) |
 | ⌘R | `:Goto` | Go to a section, figure, table or label (palette) |

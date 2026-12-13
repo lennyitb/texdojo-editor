@@ -29,6 +29,8 @@ export interface EditorCallbacks {
   openSearch?(forward: boolean): boolean;
   clipboardRead(): string;
   clipboardWrite(text: string): void;
+  /** `:set` options the app owns. True when handled. */
+  option?(name: string, on: boolean): boolean;
 }
 
 const setDecos = StateEffect.define<DecorationSet>();
@@ -301,6 +303,9 @@ export class SourceEditor implements VimHost {
   }
   exCommand(cmd: string, args: string, bang: boolean) {
     return this.cb.exCommand(cmd, args, bang);
+  }
+  option(name: string, on: boolean) {
+    return this.cb.option?.(name, on) ?? false;
   }
   message(text: string, kind: "info" | "error" = "info") {
     this.cb.message(text, kind);
