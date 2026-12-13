@@ -1,8 +1,9 @@
 // Electron main process: the window, the server connection and every network call.
 
 import { pdfFileName } from "../shared/names.js";
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, clipboard, type WebContents, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, normalize, sep } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -18,7 +19,45 @@ import { DocWatch } from "./watch.js";
 
 let api: Api | null = null;
 let connection: Connection = { url: "", connected: false };
-let win: BrowserWindow | null = null;
+
+// ------------------------------------------------------------------ windows
+//
+// One window per document: each editor window holds at most one open document, and opening
+// a document that another window holds brings that window to the front instead. ⌘⇧N opens a
+// new window on the welcome screen.
+
+interface Win {
+  win: BrowserWindow;
+  /** The document the window has open. */
+  doc: string | null;
+  /** Every document opened in it, whose attached folders are ejected when it closes. */
+  docs: Set<string>;
+  watch: DocWatch;
+}
+const wins = new Map<number, Win>();
+/** The editor window used last, for menu commands and dialogs with no window of their own. */
+let lastFocused: BrowserWindow | null = null;
+
+const editorWindows = () => [...wins.values()].map((w) => w.win).filter((w) => !w.isDestroyed());
+/** The window commands go to: the focused editor window, or the one used last. */
+function current(): BrowserWindow | null {
+  const f = BrowserWindow.getFocusedWindow();
+  if (f && wins.has(f.webContents.id)) return f;
+  if (lastFocused && !lastFocused.isDestroyed()) return lastFocused;
+  return editorWindows()[0] ?? null;
+}
+/** The renderer whose IPC call is being handled (it carries through awaits and callbacks). */
+const caller = new AsyncLocalStorage<WebContents>();
+/** The window behind the IPC call being handled, else the current one: dialogs sit on it. */
+const callerWindow = (): BrowserWindow | null => {
+  const wc = caller.getStore();
+  return (wc && !wc.isDestroyed() && BrowserWindow.fromWebContents(wc)) || current();
+};
+const broadcast = (channel: string, ...args: unknown[]) => {
+  for (const w of editorWindows()) w.webContents.send(channel, ...args);
+};
+/** The window that holds `doc`, other than `except`. */
+const holderOf = (doc: string, except?: number) => [...wins.entries()].find(([id, w]) => id !== except && w.doc === doc && !w.win.isDestroyed())?.[1];
 
 /** Per open document: the commit the files came from and their bytes at that commit. */
 const opened = new Map<string, { base: string; files: Map<string, Buffer> }>();
@@ -92,7 +131,7 @@ function readPrefs(): Prefs {
 /** Native parts (dialogs, menus, the renderer's prefers-color-scheme) follow the theme setting. */
 function applyNativeTheme(p: Prefs) {
   nativeTheme.themeSource = p.theme;
-  win?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#0e0f12" : "#e9e8e3");
+  for (const w of editorWindows()) w.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#0e0f12" : "#e9e8e3");
 }
 
 // ------------------------------------------------------------------ documents
@@ -208,7 +247,7 @@ async function exportDoc(id: string, what: "pdf" | "zip" | "folder", overrides: 
   if (what === "pdf") {
     const pdf = await a.pdf(id);
     if (!pdf) throw new Error("This document has no PDF yet: build it first");
-    const r = await dialog.showSaveDialog(win!, { title: "Export PDF", defaultPath: join(downloads, pdfFileName(doc.title, doc.slug)), filters: [{ name: "PDF", extensions: ["pdf"] }] });
+    const r = await dialog.showSaveDialog(callerWindow()!, { title: "Export PDF", defaultPath: join(downloads, pdfFileName(doc.title, doc.slug)), filters: [{ name: "PDF", extensions: ["pdf"] }] });
     if (r.canceled || !r.filePath) return null;
     writeFileSync(r.filePath, pdf);
     shell.showItemInFolder(r.filePath);
@@ -219,13 +258,13 @@ async function exportDoc(id: string, what: "pdf" | "zip" | "folder", overrides: 
   for (const [p, t] of Object.entries(overrides)) if (!p.startsWith(".texdojo/")) files.set(p, Buffer.from(t, "utf8"));
   const list = [...files].map(([path, data]) => ({ path: safeRel(path), data })).filter((e): e is { path: string; data: Buffer } => !!e.path);
   if (what === "zip") {
-    const r = await dialog.showSaveDialog(win!, { title: "Export Source as Zip", defaultPath: join(downloads, `${doc.slug}.zip`), filters: [{ name: "Zip archive", extensions: ["zip"] }] });
+    const r = await dialog.showSaveDialog(callerWindow()!, { title: "Export Source as Zip", defaultPath: join(downloads, `${doc.slug}.zip`), filters: [{ name: "Zip archive", extensions: ["zip"] }] });
     if (r.canceled || !r.filePath) return null;
     writeFileSync(r.filePath, writeZip(list.map((e) => ({ path: `${doc.slug}/${e.path.split(sep).join("/")}`, data: e.data }))));
     shell.showItemInFolder(r.filePath);
     return r.filePath;
   }
-  const r = await dialog.showOpenDialog(win!, { title: "Export Source to Folder", message: `A folder named ${doc.slug} is made inside the one you pick.`, defaultPath: downloads, buttonLabel: "Export Here", properties: ["openDirectory", "createDirectory"] });
+  const r = await dialog.showOpenDialog(callerWindow()!, { title: "Export Source to Folder", message: `A folder named ${doc.slug} is made inside the one you pick.`, defaultPath: downloads, buttonLabel: "Export Here", properties: ["openDirectory", "createDirectory"] });
   if (r.canceled || !r.filePaths[0]) return null;
   const root = freePath(join(r.filePaths[0], doc.slug));
   for (const e of list) {
@@ -241,7 +280,7 @@ async function exportDoc(id: string, what: "pdf" | "zip" | "folder", overrides: 
 async function exportSnippet(id: string, page: number, name: string, board?: string): Promise<string | null> {
   const a = need();
   const pdf = board ? await a.boardPagePdf(id, board, page) : await a.snippetPdf(id, page);
-  const r = await dialog.showSaveDialog(win!, { title: "Export Snippet", defaultPath: join(app.getPath("downloads"), name), filters: [{ name: "PDF", extensions: ["pdf"] }] });
+  const r = await dialog.showSaveDialog(callerWindow()!, { title: "Export Snippet", defaultPath: join(app.getPath("downloads"), name), filters: [{ name: "PDF", extensions: ["pdf"] }] });
   if (r.canceled || !r.filePath) return null;
   writeFileSync(r.filePath, pdf);
   shell.showItemInFolder(r.filePath);
@@ -323,7 +362,7 @@ html, body { margin: 0; padding: 0; background: #fff }
 // ------------------------------------------------------------------ new document from a folder
 
 async function pickFolder(): Promise<FolderScan | null> {
-  const r = await dialog.showOpenDialog(win!, { title: "Start a Document from a Folder", message: "Pick the folder that holds the .tex files. Build output and hidden files are left out.", defaultPath: homedir(), buttonLabel: "Use This Folder", properties: ["openDirectory"] });
+  const r = await dialog.showOpenDialog(callerWindow()!, { title: "Start a Document from a Folder", message: "Pick the folder that holds the .tex files. Build output and hidden files are left out.", defaultPath: homedir(), buttonLabel: "Use This Folder", properties: ["openDirectory"] });
   if (r.canceled || !r.filePaths[0]) return null;
   return scanFolder(r.filePaths[0]);
 }
@@ -389,11 +428,13 @@ function dragOut(e: Electron.IpcMainEvent, id: string, paths: string[], texts: R
 // ------------------------------------------------------------------ IPC
 
 function handle(name: string, fn: (...args: any[]) => unknown) {
-  ipcMain.handle(name, async (_e, ...args) => fn(...args));
+  ipcMain.handle(name, async (e, ...args) => caller.run(e.sender, () => fn(...args)));
 }
 
+/** Sends a stream event to the window that started the stream. */
 function send(streamId: string, ev: StreamEvent | RunEvent) {
-  win?.webContents.send("stream", streamId, ev);
+  const wc = caller.getStore();
+  if (wc && !wc.isDestroyed()) wc.send("stream", streamId, ev);
 }
 
 /** Run event streams the renderer follows, by stream id. */
@@ -401,20 +442,15 @@ const follows = new Map<string, AbortController>();
 
 let lastUpdatePhase = "";
 const updates = new Updates((s) => {
-  win?.webContents.send("update", s);
+  broadcast("update", s);
   // the app menu's update item follows the state
   if (s.phase !== lastUpdatePhase) menu();
   lastUpdatePhase = s.phase;
 }, () => readPrefs().updateChannel);
 
-const docWatch = new DocWatch(
-  () => api,
-  (doc, ev) => win?.webContents.send("doc-event", doc, ev),
-);
-
 const volumes = new Volumes(
   () => api,
-  (doc, vols) => win?.webContents.send("volumes", doc, vols),
+  (doc, vols) => broadcast("volumes", doc, vols),
 );
 
 /** Copies files (and folders) from disk into the document as one commit, or into a chat's session. */
@@ -461,9 +497,25 @@ function setupIpc() {
   });
   handle("allSessions", (status?: string) => need().allSessions(status));
   handle("whoami", async () => (api ? api.whoami().catch(() => null) : null));
-  handle("open", openDoc);
+  handle("focusIfOpen", (id: string) => {
+    const other = holderOf(id, caller.getStore()?.id);
+    if (!other) return false;
+    if (other.win.isMinimized()) other.win.restore();
+    other.win.focus();
+    other.win.webContents.send("command", "show-document");
+    return true;
+  });
+  handle("open", async (id: string) => {
+    const o = await openDoc(id);
+    const w = wins.get(caller.getStore()?.id ?? -1);
+    if (w) {
+      w.doc = o.doc.id;
+      w.docs.add(o.doc.id);
+    }
+    return o;
+  });
   handle("pull", openDoc);
-  ipcMain.on("watch", (_e, id: string | null) => docWatch.watch(id));
+  ipcMain.on("watch", (e, id: string | null) => wins.get(e.sender.id)?.watch.watch(id));
   handle("save", save);
   handle("build", async (id: string, streamId: string) => {
     try {
@@ -528,13 +580,13 @@ function setupIpc() {
   });
   handle("addFiles", addFiles);
   handle("pickFiles", async () => {
-    const r = await dialog.showOpenDialog(win!, { title: "Add files to the document", buttonLabel: "Add", properties: ["openFile", "openDirectory", "multiSelections"] });
+    const r = await dialog.showOpenDialog(callerWindow()!, { title: "Add files to the document", buttonLabel: "Add", properties: ["openFile", "openDirectory", "multiSelections"] });
     return r.canceled ? [] : r.filePaths;
   });
   handle("volumes", (doc: string) => volumes.listed(doc));
   handle("attachVolume", async (doc: string, path?: string) => {
     if (!path) {
-      const r = await dialog.showOpenDialog(win!, { title: "Attach a folder read-only", buttonLabel: "Attach", properties: ["openDirectory"] });
+      const r = await dialog.showOpenDialog(callerWindow()!, { title: "Attach a folder read-only", buttonLabel: "Attach", properties: ["openDirectory"] });
       if (r.canceled || !r.filePaths[0]) return null;
       path = r.filePaths[0];
     }
@@ -542,8 +594,9 @@ function setupIpc() {
     return volumes.attach(doc, path, taken);
   });
   handle("ejectVolume", (doc: string, name: string) => volumes.eject(doc, name));
-  ipcMain.on("notify", (_e, title: string, body: string) => {
-    if (win && !win.isFocused() && Notification.isSupported()) new Notification({ title, body, silent: false }).show();
+  ipcMain.on("notify", (e, title: string, body: string) => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    if (w && !w.isFocused() && Notification.isSupported()) new Notification({ title, body, silent: false }).show();
   });
   handle("getPrefs", readPrefs);
   handle("setPrefs", (p: Partial<Prefs>) => {
@@ -574,7 +627,7 @@ function setupIpc() {
 // ------------------------------------------------------------------ window
 
 function menu() {
-  const send = (cmd: string) => () => win?.webContents.send("command", cmd);
+  const send = (cmd: string) => () => current()?.webContents.send("command", cmd);
   // the File, View and Go items come from the command table, in its order
   const fromTable = (m: "File" | "View" | "Go"): MenuItemConstructorOptions[] =>
     COMMANDS.filter((c) => c.menu === m).flatMap((c, i): MenuItemConstructorOptions[] => [
@@ -599,7 +652,16 @@ function menu() {
         { role: "quit" },
       ],
     },
-    { label: "File", submenu: [...fromTable("File"), { role: "close", label: "Close Window", accelerator: "CmdOrCtrl+Shift+W" }] },
+    {
+      label: "File",
+      submenu: [
+        { label: "New Window", accelerator: "CmdOrCtrl+Shift+N", click: () => void createWindow() },
+        { type: "separator" },
+        ...fromTable("File"),
+        { type: "separator" },
+        { role: "close", label: "Close Window", accelerator: "CmdOrCtrl+Shift+W" },
+      ],
+    },
     {
       label: "Edit",
       submenu: [{ role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }],
@@ -624,12 +686,15 @@ function menu() {
 function updateMenuItem(): MenuItemConstructorOptions {
   const u = updates.get();
   if (u.phase === "ready") return { label: `Restart to Update to ${u.version}`, click: () => void restartToUpdate() };
-  return { label: "Check for Updates…", enabled: u.phase !== "checking" && u.phase !== "downloading", click: () => win?.webContents.send("command", "check-updates") };
+  return { label: "Check for Updates…", enabled: u.phase !== "checking" && u.phase !== "downloading", click: () => current()?.webContents.send("command", "check-updates") };
 }
 
 async function createWindow() {
   nativeTheme.themeSource = readPrefs().theme;
-  win = new BrowserWindow({
+  // a new window steps down and right from the current one, like other Mac apps
+  const from = current()?.getBounds();
+  const win = new BrowserWindow({
+    ...(from ? { x: from.x + 24, y: from.y + 24 } : {}),
     width: 1440,
     height: 900,
     minWidth: 900,
@@ -644,7 +709,7 @@ async function createWindow() {
   // Quitting has already asked (see before-quit), so it lets the window go.
   win.webContents.on("will-prevent-unload", (e) => {
     if (quitAsked) return e.preventDefault();
-    const choice = dialog.showMessageBoxSync(win!, {
+    const choice = dialog.showMessageBoxSync(win, {
       type: "warning",
       buttons: ["Discard changes", "Cancel"],
       defaultId: 1,
@@ -654,7 +719,18 @@ async function createWindow() {
     });
     if (choice === 0) e.preventDefault();
   });
-  win.on("closed", () => (win = null));
+  const id = win.webContents.id;
+  const w: Win = { win, doc: null, docs: new Set(), watch: new DocWatch(() => api, (doc, ev) => !win.isDestroyed() && win.webContents.send("doc-event", doc, ev)) };
+  wins.set(id, w);
+  lastFocused = win;
+  win.on("focus", () => (lastFocused = win));
+  win.on("closed", () => {
+    wins.delete(id);
+    w.watch.watch(null);
+    if (lastFocused === win) lastFocused = null;
+    // a closed window's attached folders go, unless another window has their document now
+    for (const doc of w.docs) if (!holderOf(doc)) void volumes.ejectDoc(doc);
+  });
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^(https?|mailto):/i.test(url)) shell.openExternal(url);
     return { action: "deny" };
@@ -668,7 +744,7 @@ app.whenReady().then(async () => {
   await connect(process.env.TEXDOJO_URL && process.env.TEXDOJO_TOKEN ? { url: process.env.TEXDOJO_URL, token: process.env.TEXDOJO_TOKEN } : (savedLogin() ?? cliLogin()));
   await createWindow();
   updates.start();
-  app.on("activate", () => BrowserWindow.getAllWindows().length === 0 && createWindow());
+  app.on("activate", () => wins.size === 0 && createWindow());
 });
 app.on("window-all-closed", () => {
   // volumes live only while an editor window is open
@@ -686,9 +762,8 @@ app.on("window-all-closed", () => {
 let quitAsked = false;
 let quitSeq = 0;
 
-/** Asks the renderer what is unsaved; null if it does not answer in time. */
-function askRenderer<T>(channel: string, timeoutMs: number): Promise<T | null> {
-  const w = win;
+/** Asks a window's renderer what is unsaved; null if it does not answer in time. */
+function askRenderer<T>(w: BrowserWindow, channel: string, timeoutMs: number): Promise<T | null> {
   if (!w || w.isDestroyed() || w.webContents.isCrashed()) return Promise.resolve(null);
   const id = ++quitSeq;
   return new Promise((resolve) => {
@@ -709,13 +784,19 @@ function askRenderer<T>(channel: string, timeoutMs: number): Promise<T | null> {
 
 /** Saves unsaved work and says whether quitting may go on. Only a failed save asks anything. */
 async function confirmQuit(): Promise<boolean> {
-  const unsaved = await askRenderer<string[]>("quit-check", 1500);
-  if (unsaved === null) return true; // no window, or a hung one: its unload prompt is moot
-  if (!unsaved.length) return true;
-  const saved = await askRenderer<boolean>("quit-save", 30_000);
-  if (saved) return true;
+  const unsaved: string[] = [];
+  let failed: BrowserWindow | null = null;
+  for (const w of editorWindows()) {
+    const mine = await askRenderer<string[]>(w, "quit-check", 1500);
+    if (!mine?.length) continue; // nothing unsaved, or a hung window: its unload prompt is moot
+    if (await askRenderer<boolean>(w, "quit-save", 30_000)) continue;
+    unsaved.push(...mine);
+    failed ??= w;
+  }
+  if (!failed) return true;
+  failed.focus();
   const list = unsaved.length > 4 ? `${unsaved.slice(0, 4).join(", ")} and ${unsaved.length - 4} more` : unsaved.join(", ");
-  const again = await dialog.showMessageBox(win!, {
+  const again = await dialog.showMessageBox(failed, {
     type: "error",
     buttons: ["Cancel", "Quit Without Saving"],
     defaultId: 0,
