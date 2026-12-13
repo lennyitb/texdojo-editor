@@ -5,12 +5,18 @@
 // The repository is private, so reading its releases needs a GitHub token: a fine-grained
 // one with read-only Contents on this one repository, entered once in Settings and kept
 // encrypted with the macOS keychain (safeStorage), never built into the app.
+//
+// Two channels (Settings › Updates): stable installs full releases only; test also
+// installs prereleases (tags like v0.3.0-beta.1). channel.ts picks the release.
 
 import { app, safeStorage } from "electron";
-import { autoUpdater, type ProgressInfo, type UpdateInfo } from "electron-updater";
+import { autoUpdater, type AppUpdater, type ProgressInfo, type UpdateInfo } from "electron-updater";
+import { PrivateGitHubProvider } from "electron-updater/out/providers/PrivateGitHubProvider.js";
+import type { CancellationToken, GithubOptions } from "builder-util-runtime";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { UpdateState } from "../shared/types.js";
+import { pickRelease, type UpdateChannel } from "./channel.js";
 
 export const RELEASES = { owner: "lennyitb", repo: "texdojo-editor" } as const;
 
@@ -28,6 +34,32 @@ function readToken(): string | null {
     return safeStorage.decryptString(readFileSync(tokenFile())) || null;
   } catch {
     return null;
+  }
+}
+
+type ChannelOptions = GithubOptions & { token: string; channel: UpdateChannel };
+
+/**
+ * electron-updater's private-repo provider, choosing the release by channel. Its own
+ * choice with allowPrerelease takes the newest prerelease even when a newer full
+ * release came after it, so a test install would never move on to stable.
+ */
+class ChannelProvider extends PrivateGitHubProvider {
+  private readonly ch: UpdateChannel;
+  constructor(options: ChannelOptions, updater: AppUpdater, runtime: ConstructorParameters<typeof PrivateGitHubProvider>[3]) {
+    super(options, updater, options.token, runtime);
+    this.ch = options.channel;
+    // Private in the typings (so it can't be overridden as a method); getLatestVersion calls it.
+    Object.assign(this, { getLatestVersionInfo: (cancel: CancellationToken) => this.latestForChannel(cancel) });
+  }
+
+  private async latestForChannel(cancel: CancellationToken) {
+    const self = this as unknown as { basePath: string; baseUrl: URL; configureHeaders(accept: string): Record<string, string> };
+    const url = new URL(`${self.basePath}?per_page=100`, self.baseUrl);
+    const raw = await this.httpRequest(url, self.configureHeaders("application/vnd.github.v3+json"), cancel);
+    const pick = pickRelease(JSON.parse(raw ?? "[]") as { tag_name: string; draft: boolean; prerelease: boolean }[], this.ch);
+    if (!pick) throw Object.assign(new Error(`No ${this.ch === "test" ? "" : "full "}release found on GitHub`), { code: "ERR_UPDATER_LATEST_VERSION_NOT_FOUND" });
+    return pick;
   }
 }
 
@@ -50,7 +82,10 @@ export class Updates {
   private timer: NodeJS.Timeout | null = null;
   private busy = false;
 
-  constructor(private push: (s: UpdateState) => void) {
+  constructor(
+    private push: (s: UpdateState) => void,
+    private channel: () => UpdateChannel,
+  ) {
     const current = app.getVersion();
     this.state = !app.isPackaged ? { phase: "disabled", current, message: "Updates only run in the packaged app." } : readToken() ? { phase: "idle", current } : { phase: "no-token", current };
 
@@ -86,7 +121,11 @@ export class Updates {
       this.set({ phase: "no-token" });
       return false;
     }
-    autoUpdater.setFeedURL({ provider: "github", owner: RELEASES.owner, repo: RELEASES.repo, private: true, token, releaseType: "release" });
+    const channel = this.channel();
+    // A test install may go to a prerelease; electron-updater also checks this flag.
+    autoUpdater.allowPrerelease = channel === "test";
+    const options: ChannelOptions = { provider: "github", owner: RELEASES.owner, repo: RELEASES.repo, private: true, token, channel };
+    autoUpdater.setFeedURL({ ...options, provider: "custom", updateProvider: ChannelProvider } as never);
     return true;
   }
 
@@ -128,6 +167,12 @@ export class Updates {
     if (!app.isPackaged) return this.state;
     this.set({ phase: "idle" });
     return this.check();
+  }
+
+  /** After the channel setting changes: check again, unless an update is already waiting. */
+  channelChanged() {
+    if (this.state.phase === "ready" || this.state.phase === "no-token") return;
+    void this.check();
   }
 
   hasToken(): boolean {

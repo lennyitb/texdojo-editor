@@ -63,7 +63,7 @@ interface Updates {
   label: string;
   help: string;
 }
-type Setting = { section: string } & (Choice<ThemePref> | Choice<boolean> | Text | Updates);
+type Setting = { section: string } & (Choice<ThemePref> | Choice<boolean> | Choice<Prefs["updateChannel"]> | Text | Updates);
 
 const SETTINGS: Setting[] = [
   {
@@ -126,6 +126,17 @@ const SETTINGS: Setting[] = [
     kind: "updates",
     label: "Auto updates",
     help: "Checks on launch and every 4 hours, downloads in the background and installs when you quit. :Update checks now. The releases are private, so this needs a GitHub token that can only read this repository's contents; it is stored with the system keychain.",
+  },
+  {
+    section: "Updates",
+    kind: "choice",
+    key: "updateChannel",
+    label: "Release channel",
+    help: "Stable installs full releases only. Test also installs test builds (prereleases such as 0.3.0-beta.1) and still moves on to a stable release when it is newer. Going back to stable keeps the test build until a newer full release comes out.",
+    options: [
+      { value: "stable", label: "Stable" },
+      { value: "test", label: "Test" },
+    ],
   },
 ];
 
