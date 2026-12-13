@@ -1587,6 +1587,7 @@ const RUN: Record<string, (args: string, from: { visual?: boolean; bang?: boolea
     else chats.startRename();
   },
   "edit-in-place": () => void editInPlace(),
+  close: () => void closeEscalating(),
   "close-tab": (_a, o) => void closeTab(S.current?.path ?? "", !!o.bang),
   "next-tab": (a) => stepTab(1, /^\d+$/.test(a.trim()) ? +a.trim() : undefined),
   "prev-tab": () => stepTab(-1),
@@ -2810,6 +2811,15 @@ function stepTab(dir: 1 | -1, n?: number) {
   const at = S.current ? list.indexOf(S.current.path) : 0;
   const next = n !== undefined ? n - 1 : (at + dir + list.length) % list.length;
   if (list[next]) void openFile(list[next]);
+}
+
+/** ⌘W: closes the editor tab; with one tab left it goes to the welcome screen, and there it
+ *  closes the window (⌘⇧W closes the window at once). */
+async function closeEscalating() {
+  if (settings.visible) return hideSettings();
+  if (home.visible) return home.view === "documents" ? showHome("welcome") : window.close();
+  if (S.current && S.files.size > 1) return closeTab(S.current.path);
+  showHome("welcome");
 }
 
 /** Closes a file's tab (:q). Unsaved edits are saved first unless forced (:q!). */
