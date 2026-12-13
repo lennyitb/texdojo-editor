@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, normalize, sep } from "node:path";
 import { gunzipSync } from "node:zlib";
-import type { AcceptMode, BuildOutputs, Connection, OpenedDocument, Prefs, PrintPage, RunEvent, SaveOptions, SnippetBuild, StartRun, StreamEvent } from "../shared/types.js";
+import type { AcceptMode, BuildOutputs, NewBoard, Connection, OpenedDocument, Prefs, PrintPage, RunEvent, SaveOptions, SnippetBuild, StartRun, StreamEvent } from "../shared/types.js";
 import { Api } from "./api.js";
 import { byId, COMMANDS } from "../shared/commands.js";
 import { writeZip } from "./zip.js";
@@ -164,6 +164,21 @@ async function outputs(id: string, main: string): Promise<BuildOutputs> {
   return { pdf: pdf ? new Uint8Array(pdf) : null, synctex, log: log?.toString("utf8") ?? null, snippets };
 }
 
+/** A board's last kept build, shaped like a document's outputs. */
+async function boardOutputs(id: string, name: string): Promise<BuildOutputs> {
+  const b = await need().boardBuild(id, name);
+  if (!b) return { pdf: null, synctex: null, log: null, snippets: null };
+  let synctex: string | null = null;
+  if (b.synctex) {
+    try {
+      synctex = gunzipSync(b.synctex).toString("utf8");
+    } catch {
+      synctex = b.synctex.toString("utf8");
+    }
+  }
+  return { pdf: b.pdf ? new Uint8Array(b.pdf) : null, synctex, log: null, snippets: b.build };
+}
+
 // ------------------------------------------------------------------ export to disk
 
 /** A server path made safe to join under a folder: no absolute paths, no "..". */
@@ -223,9 +238,9 @@ async function exportDoc(id: string, what: "pdf" | "zip" | "folder", overrides: 
 }
 
 /** Saves one snippet's cropped page where the user picks. */
-async function exportSnippet(id: string, page: number, name: string): Promise<string | null> {
+async function exportSnippet(id: string, page: number, name: string, board?: string): Promise<string | null> {
   const a = need();
-  const pdf = await a.snippetPdf(id, page);
+  const pdf = board ? await a.boardPagePdf(id, board, page) : await a.snippetPdf(id, page);
   const r = await dialog.showSaveDialog(win!, { title: "Export Snippet", defaultPath: join(app.getPath("downloads"), name), filters: [{ name: "PDF", extensions: ["pdf"] }] });
   if (r.canceled || !r.filePath) return null;
   writeFileSync(r.filePath, pdf);
@@ -458,6 +473,18 @@ function setupIpc() {
     }
   });
   handle("outputs", outputs);
+  handle("boards", (id: string) => need().boards(id));
+  handle("newBoard", (id: string, req: NewBoard, dryRun?: boolean) => need().newBoard(id, req, dryRun));
+  handle("deleteBoard", (id: string, name: string) => need().deleteBoard(id, name));
+  handle("buildBoard", async (id: string, name: string, streamId: string) => {
+    try {
+      await need().buildBoard(id, name, (ev) => send(streamId, ev));
+    } catch (e) {
+      send(streamId, { type: "error", message: String((e as Error).message ?? e) });
+    }
+  });
+  handle("boardOutputs", boardOutputs);
+  handle("promote", (id: string, name: string, snippet: string, force?: boolean) => need().promote(id, name, snippet, force));
   handle("versions", (id: string) => need().versions(id));
   handle("diff", (id: string, from: string, to: string) => need().diff(id, from, to));
   handle("sessions", (id: string) => need().sessions(id));
@@ -534,7 +561,7 @@ function setupIpc() {
   handle("createFromFolder", (req: { title: string; slug?: string; engine?: string }, dir: string, main: string | null) => createFromFolder(req, dir, main));
   handle("print", printPages);
   handle("exportDoc", (id: string, what: "pdf" | "zip" | "folder", overrides?: Record<string, string>) => exportDoc(id, what, overrides));
-  handle("exportSnippet", (id: string, page: number, name: string) => exportSnippet(id, page, name));
+  handle("exportSnippet", (id: string, page: number, name: string, board?: string) => exportSnippet(id, page, name, board));
   handle("copyImage", (png: Uint8Array) => clipboard.write([new ClipboardItem({ "image/png": new Blob([Buffer.from(png)], { type: "image/png" }) })]));
   handle("appendToDocument", (id: string, path: string, text: string) => appendToDocument(id, path, text));
   ipcMain.on("dragOut", (e, id: string, paths: string[], texts: Record<string, string>) => dragOut(e, id, paths, texts));
