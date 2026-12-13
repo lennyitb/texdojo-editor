@@ -79,11 +79,23 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | `␣m` | `:Comment text` | Comment on the line or selection |
 | `]t` | `:NextComment` | Next comment |
 | `[t` | `:PrevComment` | Previous comment |
-| `␣s` | `:Snippet title` | New snippet after this one |
+| `␣s` | `:Snippet title` | New snippet after this one (in a document: open its last snippet board) |
 | `␣y` | `:CopySnippet` | Copy the snippet's LaTeX |
 | `␣Y` | `:CopySnippetImage` | Copy the snippet as an image |
 |  | `:ExportSnippet` | Export the snippet as a PDF |
 |  | `:SendSnippet document [file]` | Add the snippet to another document |
+| `␣S` | `:SnippetThis [board name]` | Try variants of the figure at the cursor on a snippet board (on a board: back to the figure) |
+|  | `:Boards` | List the document's snippet boards (pick one to open) |
+|  | `:Board name` | Open a snippet board by name |
+|  | `:BoardBack` | Back from a snippet board to its figure |
+|  | `:Dup [title]` | Duplicate the variant (on a board) |
+|  | `:Promote [title]` | Put the variant into the board's figure (! replaces a figure changed since) |
+|  | `:KeepOnly [title]` | Keep only this variant on the board |
+|  | `:DeleteSnippet [title]` | Delete the variant from the board |
+|  | `:BoardDelete [name]` | Delete the snippet board (its history keeps it) |
+|  | `:Variants [n] [what to try]` | Ask Claude for variants of the board's figure |
+|  | `:NextSnippet` | Next snippet |
+|  | `:PrevSnippet` | Previous snippet |
 | `␣t`, ⌘⇧T | `:Theme light \| dark \| system` | Switch between the light and dark theme |
 |  | `:Update` `:CheckUpdates` | Check for updates |
 |  | `:Restart` | Restart to install the downloaded update |
