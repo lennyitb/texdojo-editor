@@ -36,3 +36,6 @@ publish:
   repo: texdojo-editor
   private: true
   releaseType: release
+# Test builds (0.3.0-beta.1) write latest-mac.yml too, not beta-mac.yml: the app picks the
+# release by its update channel setting and always reads latest-mac.yml from it.
+detectUpdateChannel: false
