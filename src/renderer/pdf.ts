@@ -4,6 +4,7 @@
 import * as pdfjs from "pdfjs-dist";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { AnchorMap, buildIndex, findTag, forward, lineMap, parseSyncTeX, reverse, type LineIndex, type LineMap, type SyncTeX } from "../synctex/index.js";
+import { fromView, rectFromView, rectToView, toView } from "./pagebox.js";
 import { actionPage, destPoint, JumpList, pageLinks, type LinkAnnotation, type LinkTarget } from "./links.js";
 import { contextAt, locateWord, refineWithWords, runsToWords, sourceContextAt, type PdfWord, type TextRun } from "../synctex/words.js";
 
@@ -31,8 +32,17 @@ interface PageView {
   div: HTMLDivElement;
   canvas: HTMLCanvasElement | null;
   overlay: HTMLDivElement;
-  width: number; // points
+  /** Size as shown, in points: the page box turned by the page's /Rotate. */
+  width: number;
   height: number;
+  /**
+   * The page box before /Rotate, in points. SyncTeX, the text layer and links all work in
+   * this unrotated space, measured from its top-left corner; `toView` and `fromView` turn it.
+   */
+  pw: number;
+  ph: number;
+  /** /Rotate, clockwise: 0, 90, 180 or 270. */
+  rot: number;
   rendered: number; // scale it was rendered at, 0 when not
   words: PdfWord[] | null;
   /** Clickable link boxes, above the canvas. */
@@ -119,7 +129,11 @@ export class PdfPane {
     for (let n = 1; n <= doc.numPages; n++) {
       const p = await doc.getPage(n);
       const [x0, y0, x1, y1] = p.view;
-      views.push({ n, div: null as unknown as HTMLDivElement, canvas: null, overlay: null as unknown as HTMLDivElement, width: x1 - x0, height: y1 - y0, rendered: 0, words: null, links: null as unknown as HTMLDivElement, linksLoaded: false });
+      const pw = x1 - x0;
+      const ph = y1 - y0;
+      const rot = (((p.rotate ?? 0) % 360) + 360) % 360;
+      const turned = rot === 90 || rot === 270;
+      views.push({ n, div: null as unknown as HTMLDivElement, canvas: null, overlay: null as unknown as HTMLDivElement, width: turned ? ph : pw, height: turned ? pw : ph, pw, ph, rot, rendered: 0, words: null, links: null as unknown as HTMLDivElement, linksLoaded: false });
     }
     const scale = this.fitWidth ? this.fitScale(views) : this.scale;
     // draw the pages that will be visible before swapping
@@ -335,12 +349,17 @@ export class PdfPane {
     return out.length ? out : views.length ? [1] : [];
   }
 
-  /** Scrolls so that (page, y in points) sits `frac` of the way down the view. */
-  scrollToPoint(page: number, y: number, frac = 0.3, smooth = false) {
+  /**
+   * Scrolls so that the page point (x, y), in unrotated page points, sits `frac` of the way
+   * down the view. A null x stands for the middle of the line, which only matters on a page
+   * turned by /Rotate, where the page's y runs across the screen.
+   */
+  scrollToPoint(page: number, x: number | null, y: number, frac = 0.3, smooth = false) {
     const v = this.pages[page - 1];
     if (!v) return;
     this.quiet();
-    const top = v.div.offsetTop + y * this.scale - this.scroller.clientHeight * frac;
+    const d = toView(v, x ?? v.pw / 2, y);
+    const top = v.div.offsetTop + d.y * this.scale - this.scroller.clientHeight * frac;
     this.scroller.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
   }
 
@@ -394,7 +413,7 @@ export class PdfPane {
     if (tag === undefined) return null;
     let a = this.anchors.get(tag);
     if (!a) {
-      a = AnchorMap.build(this.idx, tag, (page) => this.pages[page - 1]?.height ?? 792);
+      a = AnchorMap.build(this.idx, tag, (page) => this.pages[page - 1]?.ph ?? 792);
       this.anchors.set(tag, a);
     }
     return a;
@@ -406,7 +425,7 @@ export class PdfPane {
     const a = this.anchorMap(file);
     if (!a) return;
     const p = a.toPdf(this.toBuilt(file, Math.floor(line)) + (line % 1));
-    if (p) this.scrollToPoint(p.page, p.y, 0.3);
+    if (p) this.scrollToPoint(p.page, null, p.y, 0.3);
   }
 
   private lineAtView(file: string): number | null {
@@ -415,7 +434,7 @@ export class PdfPane {
     const top = this.scroller.scrollTop + this.scroller.clientHeight * 0.3;
     const v = this.pages.find((pv) => pv.div.offsetTop + pv.div.offsetHeight > top);
     if (!v) return null;
-    const l = a.toLine({ page: v.n, y: (top - v.div.offsetTop) / this.scale });
+    const l = a.toLine({ page: v.n, y: fromView(v, v.width / 2, (top - v.div.offsetTop) / this.scale).y });
     return l == null ? null : this.fromBuilt(file, Math.floor(l)) + (l % 1);
   }
 
@@ -458,7 +477,7 @@ export class PdfPane {
     }
     const first = hit.rects[0];
     const target = word ?? first;
-    this.scrollToPoint(target.page, target.y, 0.35, true);
+    this.scrollToPoint(target.page, target.x + target.w / 2, target.y, 0.35, true);
     this.highlight(word ? [word] : hit.rects, word ? "word" : "line");
     this.message = word ? "" : hit.approximate ? "Nearest typeset line" : "";
     this.cb.onStatus();
@@ -473,10 +492,11 @@ export class PdfPane {
       const d = document.createElement("div");
       d.className = `pdf-hl pdf-hl-${kind}`;
       const pad = kind === "word" ? 2 : 3;
-      d.style.left = `${(r.x - pad) * this.scale}px`;
-      d.style.top = `${(r.y - pad) * this.scale}px`;
-      d.style.width = `${(r.w + 2 * pad) * this.scale}px`;
-      d.style.height = `${(r.h + 2 * pad) * this.scale}px`;
+      const b = rectToView(v, r);
+      d.style.left = `${(b.x - pad) * this.scale}px`;
+      d.style.top = `${(b.y - pad) * this.scale}px`;
+      d.style.width = `${(b.w + 2 * pad) * this.scale}px`;
+      d.style.height = `${(b.h + 2 * pad) * this.scale}px`;
       v.overlay.appendChild(d);
       setTimeout(() => d.classList.add("fade"), 1400);
       setTimeout(() => d.remove(), 2600);
@@ -490,14 +510,17 @@ export class PdfPane {
     const page = await this.doc.getPage(n);
     const tc = await page.getTextContent();
     const [x0, , , y1] = page.view;
+    // Words are put together on the page as shown, where the lines of a page turned by /Rotate
+    // (pdflscape) run left to right, then stored in unrotated page points like SyncTeX's.
     const runs: TextRun[] = [];
     for (const it of tc.items) {
       if (!("str" in it) || !it.str) continue;
       const [, , c, d, e, f] = it.transform as number[];
       const h = it.height || Math.hypot(c, d);
-      runs.push({ str: it.str, x: e - x0, y: y1 - f - h * 0.8, w: it.width, h });
+      const o = toView(v, e - x0, y1 - f);
+      runs.push({ str: it.str, x: o.x, y: o.y - h * 0.8, w: it.width, h });
     }
-    v.words = runsToWords(runs);
+    v.words = runsToWords(runs).map((w) => ({ ...w, ...rectFromView(v, w) }));
     return v.words;
   }
 
@@ -507,8 +530,9 @@ export class PdfPane {
     e.preventDefault();
     const n = Number(div.dataset.page);
     const r = div.getBoundingClientRect();
-    const x = (e.clientX - r.left) / this.scale;
-    const y = (e.clientY - r.top) / this.scale;
+    const v = this.pages[n - 1];
+    if (!v) return;
+    const { x, y } = fromView(v, (e.clientX - r.left) / this.scale, (e.clientY - r.top) / this.scale);
     const hit = reverse(this.st, n, x, y);
     if (!hit) return;
     let line = hit.line;
@@ -537,8 +561,9 @@ export class PdfPane {
     if (!v) return;
     const d = document.createElement("div");
     d.className = "pdf-click";
-    d.style.left = `${x * this.scale - 6}px`;
-    d.style.top = `${y * this.scale - 6}px`;
+    const p = toView(v, x, y);
+    d.style.left = `${p.x * this.scale - 6}px`;
+    d.style.top = `${p.y * this.scale - 6}px`;
     v.overlay.appendChild(d);
     setTimeout(() => d.remove(), 700);
   }
@@ -566,10 +591,11 @@ export class PdfPane {
       const a = document.createElement("a");
       a.className = "pdf-link";
       // percentages, so zooming needs no redraw
-      a.style.left = `${(l.x / v.width) * 100}%`;
-      a.style.top = `${(l.y / v.height) * 100}%`;
-      a.style.width = `${(l.w / v.width) * 100}%`;
-      a.style.height = `${(l.h / v.height) * 100}%`;
+      const b = rectToView(v, l);
+      a.style.left = `${(b.x / v.width) * 100}%`;
+      a.style.top = `${(b.y / v.height) * 100}%`;
+      a.style.width = `${(b.w / v.width) * 100}%`;
+      a.style.height = `${(b.h / v.height) * 100}%`;
       a.title = l.target.kind === "url" ? l.target.url : "";
       a.addEventListener("click", (e) => {
         // ⌘-click stays SyncTeX; a plain click follows the link
@@ -622,7 +648,8 @@ export class PdfPane {
     if (!v) return;
     this.jumps.push(this.position());
     // the target a little below the top edge, so the line above it gives context
-    this.go({ page, y: Math.max(0, (y ?? 0) - 24 / this.scale) });
+    const top = y == null ? 0 : toView(v, x != null && x > 0 ? x : v.pw / 2, y).y;
+    this.go({ page, y: Math.max(0, top - 24 / this.scale) });
     if (y != null) this.mark(page, x != null && x > 0 ? x : 36, y + 6);
     this.message = "␣[ or ⌃o goes back";
     this.cb.onStatus();
@@ -679,7 +706,7 @@ export class PdfPane {
     const s = this.scroller;
     const step = 60;
     const k = e.key;
-    const page = () => this.pages[0]?.div.offsetHeight ?? s.clientHeight;
+    const page = () => this.pages[this.position().page - 1]?.div.offsetHeight ?? s.clientHeight;
     const by = (dy: number) => s.scrollBy({ top: dy });
     let handled = true;
     if (this.pending === "g" && k === "g") s.scrollTop = 0;

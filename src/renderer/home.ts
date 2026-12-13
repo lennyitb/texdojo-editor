@@ -402,7 +402,11 @@ export class Home {
       copy.width = c.width;
       copy.height = c.height;
       copy.getContext("2d")!.drawImage(c, 0, 0);
-      copy.style.width = "100%";
+      // the slot keeps a letter shape so cards line up; any other page shape sits inside it
+      const tall = c.height / c.width >= 11 / 8.5;
+      copy.style.width = tall ? "auto" : "100%";
+      copy.style.height = tall ? "100%" : "auto";
+      box.classList.add("loaded");
       box.append(copy);
     });
     return box;
