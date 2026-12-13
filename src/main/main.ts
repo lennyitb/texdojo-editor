@@ -2,11 +2,11 @@
 
 import { pdfFileName } from "../shared/names.js";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, normalize, sep } from "node:path";
 import { gunzipSync } from "node:zlib";
-import type { AcceptMode, BuildOutputs, Connection, OpenedDocument, Prefs, RunEvent, StartRun, StreamEvent } from "../shared/types.js";
+import type { AcceptMode, BuildOutputs, Connection, OpenedDocument, Prefs, PrintPage, RunEvent, StartRun, StreamEvent } from "../shared/types.js";
 import { Api } from "./api.js";
 import { byId, COMMANDS } from "../shared/commands.js";
 import { writeZip } from "./zip.js";
@@ -207,6 +207,65 @@ async function exportDoc(id: string, what: "pdf" | "zip" | "folder", overrides: 
   }
   shell.showItemInFolder(join(root, list.find((e) => e.path === doc.main)?.path ?? list[0]?.path ?? ""));
   return root;
+}
+
+// ------------------------------------------------------------------ print
+
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/**
+ * Prints pages the renderer drew from the PDF (pdf.js at print resolution), through a hidden
+ * window and the system print dialog. Each page gets its own CSS page of its own size, so
+ * landscape and odd sizes print as they are (checked with printToPDF: mixed letter, landscape
+ * and small pages come out one page each at their own size). The dialog starts on the first
+ * page's size and orientation.
+ */
+async function printPages(title: string, pages: PrintPage[]): Promise<boolean> {
+  if (!pages.length) throw new Error("Nothing to print");
+  const dir = mkdtempSync(join(tmpdir(), "texdojo-print-"));
+  const sizes = new Map<string, string>(); // "w x h" → @page name
+  const body = pages
+    .map((p, i) => {
+      writeFileSync(join(dir, `p${i + 1}.png`), Buffer.from(p.png));
+      const key = `${p.width.toFixed(2)}pt ${p.height.toFixed(2)}pt`;
+      if (!sizes.has(key)) sizes.set(key, `s${sizes.size}`);
+      return `<div class="pg" style="page:${sizes.get(key)};width:${p.width.toFixed(2)}pt;height:${p.height.toFixed(2)}pt"><img src="p${i + 1}.png"></div>`;
+    })
+    .join("\n");
+  const css = [...sizes].map(([size, name]) => `@page ${name} { size: ${size}; margin: 0 }`).join("\n");
+  writeFileSync(
+    join(dir, "index.html"),
+    `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
+@page { margin: 0 }
+${css}
+html, body { margin: 0; padding: 0; background: #fff }
+.pg { display: flex; align-items: center; justify-content: center; overflow: hidden; break-after: page }
+.pg:last-child { break-after: auto }
+.pg img { max-width: 100%; max-height: 100%; object-fit: contain }
+</style></head><body>${body}</body></html>`,
+  );
+  const pw = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } });
+  try {
+    await pw.loadFile(join(dir, "index.html"));
+    const { width, height } = pages[0];
+    const landscape = width > height;
+    const um = (pt: number) => Math.round((pt / 72) * 25400);
+    return await new Promise<boolean>((resolve, reject) =>
+      pw.webContents.print(
+        {
+          silent: false,
+          printBackground: true,
+          landscape,
+          margins: { marginType: "none" },
+          pageSize: { width: um(Math.min(width, height)), height: um(Math.max(width, height)) },
+        },
+        (ok, why) => (ok || /cancel/i.test(why) ? resolve(ok) : reject(new Error(why))),
+      ),
+    );
+  } finally {
+    pw.destroy();
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 // ------------------------------------------------------------------ new document from a folder
@@ -435,6 +494,7 @@ function setupIpc() {
   handle("installUpdate", () => restartToUpdate());
   handle("pickFolder", () => pickFolder());
   handle("createFromFolder", (req: { title: string; slug?: string; engine?: string }, dir: string, main: string | null) => createFromFolder(req, dir, main));
+  handle("print", printPages);
   handle("exportDoc", (id: string, what: "pdf" | "zip" | "folder", overrides?: Record<string, string>) => exportDoc(id, what, overrides));
   ipcMain.on("dragOut", (e, id: string, paths: string[], texts: Record<string, string>) => dragOut(e, id, paths, texts));
   ipcMain.on("clipboardRead", (e) => (e.returnValue = clipboard.readText()));
