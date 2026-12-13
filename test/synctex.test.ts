@@ -14,8 +14,8 @@ import {
 } from "../src/synctex/index.js";
 
 const dir = new URL("./fixtures/lab08/", import.meta.url);
-const text = gunzipSync(readFileSync(new URL("phelan-lab08.synctex.gz", dir))).toString("utf8");
-const src = readFileSync(new URL("phelan-lab08.tex", dir), "utf8").split("\n");
+const text = gunzipSync(readFileSync(new URL("lab08.synctex.gz", dir))).toString("utf8");
+const src = readFileSync(new URL("lab08.tex", dir), "utf8").split("\n");
 interface Sample {
   page: number;
   x: number;
@@ -26,11 +26,11 @@ interface Sample {
   after: string[];
 }
 // Ground truth: 1,639 PDF words whose source line is known from a unique four-word match
-// (scripts/synctex-truth.py on Lenny's ELT-1031 Lab 08 report).
+// (scripts/synctex-truth.py on a Lab 08 circuits report).
 const samples: Sample[] = JSON.parse(readFileSync(new URL("truth.json", dir), "utf8"));
 
 const st = parseSyncTeX(text);
-const main = findTag(st, "phelan-lab08.tex")!;
+const main = findTag(st, "lab08.tex")!;
 
 function stats(errs: (number | null)[]) {
   const n = errs.length;
@@ -48,7 +48,7 @@ describe("parser", () => {
   it("reads inputs and pages", () => {
     expect(st.pages.size).toBe(14);
     expect(main).toBe(1);
-    expect(st.inputs.get(1)).toMatch(/phelan-lab08\.tex$/);
+    expect(st.inputs.get(1)).toMatch(/lab08\.tex$/);
   });
 
   it("maps /work/ paths from TeX dojo builds", () => {
