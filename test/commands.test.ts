@@ -17,8 +17,8 @@ describe("command table", () => {
     for (const n of COMMANDS.flatMap((c) => c.ex ?? [])) if (!vim.has(n)) expect(n[0], n).toMatch(/[A-Z]/);
   });
 
-  it("matches the README (run npm run keys)", () => {
-    const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  it("matches docs/usage.md (run npm run keys)", () => {
+    const readme = readFileSync(new URL("../docs/usage.md", import.meta.url), "utf8");
     expect(readme).toContain(`<!-- keys:start -->\n${keyTable()}\n<!-- keys:end -->`);
   });
 });
