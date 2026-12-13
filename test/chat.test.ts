@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { applyEvent, firstLine, toolSummary, type Chat } from "../src/renderer/chat.js";
 import { changes, scan, skipped, volumeName } from "../src/main/volumes.js";
 
-const chat = (): Chat => ({ session: "s1", runs: [], items: [], seq: new Map(), turnsSeen: new Map(), busy: false, model: "", effort: "", accept: "auto" });
+const chat = (): Chat => ({ session: "s1", runs: [], items: [], seq: new Map(), turnsSeen: new Map(), busy: false, model: "", effort: "", accept: "auto", resolving: null, touched: new Set() });
 
 describe("applyEvent", () => {
   it("folds a turn: text, a tool call with its result, the commit, build and merge", () => {
