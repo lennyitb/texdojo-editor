@@ -40,6 +40,8 @@ export interface SnippetInfo {
   /** Where the cropped page's top-left sits on the uncropped one, in points: SyncTeX positions are moved by it. */
   offset: [number, number] | null;
   errors: SnippetError[];
+  /** On a board: the figure as it is in the document now (page 1, line 0), not a variant. */
+  current?: boolean;
 }
 
 export interface SnippetError {
@@ -54,6 +56,51 @@ export interface SnippetBuild {
   snippets: SnippetInfo[];
   /** Errors outside any snippet: the preamble, the shared setup. */
   errors: SnippetError[];
+  /** Things a board build wants said, e.g. the figure it is linked to was not found. */
+  notes?: string[];
+}
+
+/** A snippet board: `.snippets/<name>.tex` in the document, variants of one figure. */
+export interface Board {
+  name: string;
+  path: string;
+  link: BoardLink | null;
+  /** Variant titles, in file order. */
+  snippets: string[];
+}
+
+/** The figure a board is for, as its header line records it. */
+export interface BoardLink {
+  file: string;
+  label: string | null;
+  env: string;
+  /** Line of the figure's \\begin, from 1, when the board was made. */
+  line: number;
+  end_line?: number | null;
+  hash: string;
+  /** The variant last promoted into the figure. */
+  promoted?: string | null;
+}
+
+/** POST /boards: from a figure's label, or the environment around `line` of `file`. */
+export interface NewBoard {
+  name?: string;
+  label?: string;
+  line?: number;
+  end_line?: number;
+  file?: string;
+}
+
+export interface BoardCreated {
+  board: Board;
+  commit: string | null;
+  text: string;
+}
+
+export interface PromoteResult {
+  changes: { path: string; text: string }[];
+  commit: string | null;
+  message: string;
 }
 
 export interface Version {
@@ -213,6 +260,7 @@ export interface Connection {
 export type DocEvent =
   | { type: "head"; commit: string | null; editor?: string }
   | { type: "build"; build_id: string; commit: string; status: "running" | "ok" | "failed" | "timeout" | "error" }
+  | { type: "board"; name: string; commit: string; ok: boolean }
   | { type: "keepalive" };
 
 /** What the preload script puts on window.texdojo. */
@@ -236,11 +284,22 @@ export interface Bridge {
   /** Saves a document's PDF, or its source as a zip or a folder, where the user picks. Null when cancelled. */
   exportDoc(id: string, what: "pdf" | "zip" | "folder", overrides?: Record<string, string>): Promise<string | null>;
   /** Saves one snippet's cropped page (page from 1) as a PDF where the user picks. Null when cancelled. */
-  exportSnippet(id: string, page: number, name: string): Promise<string | null>;
+  /** Saves one snippet's cropped page (of a board's last build when `board` is set). */
+  exportSnippet(id: string, page: number, name: string, board?: string): Promise<string | null>;
   /** Puts a PNG on the clipboard. */
   copyImage(png: Uint8Array): Promise<void>;
   /** Appends text to a file of another document (made if missing), as one commit. */
   appendToDocument(id: string, path: string, text: string): Promise<{ commit: string }>;
+  /** Snippet boards of a document (`.snippets/*.tex`). */
+  boards(id: string): Promise<Board[]>;
+  /** Makes a board (commits it); with dryRun only says what it would make. */
+  newBoard(id: string, req: NewBoard, dryRun?: boolean): Promise<BoardCreated>;
+  deleteBoard(id: string, name: string): Promise<{ commit: string }>;
+  /** Builds a board of the saved head; its log comes to the stream `streamId`. */
+  buildBoard(id: string, name: string, streamId: string): Promise<void>;
+  /** A board's last kept build: its PDF, SyncTeX and snippets (all null when it has none). */
+  boardOutputs(id: string, name: string): Promise<BuildOutputs>;
+  promote(id: string, name: string, snippet: string, force?: boolean): Promise<PromoteResult>;
   /** Opens the system print dialog for pages drawn by the renderer; false if cancelled. */
   print(title: string, pages: PrintPage[]): Promise<boolean>;
   /** Starts dragging document files out of the window (call from dragstart). */

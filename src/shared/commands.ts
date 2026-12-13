@@ -103,11 +103,25 @@ export const COMMANDS: CommandDef[] = [
   { id: "prev-comment", label: "Previous comment", group: "Comments", ex: ["PrevComment"], keys: ["[t"] },
 
   // snippets (snippet documents)
-  { id: "new-snippet", label: "New snippet after this one", group: "Snippets", ex: ["Snippet"], args: "title", leader: "s", panes: ["source", "pdf"] },
+  { id: "new-snippet", label: "New snippet after this one (in a document: open its last snippet board)", group: "Snippets", ex: ["Snippet"], args: "title", leader: "s", panes: ["source", "pdf"] },
   { id: "copy-snippet", label: "Copy the snippet's LaTeX", group: "Snippets", ex: ["CopySnippet"], leader: "y", panes: ["source", "pdf"] },
   { id: "copy-snippet-image", label: "Copy the snippet as an image", group: "Snippets", ex: ["CopySnippetImage"], leader: "Y", panes: ["source", "pdf"] },
   { id: "export-snippet", label: "Export the snippet as a PDF", group: "Snippets", ex: ["ExportSnippet"] },
   { id: "send-snippet", label: "Add the snippet to another document", group: "Snippets", ex: ["SendSnippet"], args: "document [file]" },
+
+  // snippet boards (.snippets/<name>.tex: variants of one figure, inside a document)
+  { id: "snippet-this", label: "Try variants of the figure at the cursor on a snippet board (on a board: back to the figure)", group: "Snippets", ex: ["SnippetThis"], args: "[board name]", leader: "S", panes: ["source", "pdf"], visual: true },
+  { id: "boards", label: "List the document's snippet boards (pick one to open)", group: "Snippets", ex: ["Boards"] },
+  { id: "board", label: "Open a snippet board by name", group: "Snippets", ex: ["Board"], args: "name" },
+  { id: "board-back", label: "Back from a snippet board to its figure", group: "Snippets", ex: ["BoardBack"] },
+  { id: "dup-snippet", label: "Duplicate the variant (on a board)", group: "Snippets", ex: ["Dup"], args: "[title]" },
+  { id: "promote", label: "Put the variant into the board's figure (! replaces a figure changed since)", group: "Snippets", ex: ["Promote"], args: "[title]" },
+  { id: "keep-only", label: "Keep only this variant on the board", group: "Snippets", ex: ["KeepOnly"], args: "[title]" },
+  { id: "delete-snippet", label: "Delete the variant from the board", group: "Snippets", ex: ["DeleteSnippet"], args: "[title]" },
+  { id: "board-delete", label: "Delete the snippet board (its history keeps it)", group: "Snippets", ex: ["BoardDelete"], args: "[name]" },
+  { id: "variants", label: "Ask Claude for variants of the board's figure", group: "Snippets", ex: ["Variants"], args: "[n] [what to try]" },
+  { id: "next-snippet", label: "Next snippet", group: "Snippets", ex: ["NextSnippet"] },
+  { id: "prev-snippet", label: "Previous snippet", group: "Snippets", ex: ["PrevSnippet"] },
 
   // view
   { id: "theme", title: "Toggle Light/Dark Theme", label: "Switch between the light and dark theme", group: "View", ex: ["Theme"], args: "light | dark | system", leader: "t", accel: "CmdOrCtrl+Shift+T", menu: "View", sep: true },
