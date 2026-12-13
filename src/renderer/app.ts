@@ -188,6 +188,7 @@ async function boot() {
     renamed: (d) => {
       if (S.doc?.id !== d.id) return;
       S.doc = { ...S.doc, ...d };
+      document.title = S.doc.title;
       render();
     },
   });
@@ -377,6 +378,8 @@ function showLogin(err?: string) {
 // ------------------------------------------------------------------ documents
 
 async function openDocument(id: string) {
+  // one window per document: if another window has it open, that window comes forward
+  if (S.doc?.id !== id && (await td.focusIfOpen(id))) return;
   if (S.doc && S.doc.id !== id) await flushAutosave();
   if (dirtyFiles().length && S.doc && S.doc.id !== id && !confirm("Unsaved changes in this document will be lost. Open anyway?")) return;
   message("Opening…");
@@ -393,6 +396,7 @@ async function openDocument(id: string) {
   S.previewTab = "pdf";
   pdf.clear();
   loadOpened(o, true);
+  document.title = o.doc.title;
   td.watch(o.doc.id);
   S.prefs = await td.setPrefs({ lastDocument: o.doc.id });
   message(`${o.doc.title} at ${o.commit.slice(0, 7)}`);
@@ -1588,6 +1592,11 @@ const RUN: Record<string, (args: string, from: { visual?: boolean; bang?: boolea
   },
   "edit-in-place": () => void editInPlace(),
   close: () => void closeEscalating(),
+  // sent by the main process when another window asked for this window's document
+  "show-document": () => {
+    if (settings.visible) hideSettings();
+    if (home.visible && S.doc) hideHome();
+  },
   "close-tab": (_a, o) => void closeTab(S.current?.path ?? "", !!o.bang),
   "next-tab": (a) => stepTab(1, /^\d+$/.test(a.trim()) ? +a.trim() : undefined),
   "prev-tab": () => stepTab(-1),

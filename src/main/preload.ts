@@ -18,6 +18,7 @@ const bridge: Bridge = {
   allSessions: inv("allSessions") as Bridge["allSessions"],
   whoami: inv("whoami") as Bridge["whoami"],
   open: inv("open") as Bridge["open"],
+  focusIfOpen: inv("focusIfOpen") as Bridge["focusIfOpen"],
   pull: inv("pull") as Bridge["pull"],
   save: inv("save") as Bridge["save"],
   build: inv("build") as Bridge["build"],
