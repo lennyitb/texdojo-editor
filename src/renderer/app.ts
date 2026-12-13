@@ -229,7 +229,10 @@ async function boot() {
     },
     review: (s) => reviewSession(s),
     focusSource: () => setFocus("source"),
-    render: () => renderAgent(),
+    render: () => {
+      renderAgent();
+      renderTabs();
+    },
   });
   chatBox = new ChatBox(
     $("agent-input"),

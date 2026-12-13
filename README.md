@@ -110,9 +110,19 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | `␣␣w` `␣␣b` `␣␣e`, `␣␣j` `␣␣k`, `␣␣f`/`F`/`t`/`T`/`s` + a character | Easymotion: labels on the visible targets, nearest first; type a label to jump (also after an operator, `d␣␣w`). The letters are a setting (Settings › Jump label letters, default `aoeuidhtnspyfgcrlqjkxbmwvz`) |
 | In Settings | `j`/`k` move, `h`/`l` change, Enter edits text, Esc goes back |
 
-Comments are saved in `.texdojo/comments.json` with `:w`. Each Claude chat is its own session and
-branch on the server; accept edits merges each turn into main and pulls it, manual keeps turns on
-the chat's branch.
+**Autosave.** Edits reach the server a second after you pause (two while typing, at least every
+15 s), and at once when you leave the text (`␣c`, `␣p`…), switch files or documents, the window
+loses focus, or you send Claude a message. Autosaves fold into one rolling commit, so the history
+stays readable; `:w` still saves and builds. `:set noautosave` turns it off for one document, and
+Settings › Autosave for all. A file with conflict markers from a reload waits until they're gone:
+`:Ours`, `:Theirs` and `:Both` keep a side of the conflict under the cursor, `:Resolve` asks Claude.
+
+Comments are saved in `.texdojo/comments.json` along with the text. Each Claude chat is its own
+session and branch on the server; accept edits merges each turn into main and pulls it, manual
+keeps turns on the chat's branch. A file tab marked ✎ is one a running turn is writing to. If you
+both change the same lines, Claude resolves the clash right after its turn, keeping your text where
+the two disagree; the chat shows a Resolution card. `␣R` reviews what it changed in your text, and
+Undo resolution (`:UndoResolve`) puts your text back.
 
 In the PDF: `j` `k`, `⌃d` `⌃u`, `J` `K` by page, `gg` `G`, `+` `-` `0` zoom.
 

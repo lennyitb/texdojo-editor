@@ -185,6 +185,8 @@ export function applyEvent(c: Chat, run: string, ev: RunEvent): "merged" | "reve
           }
           return null;
         case "merged":
+          // the clashing turns went into main with the resolution
+          for (const t of items) if (t.kind === "turn" && t.status === "conflict") t.status = "merged";
           return "resolved";
         case "failed":
           c.resolving = null;
@@ -347,7 +349,9 @@ export class ChatPanel {
       if (!replaying && ev.type === "resolve" && ev.status === "started" && typeof ev.run === "string") this.adopt(c, ev.run).catch(() => {});
       if (!replaying && what === "resolved") {
         const t = this.latestResolution(c);
-        this.host.message(`Claude merged your edits with its turn${t ? ` in ${t.resolve!.paths.join(", ")}` : ""}: ␣R reviews it, :UndoResolve puts your text back`);
+        const say = () => this.host.message(`Claude merged your edits with its turn${t ? ` in ${t.resolve!.paths.join(", ")}` : ""}: ␣R reviews it, :UndoResolve puts your text back`);
+        // after the reload, so its own message doesn't cover this one
+        this.host.pull().then(say, say);
       }
       this.scheduleRender();
     });
@@ -576,8 +580,8 @@ export class ChatPanel {
       await this.td.revertTurn(t.run, t.turn);
       t.status = "reverted";
       t.resolve.reviewed = true;
-      this.host.message(`Your text is back in ${t.resolve.paths.join(", ")}; Claude's clashing turn is undone too (Diff shows it)`);
       await this.host.pull();
+      this.host.message(`Your text is back in ${t.resolve.paths.join(", ")}; Claude's clashing turn is undone too (Diff shows it)`);
     } catch (e) {
       this.host.message(`Undo failed: ${(e as Error).message}`, "error");
     }
