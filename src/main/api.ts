@@ -2,7 +2,7 @@
 // never leaves this process.
 
 import { gunzipSync, gzipSync } from "node:zlib";
-import type { AcceptMode, AgentRun, DocEvent, DocumentInfo, RunEvent, RunTurn, SaveResult, Session, StartRun, StreamEvent, Version, Volume } from "../shared/types.js";
+import type { AcceptMode, AgentRun, Board, BoardCreated, NewBoard, PromoteResult, SnippetBuild, DocEvent, DocumentInfo, RunEvent, RunTurn, SaveResult, Session, StartRun, StreamEvent, Version, Volume } from "../shared/types.js";
 import { readTar, writeTar, type TarEntry } from "./tar.js";
 
 export class ApiError extends Error {
@@ -135,6 +135,55 @@ export class Api {
   async snippetPdf(id: string, page: number, rev?: string): Promise<Buffer> {
     const r = await this.req(`/documents/${enc(id)}/snippets/pdf?page=${page}` + (rev ? `&rev=${enc(rev)}` : ""));
     return Buffer.from(await r.arrayBuffer());
+  }
+
+  // ---- snippet boards (.snippets/<name>.tex)
+  boards(id: string) {
+    return this.json<Board[]>(`/documents/${enc(id)}/boards`);
+  }
+
+  newBoard(id: string, req: NewBoard, dryRun = false) {
+    return this.post<BoardCreated>(`/documents/${enc(id)}/boards${dryRun ? "?dry_run=true" : ""}`, req);
+  }
+
+  deleteBoard(id: string, name: string) {
+    return this.json<{ commit: string }>(`/documents/${enc(id)}/boards/${enc(name)}`, { method: "DELETE" });
+  }
+
+  buildBoard(id: string, name: string, onEvent: (e: StreamEvent) => void) {
+    return this.stream(`/documents/${enc(id)}/boards/${enc(name)}/build`, {}, onEvent);
+  }
+
+  /** A board's last kept build (null when it has none) and its whole PDF and SyncTeX. */
+  async boardBuild(id: string, name: string): Promise<{ build: SnippetBuild; pdf: Buffer | null; synctex: Buffer | null } | null> {
+    const base = `/documents/${enc(id)}/boards/${enc(name)}`;
+    let build: SnippetBuild;
+    try {
+      build = await this.json<SnippetBuild>(`${base}/build`);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    }
+    const rev = `?rev=${enc(build.commit)}`;
+    const get = (p: string) =>
+      this.req(p)
+        .then(async (r) => Buffer.from(await r.arrayBuffer()))
+        .catch((e) => {
+          if (e instanceof ApiError && e.status === 404) return null;
+          throw e;
+        });
+    const [pdf, synctex] = await Promise.all([get(`${base}/pdf${rev}`), get(`${base}/synctex${rev}`)]);
+    return { build, pdf, synctex };
+  }
+
+  /** One variant's cropped page of a board's last build. */
+  async boardPagePdf(id: string, name: string, page: number): Promise<Buffer> {
+    const r = await this.req(`/documents/${enc(id)}/boards/${enc(name)}/pdf?page=${page}`);
+    return Buffer.from(await r.arrayBuffer());
+  }
+
+  promote(id: string, name: string, snippet: string, force = false) {
+    return this.post<PromoteResult>(`/documents/${enc(id)}/boards/${enc(name)}/promote`, { snippet, force });
   }
 
   versions(id: string, limit = 50) {
