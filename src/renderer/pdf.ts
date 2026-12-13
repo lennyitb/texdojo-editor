@@ -3,6 +3,7 @@
 
 import * as pdfjs from "pdfjs-dist";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
+import type { PrintPage } from "../shared/types.js";
 import { AnchorMap, buildIndex, findTag, forward, lineMap, parseSyncTeX, reverse, type LineIndex, type LineMap, type SyncTeX } from "../synctex/index.js";
 import { fromView, rectFromView, rectToView, toView } from "./pagebox.js";
 import { actionPage, destPoint, JumpList, pageLinks, type LinkAnnotation, type LinkTarget } from "./links.js";
@@ -160,6 +161,11 @@ export class PdfPane {
     this.builtText = new Map(Object.entries(sources));
     this.message = this.st ? "" : "No SyncTeX in this build";
     this.cb.onStatus();
+  }
+
+  /** The bytes of the PDF on screen, or null when none is. */
+  async data(): Promise<Uint8Array | null> {
+    return this.doc ? await this.doc.getData() : null;
   }
 
   clear() {
@@ -732,6 +738,38 @@ export class PdfPane {
     } else handled = false;
     this.pending = "";
     if (handled) e.preventDefault();
+  }
+}
+
+/**
+ * Every page of a PDF drawn for printing at `dpi`, as PNGs with their sizes in points.
+ * Pages go one at a time so a long document never holds more than one big canvas.
+ */
+export async function renderForPrint(data: Uint8Array, dpi: number, onPage?: (n: number, of: number) => void): Promise<PrintPage[]> {
+  const task = pdfjs.getDocument({ data });
+  const doc = await task.promise;
+  try {
+    const out: PrintPage[] = [];
+    const c = document.createElement("canvas");
+    for (let n = 1; n <= doc.numPages; n++) {
+      onPage?.(n, doc.numPages);
+      const page = await doc.getPage(n);
+      const base = page.getViewport({ scale: 1 }); // points, with the page's rotation
+      const vp = page.getViewport({ scale: dpi / 72 });
+      c.width = Math.ceil(vp.width);
+      c.height = Math.ceil(vp.height);
+      const ctx = c.getContext("2d")!;
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvas: c, viewport: vp, intent: "print" }).promise;
+      const blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/png"));
+      if (!blob) throw new Error(`Could not draw page ${n}`);
+      out.push({ png: new Uint8Array(await blob.arrayBuffer()), width: base.width, height: base.height });
+      page.cleanup();
+    }
+    return out;
+  } finally {
+    task.destroy();
   }
 }
 

@@ -13,7 +13,7 @@ describe("command table", () => {
   });
 
   it("gives app ex names a capital (vim's own are lowercase) unless they are vim spellings", () => {
-    const vim = new Set(["w", "write", "up", "update", "wa", "wall", "x", "wq", "make", "pull", "e", "edit", "cn", "cnext", "cp", "cprevious", "copen", "q", "quit"]);
+    const vim = new Set(["w", "write", "up", "update", "wa", "wall", "x", "wq", "make", "pull", "e", "edit", "cn", "cnext", "cp", "cprevious", "copen", "q", "quit", "hardcopy", "ha"]);
     for (const n of COMMANDS.flatMap((c) => c.ex ?? [])) if (!vim.has(n)) expect(n[0], n).toMatch(/[A-Z]/);
   });
 

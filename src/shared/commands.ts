@@ -54,6 +54,7 @@ export const COMMANDS: CommandDef[] = [
   { id: "new-from-folder", title: "New Document from Folder…", label: "New document from a local folder", group: "Documents", ex: ["NewFromFolder"], menu: "File" },
   { id: "rename-document", title: "Rename Document…", label: "Rename the document (its name and short name)", group: "Documents", ex: ["Rename"], menu: "File" },
   { id: "export-pdf", title: "Export PDF…", label: "Export the PDF", group: "Documents", ex: ["Export"], args: "pdf | zip | folder", accel: "CmdOrCtrl+Shift+E", menu: "File", sep: true },
+  { id: "print", title: "Print…", label: "Print the PDF", group: "Documents", ex: ["Print", "hardcopy", "ha"], leader: "P", accel: "CmdOrCtrl+Alt+P", menu: "File" },
   { id: "export-zip", title: "Export Source as Zip…", label: "Export the source as a zip", group: "Documents", ex: ["ExportZip"], menu: "File" },
   { id: "export-folder", title: "Export Source to Folder…", label: "Export the source to a folder", group: "Documents", ex: ["ExportFolder"], menu: "File" },
   { id: "quit-hint", label: "Close the window", group: "Documents", ex: ["q", "quit"], hidden: true },

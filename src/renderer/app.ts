@@ -7,7 +7,7 @@ import { SourceEditor } from "./editor.js";
 import { firstConflict, merge3 } from "../shared/merge.js";
 import type { VimEngine } from "../vim/engine.js";
 import { parseLog, relPath, type Diagnostic } from "./log.js";
-import { PdfPane } from "./pdf.js";
+import { PdfPane, renderForPrint } from "./pdf.js";
 import { Home } from "./home.js";
 import { SettingsView, updateLine } from "./settings.js";
 import { SearchTab } from "./search.js";
@@ -283,6 +283,32 @@ async function exportDoc(what: "pdf" | "zip" | "folder", d?: DocumentInfo | null
     message(`Saved the ${label} to ${path.replace(/^\/Users\/[^/]+/, "~")}${note}`);
   } catch (e) {
     message(`Export failed: ${(e as Error).message}`, "error");
+  }
+}
+
+/** Print resolution: sharp text on a laser printer, and a page PNG of a few hundred KB. */
+const PRINT_DPI = 300;
+let printing = false;
+
+/** Prints the PDF on screen (the last build, or the version or turn being looked at). */
+async function printPdf() {
+  if (printing) return message("Already getting the pages ready to print");
+  const doc = S.doc;
+  const data = doc ? await pdf.data() : null;
+  if (!doc || !data) return message(doc ? "There is no PDF to print yet: build it first (␣b)" : "Open a document to print its PDF", "error");
+  printing = true;
+  $("print-btn").setAttribute("disabled", "");
+  try {
+    const pages = await renderForPrint(data, PRINT_DPI, (n, of) => message(`Getting page ${n} of ${of} ready to print…`));
+    message("Printing…");
+    const done = await td.print(doc.title, pages);
+    const note = S.turnPdf ? " (the version on screen)" : hasUnsaved() ? " (the last build: unsaved edits are not in it)" : "";
+    message(done ? `Sent ${doc.title} to the printer${note}` : "Print cancelled");
+  } catch (e) {
+    message(`Print failed: ${(e as Error).message}`, "error");
+  } finally {
+    printing = false;
+    $("print-btn").removeAttribute("disabled");
   }
 }
 
@@ -805,6 +831,7 @@ const RUN: Record<string, (args: string, from: { visual?: boolean }) => void> = 
     if (what !== "pdf" && what !== "zip" && what !== "folder") return message("Usage: :Export pdf | zip | folder", "error");
     exportDoc(what);
   },
+  print: () => void printPdf(),
   "export-zip": () => exportDoc("zip"),
   "export-folder": () => exportDoc("folder"),
   "quit-hint": () => message("Close the window with ⌘W, or quit with ⌘Q"),
@@ -1980,6 +2007,7 @@ function wireUi() {
   $("zoom-in").onclick = () => pdf.zoom(1.15);
   $("zoom-out").onclick = () => pdf.zoom(1 / 1.15);
   $("zoom-fit").onclick = () => pdf.zoom("fit");
+  $("print-btn").onclick = () => void printPdf();
   $("pdf-focus").onclick = () => setFocus("pdf");
   pdf.scroller.addEventListener("focus", () => setFocus("pdf", false));
   for (const b of document.querySelectorAll<HTMLButtonElement>("#drawer .tab")) b.onclick = () => toggleDrawer(b.dataset.tab as typeof S.drawerTab);
