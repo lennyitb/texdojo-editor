@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, normalize, sep } from "node:path";
 import { gunzipSync } from "node:zlib";
-import type { AcceptMode, BuildOutputs, SnippetBuild, Connection, OpenedDocument, Prefs, PrintPage, RunEvent, StartRun, StreamEvent } from "../shared/types.js";
+import type { AcceptMode, BuildOutputs, Connection, OpenedDocument, Prefs, PrintPage, RunEvent, SaveOptions, SnippetBuild, StartRun, StreamEvent } from "../shared/types.js";
 import { Api } from "./api.js";
 import { byId, COMMANDS } from "../shared/commands.js";
 import { writeZip } from "./zip.js";
@@ -73,7 +73,7 @@ function need(): Api {
 // ------------------------------------------------------------------ prefs
 
 const prefsFile = () => join(app.getPath("userData"), "prefs.json");
-const DEFAULT_PREFS: Prefs = { theme: "system", lastDocument: null, latch: true, vimrc: "", labelKeys: "aoeuidhtnspyfgcrlqjkxbmwvz" };
+const DEFAULT_PREFS: Prefs = { theme: "system", lastDocument: null, latch: true, vimrc: "", labelKeys: "aoeuidhtnspyfgcrlqjkxbmwvz", autosave: true };
 function readPrefs(): Prefs {
   let p: Prefs;
   try {
@@ -120,7 +120,7 @@ async function openDoc(id: string): Promise<OpenedDocument> {
   return { doc, commit: base, text, binary };
 }
 
-async function save(id: string, files: Record<string, string>, deleted: string[], message?: string) {
+async function save(id: string, files: Record<string, string>, deleted: string[], message?: string, opts: SaveOptions = {}) {
   const a = need();
   const o = opened.get(id);
   if (!o) throw new Error("Document is not open");
@@ -129,7 +129,7 @@ async function save(id: string, files: Record<string, string>, deleted: string[]
     .filter((e) => !o.files.get(e.path)?.equals(e.data));
   const del = deleted.filter((p) => o.files.has(p));
   if (!changed.length && !del.length) return { commit: o.base, committed: false, written: [], deleted: [] };
-  const r = await a.putFiles(id, o.base, changed, del, message);
+  const r = await a.putFiles(id, o.base, changed, del, message, { autosave: !!opts.autosave, merge: true });
   for (const e of changed) o.files.set(e.path, e.data);
   for (const p of del) o.files.delete(p);
   o.base = r.commit;
@@ -493,6 +493,7 @@ function setupIpc() {
   handle("runAccept", (rid: string, mode: AcceptMode) => need().runAccept(rid, mode));
   handle("runTurns", (rid: string) => need().runTurns(rid));
   handle("revertTurn", (rid: string, turn: number) => need().revertTurn(rid, turn));
+  handle("turnReviewed", (rid: string, turn: number) => need().turnReviewed(rid, turn));
   handle("pdfAt", async (id: string, rev: string) => {
     const b = await need().pdf(id, rev);
     return b ? new Uint8Array(b) : null;

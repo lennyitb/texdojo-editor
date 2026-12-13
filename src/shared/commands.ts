@@ -80,6 +80,12 @@ export const COMMANDS: CommandDef[] = [
   // Claude
   { id: "new-chat", label: "New Claude chat", group: "Claude", ex: ["NewChat"], leader: "n" },
   { id: "accept", label: "Accept edits or manual, for the chat on screen", group: "Claude", ex: ["Accept"], leader: "a" },
+  { id: "review-resolution", label: "Review Claude's latest merge of your edits with its clashing turn", group: "Claude", ex: ["ReviewResolution"], leader: "R" },
+  { id: "undo-resolution", label: "Undo Claude's latest resolution: your text comes back", group: "Claude", ex: ["UndoResolve"] },
+  { id: "resolve-with-claude", label: "Ask Claude (in the chat on screen) to resolve the conflict markers in this file", group: "Claude", ex: ["Resolve"], panes: ["source"] },
+  { id: "conflict-ours", label: "Conflict under the cursor: keep your edits", group: "Files", ex: ["Ours"], panes: ["source"] },
+  { id: "conflict-theirs", label: "Conflict under the cursor: keep the server's version", group: "Files", ex: ["Theirs"], panes: ["source"] },
+  { id: "conflict-both", label: "Conflict under the cursor: keep both, yours first", group: "Files", ex: ["Both"], panes: ["source"] },
 
   // files
   { id: "files", title: "Open File…", label: "Open a file (palette)", group: "Files", ex: ["Files"], leader: "f", accel: "CmdOrCtrl+P", menu: "Go", sep: true },

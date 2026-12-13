@@ -31,6 +31,8 @@ export interface VimHost {
 
   /** Ex commands the engine does not handle itself (:w, :q, :e, app commands). */
   exCommand?(cmd: string, args: string, bang: boolean): boolean;
+  /** `:set name` / `:set noname` for options the app owns (autosave). True when handled. */
+  option?(name: string, on: boolean): boolean;
   /** Messages for the status line. */
   message?(text: string, kind?: "info" | "error"): void;
 

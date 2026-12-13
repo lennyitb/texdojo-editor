@@ -128,6 +128,13 @@ export interface RunTurn {
   status: "branch" | "merged" | "conflict" | "reverted";
   main_commit: string | null;
   at: string;
+  /** "resolve": a turn TeX dojo started so Claude would resolve a clash with your edits. */
+  kind?: "turn" | "resolve";
+  /** A resolve turn: your main line it merged with, and the chat's version before it. */
+  resolves_main?: string | null;
+  resolves_tip?: string | null;
+  paths?: string[];
+  reviewed?: boolean;
 }
 
 /** An event of a run's transcript: `{seq, type, ...}` (docs/api.md in the server repo). */
@@ -167,8 +174,18 @@ export interface OpenedDocument {
 export interface SaveResult {
   commit: string;
   committed: boolean;
-  written: string[];
-  deleted: string[];
+  written: string[] | number;
+  deleted: string[] | number;
+  /** The save started from an older version and the server merged it: pull to get the rest. */
+  merged?: boolean;
+  /** It replaced the open autosave commit instead of stacking a new one. */
+  rolled?: boolean;
+}
+
+/** How a save goes to the server. */
+export interface SaveOptions {
+  /** An automatic save: folds into the rolling autosave commit. */
+  autosave?: boolean;
 }
 
 export type StreamEvent =
@@ -237,7 +254,7 @@ export interface Bridge {
   /** Follows a document's change feed (null stops); its events come to `onDocEvent`. */
   watch(id: string | null): void;
   onDocEvent(cb: (docId: string, ev: DocEvent) => void): () => void;
-  save(id: string, files: Record<string, string>, deleted: string[], message?: string): Promise<SaveResult>;
+  save(id: string, files: Record<string, string>, deleted: string[], message?: string, opts?: SaveOptions): Promise<SaveResult>;
   build(id: string, streamId: string): Promise<void>;
   outputs(id: string, main: string, rev?: string): Promise<BuildOutputs>;
   versions(id: string): Promise<Version[]>;
@@ -263,6 +280,7 @@ export interface Bridge {
   runAccept(rid: string, mode: AcceptMode): Promise<AgentRun>;
   runTurns(rid: string): Promise<RunTurn[]>;
   revertTurn(rid: string, turn: number): Promise<RunTurn>;
+  turnReviewed(rid: string, turn: number): Promise<void>;
   /** A PDF of any version (a turn's commit), or null when it has none. */
   pdfAt(docId: string, rev: string): Promise<Uint8Array | null>;
   /** Copies files from disk into the document as one commit (or into a chat's session). */
@@ -320,6 +338,8 @@ export interface Prefs {
   vimrc: string;
   /** Letters for easymotion jump labels, best first (the nearest targets get the first ones). */
   labelKeys: string;
+  /** Save on its own a second or two after each pause. */
+  autosave: boolean;
 }
 
 export interface FolderScan {

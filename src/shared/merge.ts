@@ -126,3 +126,34 @@ export function merge3(base: string, ours: string, theirs: string): Merged {
 export function firstConflict(text: string): number {
   return text.split("\n").findIndex((l) => l === MARK_OURS);
 }
+
+/** A conflict block a reload left: its lines (0-based, `end` is the `>>>>>>>` line) and both sides. */
+export interface ConflictBlock {
+  start: number;
+  end: number;
+  ours: string[];
+  theirs: string[];
+}
+
+/** The conflict block holding `line` (0-based), or the next one after it; null when none. */
+export function conflictAt(text: string, line: number): ConflictBlock | null {
+  const lines = text.split("\n");
+  const blocks: ConflictBlock[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i] !== MARK_OURS) continue;
+    const sep = lines.indexOf(MARK_SEP, i + 1);
+    const end = sep < 0 ? -1 : lines.indexOf(MARK_THEIRS, sep + 1);
+    if (end < 0) break;
+    blocks.push({ start: i, end, ours: lines.slice(i + 1, sep), theirs: lines.slice(sep + 1, end) });
+    i = end;
+  }
+  return blocks.find((b) => line >= b.start && line <= b.end) ?? blocks.find((b) => b.start > line) ?? null;
+}
+
+/** The text with one conflict block replaced by your side, the server's, or both (yours first). */
+export function pickSide(text: string, b: ConflictBlock, side: "ours" | "theirs" | "both"): string {
+  const lines = text.split("\n");
+  const keep = side === "ours" ? b.ours : side === "theirs" ? b.theirs : [...b.ours, ...b.theirs];
+  lines.splice(b.start, b.end - b.start + 1, ...keep);
+  return lines.join("\n");
+}
