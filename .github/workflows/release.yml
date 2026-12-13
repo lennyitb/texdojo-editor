@@ -2,6 +2,9 @@
 # them to a GitHub release. Installed apps pick up a new release on their next check.
 #   Push a tag like v0.2.0 to release that version, or run it by hand from the Actions tab
 #   (a manual run or a pull request that touches packaging uploads the .dmg as a workflow artifact and makes no release).
+#   A tag with a suffix, like v0.3.0-beta.1, makes a test build: a GitHub prerelease that only
+#   apps set to the Test channel (Settings › Updates) install. From a phone, one call does it:
+#     gh api repos/lennyitb/texdojo-editor/git/refs -f ref=refs/tags/v0.3.0-beta.1 -f sha="$(gh api repos/lennyitb/texdojo-editor/commits/main -q .sha)"
 # Signing and notarization switch on by themselves when these repository secrets exist:
 #   MAC_CERT_P12_BASE64   Developer ID Application certificate + key, exported as .p12, base64
 #   MAC_CERT_PASSWORD     the .p12's export password
@@ -121,8 +124,15 @@ jobs:
         run: |
           # latest-mac.yml names the .zip (and its blockmap, for smaller downloads next time)
           files=(out/*.dmg out/*-mac.zip out/*.blockmap out/latest-mac.yml)
+          # A version with a suffix (v0.3.0-beta.1) is a test build: a prerelease, which
+          # GitHub never shows as "latest" and stable installs skip.
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            kind=(--prerelease); title="TeX dojo $GITHUB_REF_NAME (test)"
+          else
+            kind=(--latest); title="TeX dojo $GITHUB_REF_NAME"
+          fi
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "TeX dojo $GITHUB_REF_NAME" --generate-notes
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "$title" --generate-notes "${kind[@]}"
           fi

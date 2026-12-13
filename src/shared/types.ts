@@ -399,6 +399,8 @@ export interface Prefs {
   labelKeys: string;
   /** Save on its own a second or two after each pause. */
   autosave: boolean;
+  /** stable: full releases only; test: also prereleases (v0.3.0-beta.1 and the like). */
+  updateChannel: "stable" | "test";
 }
 
 export interface FolderScan {

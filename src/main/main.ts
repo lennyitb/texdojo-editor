@@ -73,7 +73,7 @@ function need(): Api {
 // ------------------------------------------------------------------ prefs
 
 const prefsFile = () => join(app.getPath("userData"), "prefs.json");
-const DEFAULT_PREFS: Prefs = { theme: "system", lastDocument: null, latch: true, vimrc: "", labelKeys: "aoeuidhtnspyfgcrlqjkxbmwvz", autosave: true };
+const DEFAULT_PREFS: Prefs = { theme: "system", lastDocument: null, latch: true, vimrc: "", labelKeys: "aoeuidhtnspyfgcrlqjkxbmwvz", autosave: true, updateChannel: "stable" };
 function readPrefs(): Prefs {
   let p: Prefs;
   try {
@@ -405,7 +405,7 @@ const updates = new Updates((s) => {
   // the app menu's update item follows the state
   if (s.phase !== lastUpdatePhase) menu();
   lastUpdatePhase = s.phase;
-});
+}, () => readPrefs().updateChannel);
 
 const docWatch = new DocWatch(
   () => api,
@@ -550,6 +550,7 @@ function setupIpc() {
     mkdirSync(dirname(prefsFile()), { recursive: true });
     writeFileSync(prefsFile(), JSON.stringify(next, null, 2));
     if (p.theme) applyNativeTheme(next);
+    if (p.updateChannel) updates.channelChanged();
     return next;
   });
   handle("updateState", () => updates.get());
