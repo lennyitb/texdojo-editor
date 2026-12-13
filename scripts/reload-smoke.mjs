@@ -88,6 +88,8 @@ await step("open " + doc, async () => {
   } else await win.getByText(doc, { exact: false }).first().click();
   await win.waitForSelector(".cm-editor", { timeout: 20000 });
   await until("the text", async () => (await editorText()).includes("Start writing here."));
+  // these steps need edits that stay unsaved (autosave-smoke.mjs covers autosave)
+  await vim(":set noautosave\r");
 });
 
 await step("clean file reloads by itself after a remote edit", async () => {

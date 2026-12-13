@@ -43,6 +43,7 @@ const bridge: Bridge = {
   runAccept: inv("runAccept") as Bridge["runAccept"],
   runTurns: inv("runTurns") as Bridge["runTurns"],
   revertTurn: inv("revertTurn") as Bridge["revertTurn"],
+  turnReviewed: inv("turnReviewed") as Bridge["turnReviewed"],
   pdfAt: inv("pdfAt") as Bridge["pdfAt"],
   addFiles: inv("addFiles") as Bridge["addFiles"],
   pickFiles: inv("pickFiles") as Bridge["pickFiles"],

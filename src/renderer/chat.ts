@@ -19,8 +19,22 @@ type Item =
   | { kind: "user"; text: string }
   | { kind: "text"; text: string }
   | { kind: "tool"; id: string; name: string; summary: string; input: unknown; result?: string; error?: boolean; open?: boolean }
-  | { kind: "turn"; run: string; turn: number; /** Counted across the chat's runs. */ n: number; commit: string; build?: string; status: "branch" | "merged" | "conflict" | "reverted" | "deferred"; paths?: string[] }
+  | { kind: "turn"; run: string; turn: number; /** Counted across the chat's runs. */ n: number; commit: string; build?: string; status: "branch" | "merged" | "conflict" | "reverted" | "deferred"; paths?: string[]; resolve?: Resolution }
   | { kind: "note"; text: string; error?: boolean };
+
+/** A resolve turn: Claude merged your edits with its clashing turn. */
+export interface Resolution {
+  /** Your main line it merged with, and the chat's clashing version. */
+  main: string;
+  tip: string;
+  paths: string[];
+  reviewed: boolean;
+}
+
+export type TurnItem = Extract<Item, { kind: "turn" }>;
+
+/** Tools that write a file, whose path shows which files a running turn touches. */
+const WRITERS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 
 export interface Chat {
   session: string;
@@ -32,6 +46,10 @@ export interface Chat {
   model: string;
   effort: string;
   accept: AcceptMode;
+  /** A resolve run has started: its next turn is the resolution. */
+  resolving: Omit<Resolution, "reviewed"> | null;
+  /** Files the turn in progress has written to (relative paths). */
+  touched: Set<string>;
 }
 
 export interface ChatHost {
@@ -40,6 +58,8 @@ export interface ChatHost {
   message(text: string, kind?: "info" | "error"): void;
   /** Pull main into the editor, keeping unsaved edits. */
   pull(): Promise<void>;
+  /** Saves unsaved edits now (when autosave is on), so the server has what is on screen. */
+  flush(): Promise<unknown>;
   /** Shows a version's PDF under a banner, or null to go back to the document's PDF. */
   showTurnPdf(rev: string | null, banner?: string): Promise<void>;
   showDiff(title: string, diff: string): void;
@@ -88,7 +108,7 @@ function resultText(c: unknown): string {
 }
 
 /** Folds one run event into a chat's items. Returns what the panel should do about it. */
-export function applyEvent(c: Chat, run: string, ev: RunEvent): "merged" | "reverted" | "done" | null {
+export function applyEvent(c: Chat, run: string, ev: RunEvent): "merged" | "reverted" | "done" | "resolved" | null {
   const items = c.items;
   switch (ev.type) {
     case "user":
@@ -101,7 +121,11 @@ export function applyEvent(c: Chat, run: string, ev: RunEvent): "merged" | "reve
       if (!m || !Array.isArray(content)) return null;
       for (const b of content as Record<string, unknown>[]) {
         if (m.type === "assistant" && b.type === "text" && String(b.text ?? "").trim()) items.push({ kind: "text", text: String(b.text) });
-        else if (m.type === "assistant" && b.type === "tool_use") items.push({ kind: "tool", id: String(b.id), name: String(b.name), summary: toolSummary(String(b.name), b.input), input: b.input });
+        else if (m.type === "assistant" && b.type === "tool_use") {
+          items.push({ kind: "tool", id: String(b.id), name: String(b.name), summary: toolSummary(String(b.name), b.input), input: b.input });
+          const p = (b.input as { file_path?: unknown } | undefined)?.file_path;
+          if (WRITERS.has(String(b.name)) && typeof p === "string") c.touched.add(p.replace(/^\/work\//, ""));
+        }
         else if (m.type === "user" && b.type === "tool_result") {
           const t = items.find((x): x is Extract<Item, { kind: "tool" }> => x.kind === "tool" && x.id === b.tool_use_id);
           if (t) {
@@ -115,12 +139,15 @@ export function applyEvent(c: Chat, run: string, ev: RunEvent): "merged" | "reve
     }
     case "turn_end":
       c.busy = false;
+      c.touched.clear();
       if (ev.interrupted) items.push({ kind: "note", text: "Interrupted" });
       return null;
     case "commit": {
       const n = (c.turnsSeen.get(run) ?? 0) + 1;
       c.turnsSeen.set(run, n);
-      items.push({ kind: "turn", run, turn: n, n: items.filter((x) => x.kind === "turn").length + 1, commit: String(ev.commit), status: "branch" });
+      const resolve = c.resolving ? { ...c.resolving, reviewed: false } : undefined;
+      c.resolving = null;
+      items.push({ kind: "turn", run, turn: n, n: items.filter((x) => x.kind === "turn").length + 1, commit: String(ev.commit), status: "branch", resolve });
       return null;
     }
     case "build": {
@@ -141,6 +168,37 @@ export function applyEvent(c: Chat, run: string, ev: RunEvent): "merged" | "reve
         last.paths = (ev.paths as string[] | undefined) ?? [];
       } else if (ev.status === "deferred" && last) last.status = "deferred";
       else if (ev.status === "error") items.push({ kind: "note", text: `Could not merge: ${String(ev.message ?? "")}`, error: true });
+      return null;
+    }
+    case "resolve": {
+      const paths = ((ev.paths as string[] | undefined) ?? []).join(", ");
+      switch (ev.status) {
+        case "queued":
+          items.push({ kind: "note", text: `You changed the same lines of ${paths} during this turn. Claude resolves the clash next, keeping your text where the two disagree.` });
+          return null;
+        case "started":
+          // on the resolve run itself (the clashing run names it with `run` instead)
+          if (ev.run === undefined) {
+            c.resolving = { main: String(ev.main ?? ""), tip: String(ev.tip ?? ""), paths: (ev.paths as string[] | undefined) ?? [] };
+            c.busy = true;
+            items.push({ kind: "note", text: `Resolving the clash with your edits in ${paths}${Number(ev.attempt) > 1 ? " (second try)" : ""}…` });
+          }
+          return null;
+        case "merged":
+          // the clashing turns went into main with the resolution
+          for (const t of items) if (t.kind === "turn" && t.status === "conflict") t.status = "merged";
+          return "resolved";
+        case "failed":
+          c.resolving = null;
+          items.push({ kind: "note", text: `Claude left conflict markers in ${paths}`, error: true });
+          return null;
+        case "gave_up":
+          items.push({ kind: "note", text: `Claude couldn't resolve the clash in ${paths} after two tries: the turn waits for review`, error: true });
+          return null;
+        case "error":
+          items.push({ kind: "note", text: `Could not start resolving the clash: ${String(ev.message ?? "")}`, error: true });
+          return null;
+      }
       return null;
     }
     case "revert": {
@@ -174,6 +232,8 @@ function newChat(session: string, run?: AgentRun): Chat {
     model: run?.model ?? "",
     effort: run?.effort ?? "",
     accept: run?.accept ?? "auto",
+    resolving: null,
+    touched: new Set(),
   };
 }
 
@@ -285,6 +345,14 @@ export class ChatPanel {
         if (!replaying) this.ended(c, r);
       }
       if (!replaying && (what === "merged" || what === "reverted")) this.host.pull().catch(() => {});
+      // the clashing run hands over to a resolve run in this chat: follow that one too
+      if (!replaying && ev.type === "resolve" && ev.status === "started" && typeof ev.run === "string") this.adopt(c, ev.run).catch(() => {});
+      if (!replaying && what === "resolved") {
+        const t = this.latestResolution(c);
+        const say = () => this.host.message(`Claude merged your edits with its turn${t ? ` in ${t.resolve!.paths.join(", ")}` : ""}: ␣R reviews it, :UndoResolve puts your text back`);
+        // after the reload, so its own message doesn't cover this one
+        this.host.pull().then(say, say);
+      }
       this.scheduleRender();
     });
     return this.td
@@ -292,6 +360,7 @@ export class ChatPanel {
       .catch((e) => this.host.message(`Claude: ${(e as Error).message}`, "error"))
       .finally(() => {
         replaying = false;
+        this.syncResolutions(c, r.id).catch(() => {});
         this.handlers.delete(sid);
         this.following.delete(r.id);
         // the stream is over: take the run's final state from the server
@@ -415,6 +484,7 @@ export class ChatPanel {
     const r = this.last(c);
     if (r) {
       try {
+        if (next === "auto") await this.host.flush();
         const u = await this.td.runAccept(r.id, next);
         r.accept = u.accept;
         if (next === "auto") {
@@ -424,6 +494,9 @@ export class ChatPanel {
             if (it) it.status = t.status;
           }
           if (turns.some((t) => t.status === "merged")) await this.host.pull();
+          // a clash with main starts a resolve run in this chat: pick it up
+          const doc = this.host.doc();
+          if (doc) await this.load(doc.id);
         }
       } catch (e) {
         this.host.message(`Could not switch: ${(e as Error).message}`, "error");
@@ -432,6 +505,86 @@ export class ChatPanel {
     }
     c.accept = next;
     this.host.message(next === "auto" ? "Accept edits: each turn merges into main" : "Manual: turns stay on the chat's branch for review");
+    this.host.render();
+  }
+
+  /** Follows a run of this chat that the server started (a resolve run). */
+  private async adopt(c: Chat, rid: string) {
+    if (!this.host.doc() || c.runs.some((r) => r.id === rid)) return;
+    const run = await this.td.run(rid);
+    if (c.runs.some((r) => r.id === rid)) return;
+    c.runs.push(run);
+    c.busy = true;
+    this.host.render();
+    await this.follow(c, run);
+  }
+
+  /** Whether each resolve turn of a run has been looked at, as the server keeps it. */
+  private async syncResolutions(c: Chat, rid: string) {
+    const items = c.items.filter((x): x is TurnItem => x.kind === "turn" && x.run === rid && !!x.resolve);
+    if (!items.length) return;
+    for (const t of await this.td.runTurns(rid)) {
+      const it = items.find((x) => x.turn === t.turn);
+      if (it?.resolve && t.reviewed !== undefined) it.resolve.reviewed = t.reviewed;
+    }
+    this.scheduleRender();
+  }
+
+  /** Files the turns in progress are writing to, across chats. */
+  touchedFiles(): Set<string> {
+    const out = new Set<string>();
+    for (const c of this.chats) if (c.busy) for (const p of c.touched) out.add(p);
+    return out;
+  }
+
+  /** The newest merged resolution (unreviewed first), in one chat or any. */
+  latestResolution(only?: Chat): TurnItem | null {
+    const all: TurnItem[] = [];
+    for (const c of only ? [only] : this.current ? [this.current, ...this.chats] : this.chats)
+      for (const x of c.items) if (x.kind === "turn" && x.resolve && x.status === "merged") all.push(x);
+    return all.filter((t) => !t.resolve!.reviewed).pop() ?? all.pop() ?? null;
+  }
+
+  /** Shows what Claude's resolution changed in your text, and marks it looked at. */
+  async reviewResolution(t: TurnItem | null = this.latestResolution()) {
+    const doc = this.host.doc();
+    if (!doc) return;
+    if (!t?.resolve) return this.host.message("No resolution to review: Claude hasn't had to merge its work with your edits");
+    try {
+      this.host.showDiff(`Claude's resolution in ${t.resolve.paths.join(", ")}: what it changed in your text`, await this.td.diff(doc.id, t.resolve.main, t.commit));
+      if (!t.resolve.reviewed) {
+        t.resolve.reviewed = true;
+        await this.td.turnReviewed(t.run, t.turn);
+      }
+    } catch (e) {
+      this.host.message(`Review failed: ${(e as Error).message}`, "error");
+    }
+    this.host.render();
+  }
+
+  /** Claude's clashing version against your text, before the resolution. */
+  async showClashing(t: TurnItem) {
+    const doc = this.host.doc();
+    if (!doc || !t.resolve) return;
+    try {
+      this.host.showDiff(`Claude's clashing version of ${t.resolve.paths.join(", ")}, against your text`, await this.td.diff(doc.id, t.resolve.main, t.resolve.tip));
+    } catch (e) {
+      this.host.message(`Diff failed: ${(e as Error).message}`, "error");
+    }
+  }
+
+  /** Undoes a resolution: main gets your text back, without Claude's clashing turn. */
+  async undoResolution(t: TurnItem | null = this.latestResolution()) {
+    if (!t?.resolve) return this.host.message("No resolution to undo");
+    try {
+      await this.td.revertTurn(t.run, t.turn);
+      t.status = "reverted";
+      t.resolve.reviewed = true;
+      await this.host.pull();
+      this.host.message(`Your text is back in ${t.resolve.paths.join(", ")}; Claude's clashing turn is undone too (Diff shows it)`);
+    } catch (e) {
+      this.host.message(`Undo failed: ${(e as Error).message}`, "error");
+    }
     this.host.render();
   }
 
@@ -539,6 +692,23 @@ export class ChatPanel {
         return el;
       }
       case "turn": {
+        if (it.resolve) {
+          const r = it.resolve;
+          const label = { merged: "merged into main", branch: "on the branch", conflict: "still clashes", reverted: "undone: your text is back", deferred: "merging after the turn" }[it.status];
+          return h(
+            "div",
+            { class: "turn-card resolve " + it.status + (r.reviewed ? "" : " unreviewed") },
+            h("div", { class: "turn-head" }, h("span", { class: "title", text: "Resolution" }), h("span", { class: "muted", text: ` ${label}` }), !r.reviewed && it.status === "merged" ? h("span", { class: "badge", text: "review" }) : null),
+            h("div", { class: "muted", text: `Claude merged your edits with its turn in ${r.paths.join(", ")}` }),
+            h(
+              "div",
+              { class: "row" },
+              h("button", { class: "btn small" + (r.reviewed ? "" : " primary"), title: "␣R", onclick: () => this.reviewResolution(it), text: "Review" }),
+              h("button", { class: "btn small", onclick: () => this.showClashing(it), text: "Claude's version" }),
+              it.status === "merged" ? h("button", { class: "btn small", title: ":UndoResolve", onclick: () => this.undoResolution(it), text: "Undo resolution" }) : null,
+            ),
+          );
+        }
         const label = { merged: "merged into main", branch: c.accept === "manual" ? "on the chat's branch" : "on the branch", conflict: "conflicts with main", reverted: "undone", deferred: "merging after the turn" }[it.status];
         const build = it.build ? ` · build ${it.build}` : " · building…";
         return h(

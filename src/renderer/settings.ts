@@ -91,6 +91,17 @@ const SETTINGS: Setting[] = [
   },
   {
     section: "Editor",
+    kind: "choice",
+    key: "autosave",
+    label: "Autosave",
+    help: "Saves a second after you pause (two while typing, at least every 15 s), and at once when you leave the text, switch files, send Claude a message or build. Saves fold into one rolling commit. :set noautosave turns it off for one document; :w still saves and builds.",
+    options: [
+      { value: true, label: "On" },
+      { value: false, label: "Off" },
+    ],
+  },
+  {
+    section: "Editor",
     kind: "text",
     key: "vimrc",
     label: "vimrc",

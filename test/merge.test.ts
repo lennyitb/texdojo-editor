@@ -80,3 +80,21 @@ describe("mapLine", () => {
     expect(mapLine(hs, 4)).toBe(5); // e deleted: the line after it (the editor clips past the end)
   });
 });
+
+describe("picking a side of a conflict", () => {
+  const text = L("a", MARK_OURS, "mine", MARK_SEP, "theirs 1", "theirs 2", MARK_THEIRS, "b", MARK_OURS, "x", MARK_SEP, "y", MARK_THEIRS, "c");
+  it("finds the block under the cursor, or the next one", async () => {
+    const { conflictAt } = await import("../src/shared/merge.js");
+    expect(conflictAt(text, 2)).toMatchObject({ start: 1, end: 6, ours: ["mine"], theirs: ["theirs 1", "theirs 2"] });
+    expect(conflictAt(text, 0)?.start).toBe(1);
+    expect(conflictAt(text, 7)?.start).toBe(8);
+    expect(conflictAt(text, 13)).toBeNull();
+  });
+  it("keeps yours, theirs or both", async () => {
+    const { conflictAt, pickSide } = await import("../src/shared/merge.js");
+    const b = conflictAt(text, 3)!;
+    expect(pickSide(text, b, "ours").split("\n").slice(0, 3)).toEqual(["a", "mine", "b"]);
+    expect(pickSide(text, b, "theirs").split("\n").slice(0, 4)).toEqual(["a", "theirs 1", "theirs 2", "b"]);
+    expect(pickSide(text, b, "both").split("\n").slice(0, 5)).toEqual(["a", "mine", "theirs 1", "theirs 2", "b"]);
+  });
+});
