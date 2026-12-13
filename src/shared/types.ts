@@ -314,6 +314,8 @@ export interface Bridge {
   thumbnail(id: string): Promise<Uint8Array | null>;
   allSessions(status?: string): Promise<Session[]>;
   whoami(): Promise<{ id: string; name: string; kind: string } | null>;
+  /** Brings forward the window that has `id` open, if another window has it; says whether one did. */
+  focusIfOpen(id: string): Promise<boolean>;
   open(id: string): Promise<OpenedDocument>;
   pull(id: string): Promise<OpenedDocument>;
   /** Follows a document's change feed (null stops); its events come to `onDocEvent`. */
