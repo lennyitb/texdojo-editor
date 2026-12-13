@@ -89,6 +89,8 @@ export interface NewBoard {
   line?: number;
   end_line?: number;
   file?: string;
+  /** No variants, only the link: the board builds just the figure as the document has it (Edit in place). */
+  empty?: boolean;
 }
 
 export interface BoardCreated {
@@ -113,6 +115,8 @@ export interface Version {
   time: string;
   tags: string[];
   build: unknown;
+  /** Every file the commit changed is a snippet board (.snippets/); older servers leave it out. */
+  boards_only?: boolean;
 }
 
 export interface Session {
@@ -160,6 +164,8 @@ export interface AgentRun {
   accept: AcceptMode;
   status: "queued" | "starting" | "running" | "done" | "stopped" | "limit" | "failed" | "interrupted";
   prompt: string;
+  /** The chat's title (Claude's suggestion after the first reply, or a rename); null until then. */
+  title?: string | null;
   turns: number;
   limits: { turns: number; minutes: number; tokens: number; usd: number };
   usage: RunUsage;
@@ -337,6 +343,8 @@ export interface Bridge {
   runStop(rid: string): Promise<void>;
   runModel(rid: string, model?: string, effort?: string): Promise<void>;
   runAccept(rid: string, mode: AcceptMode): Promise<AgentRun>;
+  /** Renames the run's chat (every run of its session). */
+  runTitle(rid: string, title: string): Promise<AgentRun>;
   runTurns(rid: string): Promise<RunTurn[]>;
   revertTurn(rid: string, turn: number): Promise<RunTurn>;
   turnReviewed(rid: string, turn: number): Promise<void>;
@@ -401,6 +409,8 @@ export interface Prefs {
   autosave: boolean;
   /** stable: full releases only; test: also prereleases (v0.3.0-beta.1 and the like). */
   updateChannel: "stable" | "test";
+  /** Milliseconds after ␣ before the leader overlay lists the next keys; 0 never shows it. */
+  leaderDelay: number;
 }
 
 export interface FolderScan {

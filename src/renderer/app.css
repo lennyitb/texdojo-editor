@@ -85,9 +85,21 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 .pane-title { font-weight: 600; }
 .pane.focused .pane-title { color: var(--accent); }
 .hint { font-size: 11px; color: var(--mute); }
-.file-tabs { display: flex; gap: 12px; min-width: 0; overflow: hidden; }
-.file-tab { font-size: 12px; color: var(--mute); white-space: nowrap; }
-.file-tab.active { font-family: "IBM Plex Mono", monospace; font-weight: 600; color: var(--ink); }
+.file-tabs { display: flex; align-self: stretch; gap: 0; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.file-tabs::-webkit-scrollbar { display: none; }
+.file-tab { position: relative; display: flex; align-items: center; gap: 4px; padding: 0 8px 0 10px; font-size: 12px; color: var(--mute); white-space: nowrap; border-right: 1px solid var(--line); }
+.file-tab:first-child { border-left: 1px solid var(--line); }
+.file-tab.active { font-family: "IBM Plex Mono", monospace; font-weight: 600; color: var(--ink); background: var(--panel2); box-shadow: inset 0 -2px 0 var(--mute); }
+.pane.focused .file-tab.active, #pdf-pane.focused .file-tab.active { box-shadow: inset 0 -2px 0 var(--accent); }
+.file-tab .x { width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; border-radius: 3px; font-size: 13px; line-height: 1; color: var(--mute); visibility: hidden; }
+.file-tab:hover .x, .file-tab.active .x { visibility: visible; }
+.file-tab .x:hover { background: var(--room); color: var(--ink); }
+.file-tab.dirty .x { display: none; }
+.file-tab.dirty:hover .x { display: inline-flex; }
+.file-tab.dirty:hover .mod { display: none; }
+.pdf-tools { display: flex; gap: 6px; }
+.log-view { flex: 1; min-height: 0; overflow: auto; padding: 8px 12px; background: var(--panel); outline: none; }
+.log-view pre.log { margin: 0; white-space: pre-wrap; font-size: 11.5px; }
 .file-tab .mod { color: var(--cmt); }
 .file-tab .claude-editing { color: var(--accent); }
 
@@ -191,6 +203,13 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 .hist { display: grid; grid-template-columns: 78px 150px minmax(0,1fr) 120px 90px; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--line); }
 .hist .sha { font: 12px "IBM Plex Mono", monospace; color: var(--mute); }
 .hist .tag { font-size: 11.5px; color: var(--ok); }
+button.hist { width: 100%; text-align: left; }
+.hist.fold { color: var(--mute); }
+.hist.fold:hover { background: var(--panel2); }
+.hist.fold .twisty { display: inline-block; width: 0; height: 0; border-left: 5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .1s; }
+.hist.fold.open .twisty { transform: rotate(90deg); }
+.hist.board { color: var(--mute); }
+.hist.inner { padding-left: 14px; }
 .diff { font: 12px/18px "IBM Plex Mono", monospace; white-space: pre; margin: 0; }
 .diff .add { color: var(--ok); }
 .diff .del { color: var(--err); }
@@ -213,7 +232,7 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 #agent-input-wrap > .sel-chip { margin-bottom: 6px; }
 .msg-user > .sel-chip { display: block; width: fit-content; margin-bottom: 4px; }
 .sel-chip[hidden] { display: none; }
-#agent-input { position: relative; width: 100%; min-height: 54px; max-height: 180px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+#agent-input { position: relative; width: 100%; min-height: 54px; max-height: 180px; overflow: auto; }
 #agent-input .cm-editor { max-height: 178px; font: 12px "IBM Plex Mono", monospace; }
 #agent-input .cm-gutters { display: none; }
 #agent-input .cm-content { padding: 6px 8px; min-height: 52px; }
@@ -373,8 +392,15 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 /* ------------------------------------------------------------------ outline */
 .outline { position: absolute; top: 34px; left: 0; bottom: 0; width: 320px; z-index: 8; display: flex; flex-direction: column; background: var(--panel2); border-right: 1px solid var(--line); box-shadow: 6px 0 18px var(--shadow); }
 .outline[hidden] { display: none; }
-.ol-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 10px 12px 6px; }
-.ol-title { font-weight: 700; }
+.ol-head { display: flex; align-items: center; gap: 2px; padding: 8px 8px 6px 10px; }
+.ol-tab { height: 26px; padding: 0 10px; border-radius: 5px; font-weight: 600; color: var(--mute); }
+.ol-tab:hover { color: var(--ink); }
+.ol-tab.on { color: var(--ink); background: var(--panel); }
+.ol-close { width: 22px; height: 22px; border-radius: 4px; text-align: center; color: var(--mute); font-size: 15px; }
+.ol-close:hover { background: var(--panel); color: var(--ink); }
+.ol-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ol-files-foot { display: flex; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); }
+.ol-file.sel { background: var(--accent-soft); }
 .ol-filter-wrap { padding: 0 10px 8px; }
 .ol-filter { width: 100%; font-size: 12px; }
 .ol-list { flex: 1; min-height: 0; overflow: auto; outline: none; padding-bottom: 6px; }
@@ -387,9 +413,7 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 .ol-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ol-page { font-size: 11px; flex: none; }
 .ol-empty { padding: 10px 12px; }
-.ol-files { flex: none; max-height: 38%; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
-.ol-files-head { display: flex; justify-content: space-between; padding: 8px 12px 4px; font-weight: 600; }
-.ol-files-list { overflow: auto; padding-bottom: 8px; }
+.ol-files-list { padding-top: 2px; }
 .ol-file { display: block; width: 100%; text-align: left; padding: 2px 10px; font: 12px "IBM Plex Mono", monospace; }
 button.ol-file:hover { background: var(--panel); }
 .ol-file.cur { color: var(--accent); font-weight: 600; }
@@ -531,3 +555,75 @@ button.ol-file.dir:hover { background: var(--panel); }
 .update-line.error { color: var(--err); }
 .setting-input { flex: 1 1 220px; min-width: 0; height: 24px; padding: 0 8px; font-size: 12px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--ink); }
 .update-setting .setting-help a { color: var(--accent); }
+
+/* ------------------------------------------------------------------ leader overlay (␣ and wait) */
+.leader-overlay { position: fixed; left: 15%; right: 15%; bottom: 34px; z-index: 40; max-height: 60vh; overflow: auto; padding: 10px 14px 12px; border-radius: 10px; border: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 82%, transparent); backdrop-filter: blur(14px); box-shadow: 0 12px 32px var(--shadow); pointer-events: none; }
+.lo-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; font-size: 12px; }
+.lo-prefix { font-weight: 600; color: var(--accent); font-size: 13px; }
+.lo-cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 18px; }
+.lo-title { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--mute); margin: 2px 0 3px; }
+.lo-row { display: flex; gap: 8px; align-items: baseline; line-height: 1.55; white-space: nowrap; }
+.lo-key { min-width: 22px; color: var(--accent); font-weight: 600; }
+.lo-label { overflow: hidden; text-overflow: ellipsis; }
+
+/* ------------------------------------------------------------------ chat: title bar, menu, composer, messages */
+.chat-head { position: relative; display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+.chat-title-btn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 6px; border-radius: 5px; }
+.chat-title-btn:hover { background: var(--panel2); }
+.chat-title-btn .chev { color: var(--mute); }
+.chat-rename { flex: 1; min-width: 0; font-weight: 600; }
+.dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--line); }
+.dot.live { background: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
+.dot.warn { background: var(--cmt); }
+.chat-menu { position: absolute; top: 32px; left: 0; right: 0; z-index: 12; display: flex; flex-direction: column; max-height: 60vh; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 12px 28px var(--shadow); overflow: hidden; }
+.chat-menu-filter { margin: 8px; font-size: 12px; }
+.chat-menu-list { overflow: auto; padding: 0 4px 4px; }
+.chat-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border-radius: 5px; }
+.chat-menu-item:hover, .chat-menu-item.sel { background: var(--accent-soft); }
+.chat-menu-item.cur .chat-title { font-weight: 600; }
+.chat-menu-item .chat-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-menu-item .chat-age { font-size: 11px; }
+.chat-menu-item.rename { border-top: 1px solid var(--line); border-radius: 0; color: var(--mute); padding: 8px 12px; }
+.chat-menu-empty { padding: 8px 12px; }
+.chat-banner { font-size: 12px; padding: 5px 10px; border-radius: 5px; background: var(--cmt-soft); color: var(--cmt); }
+.chat-empty { padding: 14px 4px; line-height: 1.5; }
+.composer { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden; }
+.composer:focus-within { border-color: var(--accent); }
+.composer-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px 6px; border-top: 1px solid var(--line); background: var(--panel2); }
+.chip-select { font: inherit; font-size: 11.5px; padding: 1px 2px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--mute); min-width: 0; max-width: 96px; }
+.chip-select:hover { border-color: var(--line); color: var(--ink); }
+.chip { font-size: 11.5px; padding: 2px 7px; border-radius: 10px; border: 1px solid var(--line); color: var(--mute); white-space: nowrap; }
+.chip.accept.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-soft); }
+.chip.icon { border-color: transparent; padding: 2px 4px; }
+.chip.icon:hover { border-color: var(--line); }
+.composer-working { font-size: 11.5px; animation: pulse 1.6s ease-in-out infinite; }
+.usage-meter { font: 11px "IBM Plex Mono", monospace; cursor: default; }
+.btn.send { min-width: 52px; text-align: center; }
+.btn.send.stop { color: var(--err); }
+.msg-agent { white-space: normal; line-height: 1.5; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p, .md ul, .md ol, .md blockquote, .md pre { margin: 0 0 8px; }
+.md ul, .md ol { padding-left: 20px; }
+.md h3, .md h4, .md h5, .md h6 { margin: 10px 0 6px; font-size: 13px; }
+.md code { font: 11.5px "IBM Plex Mono", monospace; background: var(--panel2); padding: 0 3px; border-radius: 3px; }
+.md pre.md-code { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; overflow: auto; white-space: pre; }
+.md pre.md-code code { background: none; padding: 0; }
+.md blockquote { border-left: 3px solid var(--line); padding-left: 8px; color: var(--mute); }
+.md a { color: var(--accent); }
+.md hr { border: 0; border-top: 1px solid var(--line); }
+.activity { font-size: 12px; color: var(--mute); }
+.activity-line { display: flex; align-items: center; gap: 6px; width: 100%; padding: 2px 0; color: var(--mute); }
+.activity-line:hover { color: var(--ink); }
+.activity .twisty { display: inline-block; width: 0; height: 0; border-left: 5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .1s; }
+.activity.open .twisty { transform: rotate(90deg); }
+.activity.error .activity-line { color: var(--cmt); }
+.activity .msg-tool { margin: 4px 0 4px 12px; }
+.turn-row { display: flex; align-items: center; gap: 8px; padding: 5px 8px; font-size: 12px; border-radius: 6px; border: 1px solid var(--line); border-left: 3px solid var(--mute); background: var(--panel); }
+.turn-row.merged { border-left-color: var(--accent); }
+.turn-row.conflict, .turn-row.unreviewed { border-left-color: var(--cmt); }
+.turn-row.reverted { opacity: .65; }
+.turn-row .turn-what { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--mute); }
+.turn-row .turn-what strong { color: var(--ink); }
+.turn-row .badge { padding: 0 6px; border-radius: 8px; background: var(--cmt); color: var(--bg); font-size: 11px; }
+.link.strong { font-weight: 600; }

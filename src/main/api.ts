@@ -259,6 +259,9 @@ export class Api {
   async runModel(rid: string, model?: string, effort?: string) {
     await this.req(`/agent/runs/${enc(rid)}/model`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model, effort }) });
   }
+  runTitle(rid: string, title: string) {
+    return this.post<AgentRun>(`/agent/runs/${enc(rid)}/title`, { title });
+  }
   runAccept(rid: string, mode: AcceptMode) {
     return this.post<AgentRun>(`/agent/runs/${enc(rid)}/accept`, { mode });
   }

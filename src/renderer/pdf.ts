@@ -918,6 +918,8 @@ export class PdfPane {
   // ------------------------------------------------------------------ keyboard
 
   private pending = "";
+  /** gt / gT in the PDF: the preview's next or previous tab. */
+  onTab?: (dir: 1 | -1) => void;
   private onKey(e: KeyboardEvent) {
     if (e.metaKey) {
       // ⌘[ and ⌘], as in a browser
@@ -935,6 +937,7 @@ export class PdfPane {
     const by = (dy: number) => s.scrollBy({ top: dy });
     let handled = true;
     if (this.pending === "g" && k === "g") s.scrollTop = 0;
+    else if (this.pending === "g" && (k === "t" || k === "T")) this.onTab?.(k === "t" ? 1 : -1);
     else if (k === "o" && e.ctrlKey) this.back();
     else if ((k === "i" || k === "Tab") && e.ctrlKey) this.forward();
     else if (k === "j" || k === "ArrowDown") by(step);

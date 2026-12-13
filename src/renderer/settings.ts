@@ -63,7 +63,7 @@ interface Updates {
   label: string;
   help: string;
 }
-type Setting = { section: string } & (Choice<ThemePref> | Choice<boolean> | Choice<Prefs["updateChannel"]> | Text | Updates);
+type Setting = { section: string } & (Choice<ThemePref> | Choice<boolean> | Choice<number> | Choice<Prefs["updateChannel"]> | Text | Updates);
 
 const SETTINGS: Setting[] = [
   {
@@ -98,6 +98,21 @@ const SETTINGS: Setting[] = [
     options: [
       { value: true, label: "On" },
       { value: false, label: "Off" },
+    ],
+  },
+  {
+    section: "Editor",
+    kind: "choice",
+    key: "leaderDelay",
+    label: "Key overlay",
+    help: "Press ␣ and wait: a panel lists every key that can follow, for the pane you are in. Type the keys quickly and it never shows.",
+    options: [
+      { value: 300, label: "0.3 s" },
+      { value: 600, label: "0.6 s" },
+      { value: 1000, label: "1 s" },
+      { value: 1500, label: "1.5 s" },
+      { value: 2000, label: "2 s" },
+      { value: 0, label: "Never" },
     ],
   },
   {
