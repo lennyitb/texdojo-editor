@@ -4,7 +4,7 @@
 import type { Bridge, DocEvent, DocumentInfo, OpenedDocument, Prefs, Session, StreamEvent, ThemePref, UpdateState, Version, Volume } from "../shared/types.js";
 import { byEx, byLeader, COMMANDS, keysOf, type Pane } from "../shared/commands.js";
 import { SourceEditor } from "./editor.js";
-import { firstConflict, merge3 } from "../shared/merge.js";
+import { conflictAt, firstConflict, MARK_OURS, MARK_SEP, MARK_THEIRS, merge3, pickSide } from "../shared/merge.js";
 import type { VimEngine } from "../vim/engine.js";
 import { parseLog, relPath, type Diagnostic } from "./log.js";
 import { PdfPane, renderForPrint } from "./pdf.js";
@@ -83,6 +83,10 @@ const S = {
   /** The pull in flight (pulls run one at a time) and the save in flight. */
   pulling: Promise.resolve() as Promise<void>,
   saving: Promise.resolve() as Promise<unknown>,
+  /** What the last save did, for the status line. */
+  saveState: "saved" as "saved" | "saving" | "failed",
+  /** :set noautosave for one document, by id. */
+  autosaveOff: new Set<string>(),
 };
 
 /** One register set shared by every file's engine. */
@@ -217,6 +221,7 @@ async function boot() {
     doc: () => S.doc,
     message: (t, k) => message(t, k),
     pull: () => pull(),
+    flush: () => flushAutosave(),
     showTurnPdf: (rev, banner) => showTurnPdf(rev, banner),
     showDiff: (title, diff) => {
       S.review = { session: null, title, diff };
@@ -224,12 +229,21 @@ async function boot() {
     },
     review: (s) => reviewSession(s),
     focusSource: () => setFocus("source"),
-    render: () => renderAgent(),
+    render: () => {
+      renderAgent();
+      renderTabs();
+    },
   });
   chatBox = new ChatBox(
     $("agent-input"),
     {
-      send: (t) => chats.send(withSelection(t, editorSelection())).catch((err) => message(`Claude: ${err.message}`, "error")),
+      // Claude starts from what is on screen: unsaved edits go to the server first
+      send: (t) => {
+        const text = withSelection(t, editorSelection());
+        return flushAutosave()
+          .then(() => chats.send(text))
+          .catch((err) => message(`Claude: ${err.message}`, "error"));
+      },
       leave: () => setFocus("source"),
       interrupt: () => {
         if (!chats.live()) return false;
@@ -339,6 +353,7 @@ function showLogin(err?: string) {
 // ------------------------------------------------------------------ documents
 
 async function openDocument(id: string) {
+  if (S.doc && S.doc.id !== id) await flushAutosave();
   if (dirtyFiles().length && S.doc && S.doc.id !== id && !confirm("Unsaved changes in this document will be lost. Open anyway?")) return;
   message("Opening…");
   const o = await td.open(id);
@@ -491,6 +506,10 @@ function loadOpened(o: OpenedDocument, fresh: boolean) {
 
 async function openFile(path: string, cursor?: { line: number; ch: number }) {
   path = relPath(path);
+  if (S.current && S.current.path !== path) {
+    void flushAutosave();
+    if (chats?.touchedFiles().has(path)) message(`Claude is editing ${path} in a running turn: if you both change the same lines, Claude resolves it after the turn, keeping your text`);
+  }
   let f = S.files.get(path);
   if (!f) {
     const text = S.texts[path];
@@ -526,10 +545,20 @@ function editorCallbacks(file: () => OpenFile) {
   return {
     exCommand: (cmd: string, args: string, bang: boolean) => exCommand(cmd, args, bang),
     message: (t: string, k: "info" | "error") => message(t, k),
-    onState: () => renderStatus(),
+    onState: () => {
+      renderStatus();
+      // leaving insert mode shortens the wait to the pause delay
+      const mode = file()?.editor.vim.mode;
+      if (mode !== lastMode) {
+        lastMode = mode;
+        if (S.current === file()) scheduleAutosave();
+      }
+    },
     onChange: () => {
       renderDirty();
+      scheduleAutosave();
     },
+    option: (name: string, on: boolean) => setOption(name, on),
     onCursor: () => {
       if (S.current === file()) {
         renderStatus();
@@ -568,35 +597,45 @@ function hasUnsaved() {
 
 // ------------------------------------------------------------------ save & build
 
-function save(): Promise<boolean> {
-  const p = saveNow();
+/**
+ * Saves edited files to the server as one commit. Saves run one at a time. A manual save
+ * (`:w`, ⌘Q) refuses while any file has conflict markers; an autosave skips those files and
+ * saves the rest, quietly, folding into the server's rolling autosave commit.
+ */
+function save(auto = false): Promise<boolean> {
+  const p = S.saving.then(() => saveNow(auto), () => saveNow(auto));
   S.saving = p.catch(() => {});
   return p;
 }
 
-async function saveNow(): Promise<boolean> {
+async function saveNow(auto: boolean): Promise<boolean> {
   if (!S.doc) return false;
   await S.pulling;
+  const doc = S.doc;
   const dirty = dirtyFiles();
   const marked = dirty.filter((f) => firstConflict(f.editor.text) >= 0);
-  if (marked.length) {
+  if (marked.length && !auto) {
     const f = marked[0];
     openFile(f.path);
     f.editor.goto(firstConflict(f.editor.text), 0, true);
     message(`${marked.map((f) => f.path).join(", ")} still ha${marked.length > 1 ? "ve" : "s"} conflict markers from a reload: keep the lines you want, delete the markers, then save`, "error");
     return false;
   }
+  const ready = dirty.filter((f) => !marked.includes(f));
   const cdirty = comments.dirty;
-  if (!dirty.length && !cdirty) return true;
+  if (!ready.length && !cdirty) return !marked.length;
   const files: Record<string, string> = {};
-  for (const f of dirty) files[f.path] = f.editor.text;
+  for (const f of ready) files[f.path] = f.editor.text;
   const cjson = cdirty ? comments.serialize() : null;
   if (cjson !== null) files[COMMENTS_PATH] = cjson;
-  const names = [...dirty.map((f) => f.path), ...(cdirty ? ["comments"] : [])];
+  const names = [...ready.map((f) => f.path), ...(cdirty ? ["comments"] : [])];
+  S.saveState = "saving";
+  renderDirty();
   try {
-    message("Saving…");
-    const r = await td.save(S.doc.id, files, [], `Edit ${names.join(", ")}`);
-    for (const f of dirty) {
+    if (!auto) message("Saving…");
+    const r = await td.save(doc.id, files, [], `Edit ${names.join(", ")}`, { autosave: auto });
+    if (S.doc?.id !== doc.id) return true;
+    for (const f of ready) {
       f.saved = files[f.path];
       S.texts[f.path] = files[f.path];
     }
@@ -605,19 +644,88 @@ async function saveNow(): Promise<boolean> {
       S.texts[COMMENTS_PATH] = cjson;
     }
     S.commit = r.commit;
-    message(r.committed ? `Saved ${names.length} file${names.length > 1 ? "s" : ""} as ${r.commit.slice(0, 7)}` : "Nothing to save");
-    loadHistory();
+    S.saveState = "saved";
+    autosaveRetry = 0;
+    if (!auto) message(r.committed ? `Saved ${names.length} file${names.length > 1 ? "s" : ""} as ${r.commit.slice(0, 7)}` : "Nothing to save");
+    // the server merged this save with newer changes: bring them into the editor
+    if (r.merged) await pull(false, true);
+    if (!auto || (S.drawerOpen && S.drawerTab === "history")) loadHistory();
     render();
-    return true;
+    return !marked.length;
   } catch (e) {
     const msg = String((e as Error).message ?? e);
-    if (/409|head|base|pull/i.test(msg)) {
-      message("The server has newer changes: reloading them into your edits, then save again", "error");
-      pull();
+    S.saveState = "failed";
+    if (/409|head|base|pull|clash/i.test(msg)) {
+      if (!auto) message("The server has newer changes that clash with your edits: reloading them into your edits", "error");
+      S.saveState = "saved";
+      await pull(false, true);
+    } else {
+      if (!auto) message(`Save failed: ${msg}`, "error");
+      else retryAutosave();
     }
-    else message(`Save failed: ${msg}`, "error");
+    renderDirty();
     return false;
   }
+}
+
+// ------------------------------------------------------------------ autosave
+//
+// Edits reach the server a second or two after each pause, so Claude, MCP edits and builds
+// always start from what is on screen. Also at once when focus leaves the text, on a file or
+// document switch, when the window loses focus, and before a chat message or a build.
+
+const AUTOSAVE_PAUSE_MS = 1000;
+const AUTOSAVE_TYPING_MS = 2000;
+const AUTOSAVE_CAP_MS = 15_000;
+let autosaveTimer: ReturnType<typeof setTimeout> | undefined;
+let autosaveSince = 0;
+let autosaveRetry = 0;
+let lastMode: string | undefined;
+
+function autosaveOn(): boolean {
+  return !!S.doc && S.prefs?.autosave !== false && !S.autosaveOff.has(S.doc.id);
+}
+
+/** Restarts the wait after an edit: shorter in normal mode, capped while typing nonstop. */
+function scheduleAutosave() {
+  clearTimeout(autosaveTimer);
+  if (!autosaveOn() || !hasUnsaved()) {
+    autosaveSince = 0;
+    return;
+  }
+  const now = Date.now();
+  if (!autosaveSince) autosaveSince = now;
+  const v = S.current?.editor.vim;
+  const typing = v?.mode === "insert" || v?.mode === "replace";
+  const wait = Math.max(0, Math.min(typing ? AUTOSAVE_TYPING_MS : AUTOSAVE_PAUSE_MS, autosaveSince + AUTOSAVE_CAP_MS - now));
+  autosaveTimer = setTimeout(() => void flushAutosave(), wait);
+}
+
+/** Saves now if autosave is on and anything is unsaved; resolves once no save is in flight. */
+function flushAutosave(): Promise<boolean> {
+  clearTimeout(autosaveTimer);
+  autosaveSince = 0;
+  if (!autosaveOn() || !hasUnsaved()) return S.saving.then(() => true);
+  return save(true);
+}
+
+/** An autosave that failed (offline, server down): try again later, backing off to a minute. */
+function retryAutosave() {
+  autosaveRetry = Math.min(autosaveRetry + 1, 6);
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(() => void flushAutosave(), Math.min(60_000, 2000 * 2 ** (autosaveRetry - 1)));
+}
+
+/** `:set autosave` / `:set noautosave` for this document. */
+function setOption(name: string, on: boolean): boolean {
+  if (name !== "autosave") return false;
+  if (!S.doc) return true;
+  if (on) S.autosaveOff.delete(S.doc.id);
+  else S.autosaveOff.add(S.doc.id);
+  message(on ? "Autosave on" : `Autosave off for ${S.doc.title}: :w saves`);
+  if (on) scheduleAutosave();
+  renderDirty();
+  return true;
 }
 
 let streamSeq = 0;
@@ -705,9 +813,10 @@ function applyDiagnostics() {
  * Fetches the server's head into the open files and reloads the PDF. Unsaved edits are merged
  * with the server's changes; where both changed the same lines, both versions stay between
  * conflict markers. Pulls run one at a time. `auto` is a pull the change feed asked for: quiet
- * when nothing changed for the open files.
+ * when nothing changed for the open files. `quiet` is a pull after a save the server merged or
+ * refused: it says nothing unless edits clash.
  */
-function pull(auto = false): Promise<void> {
+function pull(auto = false, quiet = false): Promise<void> {
   const run = async () => {
     if (!S.doc) return;
     if (auto && !S.remoteHead) return;
@@ -717,7 +826,7 @@ function pull(auto = false): Promise<void> {
     try {
       o = await td.pull(id);
     } catch (e) {
-      if (!auto) message(`Reload failed: ${(e as Error).message}`, "error");
+      if (!auto && !quiet) message(`Reload failed: ${(e as Error).message}`, "error");
       return;
     }
     if (S.doc?.id !== id) return;
@@ -733,6 +842,8 @@ function pull(auto = false): Promise<void> {
         const line = firstConflict(f.editor.text);
         if (line >= 0) f.editor.goto(line, 0, true);
       }
+    } else if (quiet) {
+      /* nothing to say */
     } else if (!auto) message(o.commit === was ? `Up to date at ${short}` : `Reloaded ${short}${dirtyFiles().length ? "; your unsaved edits are merged in" : ""}`);
     else if (o.commit !== was) message(`${who()} changed the document: reloaded ${short}${dirtyFiles().length ? ", your unsaved edits merged in" : ""}`);
     S.remoteEditor = null;
@@ -741,6 +852,37 @@ function pull(auto = false): Promise<void> {
   const next = S.pulling.then(run, run);
   S.pulling = next.catch(() => {});
   return next;
+}
+
+/** Keeps one side (or both) of the reload conflict under the cursor, or the next one. */
+function pickConflict(side: "ours" | "theirs" | "both") {
+  const f = S.current;
+  if (!f) return;
+  const line = f.editor.vim.cursor.line;
+  const b = conflictAt(f.editor.text, line);
+  if (!b) return message("No conflict markers here or below");
+  const before = f.editor.text;
+  f.editor.replaceAll(pickSide(before, b, side));
+  f.editor.goto(b.start, 0, true);
+  const left = firstConflict(f.editor.text);
+  message(left >= 0 ? `Kept ${side === "both" ? "both sides" : side === "ours" ? "your edits" : "the server's version"}; more conflicts below (:Ours, :Theirs, :Both)` : "Conflict resolved: autosave picks it up");
+  renderDirty();
+  scheduleAutosave();
+}
+
+/** Hands this file's reload conflicts to Claude in the chat on screen, your text winning ties. */
+async function resolveWithClaude() {
+  const f = S.current;
+  if (!f) return;
+  if (firstConflict(f.editor.text) < 0) return message(`${f.path} has no conflict markers`);
+  const marks = [MARK_OURS, MARK_SEP, MARK_THEIRS].map((m) => `\`${m}\``).join(", ");
+  const prompt = `My copy of ${f.path} has conflict markers from a reload (${marks}): my unsaved edits clashed with newer changes on the server. Here is the file as I have it, markers included:\n\n\`\`\`latex\n${f.editor.text}\n\`\`\`\n\nWrite ${f.path} with every clash resolved: keep both where they fit together, and my edits where they contradict. Change nothing outside the clashes, then build.`;
+  if (!(S.agentOpen && S.sideTab === "claude")) toggleSidebar("claude", true);
+  // the file on the server is the version without my edits; the chat brings them in
+  f.editor.replaceAll(f.saved);
+  renderDirty();
+  message(`Sent ${f.path}'s conflicts to Claude: its edit reloads here when the turn ends (u brings your marked copy back)`);
+  await chats.send(prompt).catch((err) => message(`Claude: ${err.message}`, "error"));
 }
 
 /** Who moved main, as the change feed said. */
@@ -790,6 +932,12 @@ const RUN: Record<string, (args: string, from: { visual?: boolean }) => void> = 
   comments: () => sidebarKey("comments"),
   sidebar: () => toggleSidebar(S.sideTab, !S.agentOpen),
   "save-build": () => saveAndBuild(),
+  "review-resolution": () => void chats.reviewResolution(),
+  "undo-resolution": () => void chats.undoResolution(),
+  "resolve-with-claude": () => void resolveWithClaude(),
+  "conflict-ours": () => pickConflict("ours"),
+  "conflict-theirs": () => pickConflict("theirs"),
+  "conflict-both": () => pickConflict("both"),
   build: () => build(),
   pull: () => pull(),
   edit: (args) => (args.trim() ? openFile(args.trim()) : pull()),
@@ -1520,7 +1668,8 @@ function afterCommentChange(t?: Thread) {
   markComments();
   renderComments();
   renderDirty();
-  if (t) message(`Comment on ${t.file}:${t.from}${t.to > t.from ? "–" + t.to : ""} · :w saves it with the document`);
+  scheduleAutosave();
+  if (t) message(`Comment on ${t.file}:${t.from}${t.to > t.from ? "–" + t.to : ""} ${autosaveOn() ? "" : " · :w saves it with the document"}`);
 }
 
 /** Line decorations for the current file, and the active thread under the cursor. */
@@ -1811,6 +1960,7 @@ async function sessionAction(s: Session, what: "merge" | "end" | "discard") {
 // ------------------------------------------------------------------ focus, theme, rendering
 
 function setFocus(p: typeof S.focus, move = true) {
+  if (p !== "source") void flushAutosave();
   S.focus = p;
   $("source-pane").classList.toggle("focused", p === "source");
   $("pdf-pane").classList.toggle("focused", p === "pdf");
@@ -1897,10 +2047,18 @@ function render() {
 function renderTabs() {
   const tabs = $("file-tabs");
   const list = [...S.files.keys()];
+  // files a running Claude turn is writing to: edits to the same lines will have to be resolved
+  const touched = chats?.touchedFiles() ?? new Set<string>();
   tabs.replaceChildren(
     ...list.map((p) => {
       const f = S.files.get(p)!;
-      return h("button", { class: "file-tab" + (f === S.current ? " active" : ""), onclick: () => (f === S.current ? showOutline() : openFile(p)), draggable: "true", title: "Drag out to save a copy", ondragstart: (e: DragEvent) => (e.preventDefault(), dragOut(p)) }, p, f.editor.text !== f.saved ? h("span", { class: "mod", text: " ●" }) : null);
+      return h(
+        "button",
+        { class: "file-tab" + (f === S.current ? " active" : ""), onclick: () => (f === S.current ? showOutline() : openFile(p)), draggable: "true", title: touched.has(p) ? "Claude is editing this file in a running turn" : "Drag out to save a copy", ondragstart: (e: DragEvent) => (e.preventDefault(), dragOut(p)) },
+        p,
+        touched.has(p) ? h("span", { class: "claude-editing", text: " ✎" }) : null,
+        f.editor.text !== f.saved ? h("span", { class: "mod", text: " ●" }) : null,
+      );
     }),
   );
 }
@@ -1914,8 +2072,19 @@ function renderDirty() {
   }
   const cd = comments.dirty;
   const d = $("dirty");
-  d.hidden = !n && !cd;
-  d.textContent = n || cd ? `${n ? `${n} edited` : "comments edited"} · :w saves and builds` : "";
+  const edited = n ? `${n} edited` : "comments edited";
+  let text = "";
+  if (!autosaveOn()) text = n || cd ? `${edited} · :w saves and builds` : "";
+  else if (S.saveState === "saving") text = "Saving…";
+  else if (S.saveState === "failed" && (n || cd)) text = `${edited} · not saved yet, retrying`;
+  else {
+    const marked = dirtyFiles().filter((f) => firstConflict(f.editor.text) >= 0).length;
+    // other edits are a second from saving: only files held back by markers are news
+    text = marked ? `${marked} not saved: conflict markers` : "";
+  }
+  d.hidden = !text;
+  d.textContent = text;
+  d.classList.toggle("error", S.saveState === "failed" || text.includes("markers"));
 }
 
 function buildSummary() {
@@ -2124,6 +2293,7 @@ function wireUi() {
     () => [...dirtyFiles().map((f) => f.path), ...(comments.dirty ? ["comments"] : [])],
     () => save(),
   );
+  window.addEventListener("blur", () => void flushAutosave());
   window.addEventListener("beforeunload", (e) => {
     if (hasUnsaved()) e.returnValue = "unsaved";
   });

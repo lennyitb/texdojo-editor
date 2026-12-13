@@ -623,7 +623,10 @@ function setOptions(e: VimEngine, args: string) {
     const m = /^(no)?([a-z]+)(!)?(?:([+-^]?=)(.*))?$/.exec(part);
     if (!m) continue;
     const key = names[m[2]];
-    if (!key) continue;
+    if (!key) {
+      if (!m[4]) e.host.option?.(m[2], !m[1]);
+      continue;
+    }
     const opts = e.opts as unknown as Record<string, unknown>;
     if (m[4]) {
       const cur = opts[key];
