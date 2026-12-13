@@ -10,6 +10,11 @@ files:
   - dist/**/*
   - "!dist/**/*.map"
   - package.json
+# Ship only Electron's English UI strings. Electron carries ~220 locale.pak files, and
+# electron-builder signs each one separately (three times, through the framework's
+# symlinks), with a round trip to Apple's timestamp server each: about 2 minutes of every
+# release. With English only, signing takes seconds.
+electronLanguages: [en]
 mac:
   # The .dmg is for installing by hand; the .zip is what auto updates download.
   target:
