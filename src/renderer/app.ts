@@ -11,6 +11,7 @@ import { PdfPane, renderForPrint, type SnippetAction } from "./pdf.js";
 import { newSnippet, parseSnippets, snippetAtLine, snippetBody } from "../shared/snippets.js";
 import { boardName, boardPath, deleteSnippet, duplicateSnippet, findSnippet, freeTitle, isBoardPath, keepOnly } from "../shared/boards.js";
 import { pdfFileName } from "../shared/names.js";
+import { boardsIn, foldHistory } from "../shared/history.js";
 import { Home } from "./home.js";
 import { SettingsView, updateLine } from "./settings.js";
 import { SearchTab } from "./search.js";
@@ -19,6 +20,7 @@ import { EX_NAMES } from "../vim/ex.js";
 import { Comments, COMMENTS_PATH, type Thread } from "./comments.js";
 import { ChatPanel, selectionLabel, withSelection, type EditorSelection } from "./chat.js";
 import { ChatBox } from "./chatbox.js";
+import { LeaderOverlay } from "./leader.js";
 import type { ChangeSet, Text } from "@codemirror/state";
 
 declare global {
@@ -66,7 +68,13 @@ const S = {
   buildState: "none" as "none" | "running" | "ok" | "failed",
   builtAt: 0,
   focus: "source" as "source" | "pdf" | "agent",
-  drawerTab: "problems" as "problems" | "log" | "history" | "review",
+  drawerTab: "problems" as "problems" | "history" | "review",
+  /** The preview pane's tab: the PDF (the document's, a board's or a chat turn's) or the build log. */
+  previewTab: "pdf" as "pdf" | "log" | "figure",
+  /** A chat turn's PDF, open as a preview tab until closed. */
+  turnTab: null as { rev: string; label: string } | null,
+  /** Edit in place: the figure being edited in the document, previewed alone from its live board. */
+  live: null as { file: string; board: string; what: string } | null,
   drawerOpen: false,
   message: "",
   messageKind: "info" as "info" | "error",
@@ -102,6 +110,7 @@ let home: Home;
 let settings: SettingsView;
 let search: SearchTab;
 let outline: OutlinePanel;
+let leader: LeaderOverlay;
 const comments = new Comments();
 let me = "Lenny";
 let update: UpdateState = { phase: "idle", current: "" };
@@ -112,6 +121,8 @@ let updateToken = false;
 async function boot() {
   S.prefs = await td.getPrefs();
   applyTheme();
+  leader = new LeaderOverlay(document.getElementById("app")!);
+  leader.delay = S.prefs.leaderDelay ?? 1000;
   // Match system: the main process sets themeSource, so this fires when macOS switches
   systemDark.addEventListener("change", () => applyTheme());
   settings = new SettingsView(document.getElementById("app")!, {
@@ -119,6 +130,7 @@ async function boot() {
     set: async (p) => {
       S.prefs = await td.setPrefs(p);
       if (p.theme) applyTheme();
+      if (p.leaderDelay !== undefined) leader.delay = p.leaderDelay;
       if (p.labelKeys) for (const v of [chatBox.vim, ...[...S.files.values()].map((f) => f.editor.vim)]) v.labelKeys = p.labelKeys;
       if (p.latch !== undefined && pdf.latched !== p.latch) {
         pdf.latched = p.latch;
@@ -163,6 +175,7 @@ async function boot() {
     onSnippetAction,
   });
   pdf.latched = S.prefs.latch;
+  pdf.onTab = (d) => stepTab(d);
   home = new Home(document.getElementById("app")!, {
     td,
     open: (id) => openDocument(id).catch((e) => message(`Open failed: ${e.message}`, "error")),
@@ -213,6 +226,7 @@ async function boot() {
     volumes: () => S.volumes,
     attachVolume: () => attachVolume(),
     ejectVolume: (name) => ejectVolume(name),
+    addFiles: () => addFilesDialog(),
   });
   td.onDocEvent(onDocEvent);
   td.onVolumes((doc, vols) => {
@@ -232,6 +246,12 @@ async function boot() {
       openDrawer("review");
     },
     review: (s) => reviewSession(s),
+    sendBox: () => {
+      chatBox.submit();
+      chatBox.focus();
+    },
+    attach: () => void attachVolume(),
+    focusBox: () => setFocus("agent"),
     focusSource: () => setFocus("source"),
     render: () => {
       renderAgent();
@@ -368,6 +388,9 @@ async function openDocument(id: string) {
   S.review = null;
   S.session = null;
   S.turnPdf = null;
+  S.turnTab = null;
+  S.live = null;
+  S.previewTab = "pdf";
   pdf.clear();
   loadOpened(o, true);
   td.watch(o.doc.id);
@@ -1039,7 +1062,7 @@ async function buildBoardNow() {
   streams.set(id, (ev) => {
     if (ev.type === "log") {
       S.log += ev.text;
-      if (S.drawerOpen && S.drawerTab === "log") renderLogLive();
+      if (S.previewTab === "log") renderLogLive();
     } else if (ev.type === "done") exit = ev.exit_code;
     else if (ev.type === "error") err = ev.message;
   });
@@ -1166,6 +1189,7 @@ async function saveNow(auto: boolean): Promise<boolean> {
     if (!auto) message(r.committed ? `Saved ${names.length} file${names.length > 1 ? "s" : ""} as ${r.commit.slice(0, 7)}` : "Nothing to save");
     // the server merged this save with newer changes: bring them into the editor
     if (r.merged) await pull(false, true);
+    if (S.live && r.committed) void buildLive();
     if (!auto || (S.drawerOpen && S.drawerTab === "history")) loadHistory();
     render();
     return !marked.length;
@@ -1269,7 +1293,7 @@ async function build() {
   streams.set(id, (ev) => {
     if (ev.type === "log") {
       S.log += ev.text;
-      if (S.drawerOpen && S.drawerTab === "log") renderLogLive();
+      if (S.previewTab === "log") renderLogLive();
     } else if (ev.type === "done") exit = ev.exit_code;
     else if (ev.type === "error") err = ev.message;
   });
@@ -1308,6 +1332,11 @@ function snapshotSources(): Record<string, string> {
 async function refreshOutputs(sources = snapshotSources()) {
   if (!S.doc) return;
   try {
+    if (S.previewTab === "figure" && S.live && !inBoard()) {
+      await loadLiveOutputs();
+      render();
+      return;
+    }
     const view = inBoard() ? `board:${boardName(S.current!.path)}` : "doc";
     if (view !== shownView) leaveView();
     if (inBoard()) {
@@ -1493,7 +1522,7 @@ const RUN: Record<string, (args: string, from: { visual?: boolean; bang?: boolea
   "pdf-back": () => pdf.back(),
   "pdf-forward": () => pdf.forward(),
   latch: () => toggleLatch(),
-  log: () => toggleDrawer("log"),
+  log: () => toggleLog(),
   history: () => toggleDrawer("history"),
   problems: () => toggleDrawer("problems"),
   "next-problem": () => nextProblem(1),
@@ -1504,7 +1533,7 @@ const RUN: Record<string, (args: string, from: { visual?: boolean; bang?: boolea
   "palette-commands": () => openPalette(">"),
   "palette-outline": () => (S.doc ? openPalette("@") : message("Open a document first")),
   "palette-ex": () => startEx(),
-  outline: () => showOutline(),
+  outline: (a) => showOutline(a),
   find: () => {
     if (S.current && !home.visible) search.show(S.current.editor, true);
   },
@@ -1548,7 +1577,19 @@ const RUN: Record<string, (args: string, from: { visual?: boolean; bang?: boolea
   print: () => void printPdf(),
   "export-zip": () => exportDoc("zip"),
   "export-folder": () => exportDoc("folder"),
-  "quit-hint": () => message("Close the window with ⌘W, or quit with ⌘Q"),
+  chats: () => {
+    if (!(S.agentOpen && S.sideTab === "claude")) toggleSidebar("claude", true);
+    chats.toggleMenu(true);
+  },
+  "rename-chat": (a) => {
+    if (!(S.agentOpen && S.sideTab === "claude")) toggleSidebar("claude", true);
+    if (a.trim()) void chats.rename(a);
+    else chats.startRename();
+  },
+  "edit-in-place": () => void editInPlace(),
+  "close-tab": (_a, o) => void closeTab(S.current?.path ?? "", !!o.bang),
+  "next-tab": (a) => stepTab(1, /^\d+$/.test(a.trim()) ? +a.trim() : undefined),
+  "prev-tab": () => stepTab(-1),
   theme: (args) => {
     const t = args.trim().toLowerCase();
     if (!t) return void toggleTheme();
@@ -1709,6 +1750,11 @@ function installLeaderKeys(f: OpenFile) {
   act("<C-w>l", () => setFocus("pdf"));
   act("<C-w><C-l>", () => setFocus("pdf"));
   act("<C-w>w", () => setFocus("pdf"));
+  e.defineAction("gt", (_e, c) => stepTab(1, c.hasCount ? c.count : undefined));
+  // as in vim: {count}gt goes to tab count, {count}gT goes back count tabs
+  e.defineAction("gT", (_e, c) => {
+    for (let i = 0; i < (c.hasCount ? c.count : 1); i++) stepTab(-1);
+  });
 }
 
 async function forwardSync() {
@@ -2029,10 +2075,12 @@ function showFiles() {
   openPalette("");
 }
 
-function showOutline() {
+/** ␣o: the Files and Outline panel (on the tab last used), or :Outline files|outline. Pressed again, closes it. */
+function showOutline(tab?: string) {
   if (!S.doc) return;
-  if (outline.open) return closeOutline();
-  outline.show();
+  const t = tab?.trim().toLowerCase().startsWith("f") ? "files" : tab?.trim() ? "outline" : undefined;
+  if (outline.open && (!t || t === outline.tab)) return closeOutline();
+  outline.show(t);
 }
 
 function closeOutline() {
@@ -2058,6 +2106,8 @@ function toggleDrawer(tab: typeof S.drawerTab) {
 }
 
 let history: Version[] = [];
+/** Folded runs of board edits opened in the history list, by their newest commit. */
+const openHistoryFolds = new Set<string>();
 async function loadHistory() {
   if (!S.doc) return;
   try {
@@ -2076,13 +2126,10 @@ function renderDrawer() {
   const warns = S.diagnostics.length - errs;
   $("problem-count").textContent = S.diagnostics.length ? `${errs ? errs + "E " : ""}${warns ? warns + "W" : ""}` : "";
   $("review-tab").hidden = !S.review;
-  $("drawer-hint").textContent = S.drawerOpen ? "␣l log · ␣q problems · ␣h history" : buildSummary();
+  $("drawer-hint").textContent = buildSummary();
   if (!S.drawerOpen) return;
   const body = $("drawer-body");
-  if (S.drawerTab === "log") {
-    body.replaceChildren(h("pre", { class: "log", id: "log-pre" }));
-    renderLogLive();
-  } else if (S.drawerTab === "problems") {
+  if (S.drawerTab === "problems") {
     if (!S.diagnostics.length) body.replaceChildren(h("div", { class: "muted", text: S.log ? "No errors or warnings in the last log." : "No build log yet." }));
     else
       body.replaceChildren(
@@ -2097,19 +2144,51 @@ function renderDrawer() {
         ),
       );
   } else if (S.drawerTab === "history") {
-    body.replaceChildren(
-      ...history.map((v) =>
+    const row = (v: Version, cls = "") =>
+      h(
+        "div",
+        { class: "hist" + cls },
+        h("span", { class: "sha", text: v.commit.slice(0, 7) }),
+        h("span", { text: v.agent ? `${v.author} · ${v.agent}` : v.author, style: v.agent ? "color:var(--cmt)" : undefined }),
+        h("span", { text: v.message }),
+        h("span", { class: "muted", text: ago(v.time) }),
+        h("span", { class: "tag", text: v.tags.map((t) => "tag: " + t).join(" ") }),
+      );
+    const rows: HTMLElement[] = [];
+    for (const r of foldHistory(history)) {
+      if (r.kind === "commit") {
+        rows.push(row(r.v, r.v.boards_only ? " board" : ""));
+        continue;
+      }
+      // a run of snippet board edits: one row, unfolding to its commits
+      const key = r.list[0].commit;
+      const open = openHistoryFolds.has(key);
+      const names = boardsIn(r.list);
+      const first = r.list[r.list.length - 1];
+      const last = r.list[0];
+      rows.push(
         h(
-          "div",
-          { class: "hist" },
-          h("span", { class: "sha", text: v.commit.slice(0, 7) }),
-          h("span", { text: v.agent ? `${v.author} · ${v.agent}` : v.author, style: v.agent ? "color:var(--cmt)" : undefined }),
-          h("span", { text: v.message }),
-          h("span", { class: "muted", text: ago(v.time) }),
-          h("span", { class: "tag", text: v.tags.map((t) => "tag: " + t).join(" ") }),
+          "button",
+          {
+            class: "hist fold" + (open ? " open" : ""),
+            "aria-expanded": String(open),
+            title: open ? "Fold these snippet board edits" : "Show each commit",
+            onclick: () => {
+              if (open) openHistoryFolds.delete(key);
+              else openHistoryFolds.add(key);
+              renderDrawer();
+            },
+          },
+          h("span", { class: "sha", text: `${r.list.length} commits` }),
+          h("span", { text: [...new Set(r.list.map((v) => (v.agent ? `${v.author} · ${v.agent}` : v.author)))].join(", ") }),
+          h("span", {}, h("span", { class: "twisty", "aria-hidden": "true" }), ` Snippet board edits${names.length ? `: ${names.join(", ")}` : ""}`),
+          h("span", { class: "muted", text: ago(first.time) === ago(last.time) ? ago(last.time) : `${ago(first.time)} – ${ago(last.time)}` }),
+          h("span"),
         ),
-      ),
-    );
+      );
+      if (open) rows.push(...r.list.map((v) => row(v, " board inner")));
+    }
+    body.replaceChildren(...rows);
   } else if (S.drawerTab === "review" && S.review) {
     body.replaceChildren(h("div", { class: "muted review-title", text: S.review.title }), diffView(S.review.diff));
   }
@@ -2117,7 +2196,7 @@ function renderDrawer() {
 
 function renderLogLive() {
   const pre = document.getElementById("log-pre");
-  if (!pre) return;
+  if (!pre || S.previewTab !== "log") return;
   const atBottom = pre.parentElement!.scrollTop + pre.parentElement!.clientHeight >= pre.parentElement!.scrollHeight - 30;
   pre.replaceChildren(
     ...S.log.split("\n").map((l) => {
@@ -2171,7 +2250,7 @@ function paneLeaderKey(e: KeyboardEvent): boolean {
   showPaneLeader(false);
   e.preventDefault();
   if (e.key === "Escape") return true;
-  const pane: Pane = S.focus === "pdf" ? "pdf" : S.focus === "agent" ? "agent" : "empty";
+  const pane = leaderPane();
   const c = byLeader(e.key, pane);
   if (c) runCommand(c.id);
   else {
@@ -2182,6 +2261,22 @@ function paneLeaderKey(e: KeyboardEvent): boolean {
 }
 function showPaneLeader(on: boolean) {
   $("showcmd").textContent = on ? "␣" : "";
+  updateLeaderOverlay();
+}
+
+/** The pane the ␣ keys of paneLeaderKey act in. */
+function leaderPane(): Pane {
+  return S.focus === "pdf" ? "pdf" : S.focus === "agent" ? "agent" : "empty";
+}
+
+/** Shows (after the delay), narrows or hides the ␣ overlay for the keys pending now. */
+function updateLeaderOverlay() {
+  if (!leader) return;
+  if (paneLeader) return leader.update("", leaderPane());
+  const v = S.focus === "agent" ? (chatBox?.editor.view.hasFocus ? chatBox.vim : null) : S.focus === "source" ? S.current?.editor.vim : null;
+  const sc = v && !v.cmdline ? v.showcmd : "";
+  if (!v || !sc.startsWith(" ")) return leader.update(null, "source");
+  leader.update(sc.slice(1), S.focus === "agent" ? "agent" : "source", v.mode.startsWith("visual"));
 }
 
 /** The right sidebar: Claude and Comments tabs. Pressing the open tab's key closes it. */
@@ -2447,7 +2542,8 @@ function renderAgent() {
   else if (chats.status === "no-credential")
     kids.push(h("div", { class: "notice", text: "The server has no Claude credential. Run `texdojo agent login` once, then Refresh." }));
   $("chat-head").replaceChildren(...(ready ? [chats.renderHead()] : []));
-  if (ready) kids.push(...(chats.current ? chats.renderChat(chats.current) : chats.renderList()));
+  $("chat-controls").replaceChildren(...(ready ? [chats.renderComposer()] : []));
+  if (ready) kids.push(...chats.renderChat(chats.current));
   // sessions other agents opened (over SSH or with their own token), which aren't chats
   if (!chats.current) {
     const mine = new Set(chats.chats.map((c) => c.session));
@@ -2475,26 +2571,267 @@ function renderAgent() {
   if (stick) body.scrollTop = body.scrollHeight;
   chatBox.disabled = !ready || !S.doc;
   chatBox.placeholder = !ready ? "Claude isn't available on this server" : chats.current ? (chats.live() ? "Message Claude (joins the current turn)" : "Continue this chat") : "Ask Claude for a change (starts a new chat)";
-  const c = chats.current;
-  $("agent-state").textContent = c ? `${chats.chatState(c).text} · ${c.accept === "auto" ? "accept edits" : "manual"}` : "";
 }
 
-/** A chat turn's PDF in the PDF pane, under a banner; null goes back to the document's PDF. */
-async function showTurnPdf(rev: string | null, banner?: string) {
+/**
+ * A chat turn's PDF in its own preview tab (it stays until closed); null goes back to the
+ * document's PDF tab.
+ */
+async function showTurnPdf(rev: string | null, label?: string) {
   if (!S.doc) return;
-  const b = $("pdf-banner");
+  S.previewTab = "pdf";
   if (!rev) {
-    S.turnPdf = null;
-    b.hidden = true;
-    await refreshOutputs();
+    if (S.turnPdf) {
+      S.turnPdf = null;
+      await refreshOutputs();
+    }
+    renderPreview();
     return;
   }
   const bytes = await td.pdfAt(S.doc.id, rev);
   if (!bytes) return message("That turn has no PDF (its build failed or was pruned)", "error");
   S.turnPdf = rev;
+  S.turnTab = { rev, label: label ?? `Version ${rev.slice(0, 7)}` };
   await pdf.load(bytes, null, snapshotSources());
-  b.replaceChildren(h("span", { text: banner ?? `Version ${rev.slice(0, 7)}` }), h("span", { class: "grow" }), h("button", { class: "btn small", onclick: () => showTurnPdf(null), text: "Back to main" }));
-  b.hidden = false;
+  renderPreview();
+}
+
+// ------------------------------------------------------------------ edit in place
+//
+// The figure component editor: the figure stays where it is in the document and is edited
+// there, while the preview's Figure tab shows just that figure, built from a board linked to
+// it that has no variants (only its Current tile). Each save rebuilds it in about a second on
+// the board lane, so the document's own 20 s build isn't needed to see a change.
+
+/** :EditInPlace: starts on the figure at the cursor, or stops. */
+async function editInPlace() {
+  if (S.live) return stopEditInPlace();
+  if (!S.doc) return;
+  const f = S.current;
+  if (inBoard()) return message("This is a board: :EditInPlace works on a figure in the document", "error");
+  if (!f || !f.path.endsWith(".tex")) return message("Put the cursor in a figure in a .tex file", "error");
+  if (isSnippets()) return message("Snippet documents preview each snippet already", "error");
+  const req: NewBoard = { file: f.path, line: f.editor.vim.cursor.line + 1, empty: true };
+  if (!(await save())) return;
+  try {
+    const plan = await td.newBoard(S.doc.id, req, true);
+    const l = plan.board.link;
+    if (!l) return message("No figure at the cursor", "error");
+    const what = l.label ?? `the ${l.env} at line ${l.line}`;
+    // a live board made for this figure before is used again
+    const have = (await loadBoards()).find((b) => b.name.endsWith("-live") && !b.snippets.length && b.link && b.link.file === l.file && (l.label ? b.link.label === l.label : b.link.line === l.line));
+    let name = have?.name;
+    if (!name) {
+      name = (await td.newBoard(S.doc.id, req)).board.name;
+      await pull(false, true);
+      await loadBoards();
+    }
+    S.live = { file: f.path, board: name, what };
+    S.previewTab = "figure";
+    renderPreview();
+    message(`Editing ${what} in place: each save rebuilds just this figure. :EditInPlace again (or × on the Figure tab) stops`);
+    await buildLive();
+  } catch (e) {
+    message(`Edit in place: ${(e as Error).message}`, "error");
+  }
+}
+
+function stopEditInPlace() {
+  if (!S.live) return;
+  const what = S.live.what;
+  S.live = null;
+  liveAgain = false;
+  if (S.previewTab === "figure") {
+    S.previewTab = "pdf";
+    void refreshOutputs();
+  }
+  renderPreview();
+  message(`Stopped editing ${what} in place`);
+}
+
+let liveBuilding = false;
+let liveAgain = false;
+/** Builds the live board (one at a time; a save during a build builds once more after it). */
+async function buildLive() {
+  const live = S.live;
+  if (!S.doc || !live) return;
+  if (liveBuilding) {
+    liveAgain = true;
+    return;
+  }
+  liveBuilding = true;
+  const id = `l${++streamSeq}`;
+  let exit: number | null = null;
+  let err: string | null = null;
+  let log = "";
+  streams.set(id, (ev) => {
+    if (ev.type === "log") log += ev.text;
+    else if (ev.type === "done") exit = ev.exit_code;
+    else if (ev.type === "error") err = ev.message;
+  });
+  const t0 = performance.now();
+  liveState = "building";
+  renderPreview();
+  try {
+    await td.buildBoard(S.doc.id, live.board, id);
+  } catch (e) {
+    err = (e as Error).message;
+  } finally {
+    streams.delete(id);
+    liveBuilding = false;
+  }
+  if (S.live !== live) return;
+  liveSecs = (performance.now() - t0) / 1000;
+  liveState = err || exit !== 0 ? "failed" : "ok";
+  if (err) message(`Figure build: ${err}`, "error");
+  else if (exit !== 0) {
+    S.log = log;
+    message(`The figure didn't build (${exit === null ? "time limit" : `exit ${exit}`}): the Build log tab has why`, "error");
+  }
+  if (S.previewTab === "figure") await loadLiveOutputs();
+  renderPreview();
+  if (liveAgain) {
+    liveAgain = false;
+    void buildLive();
+  }
+}
+let liveState: "building" | "ok" | "failed" = "ok";
+let liveSecs = 0;
+
+/** The live board's last build in the PDF pane: just the figure. */
+async function loadLiveOutputs() {
+  if (!S.doc || !S.live) return;
+  const o = await td.boardOutputs(S.doc.id, S.live.board);
+  if (!o.pdf) {
+    pdf.clear();
+    return;
+  }
+  if (shownView !== `live:${S.live.board}`) leaveView();
+  await pdf.load(o.pdf, null, snapshotSources());
+  restoreView(`live:${S.live.board}`);
+  const errs = o.snippets?.snippets.flatMap((s) => s.errors) ?? [];
+  if (errs.length) message(`The figure has errors: ${errs[0].file}:${errs[0].line}: ${errs[0].message}`, "error");
+}
+
+/** Closes the chat turn's preview tab. */
+function closeTurnTab() {
+  S.turnTab = null;
+  void showTurnPdf(null);
+}
+
+/** ␣l: the build log tab, or back to the PDF from it. */
+let beforeLog: "pdf" | "figure" = "pdf";
+function toggleLog(show = S.previewTab !== "log") {
+  if (show && S.previewTab !== "log") beforeLog = S.previewTab;
+  S.previewTab = show ? "log" : S.live && beforeLog === "figure" ? "figure" : "pdf";
+  if (!show && S.previewTab === "figure") void refreshOutputs();
+  renderPreview();
+  if (show) {
+    renderLogLive();
+    const v = $("log-view");
+    v.scrollTop = v.scrollHeight;
+    setFocus("pdf");
+  } else if (S.focus === "pdf") setFocus("pdf");
+}
+
+/** The preview's tabs, in order, with what picking each does. */
+function previewTabs(): { id: string; label: string; title: string; active: boolean; pick: () => void; close?: () => void }[] {
+  const log = S.previewTab === "log";
+  const board = inBoard() ? boardName(S.current!.path) : null;
+  type Tab = { id: string; label: string; title: string; active: boolean; pick: () => void; close?: () => void };
+  const tabs: Tab[] = [
+    {
+      id: "pdf",
+      label: board ? `Board ${board}` : "PDF",
+      title: board ? "The board's variants (␣S goes back to the figure)" : "The document's PDF (␣p)",
+      active: S.previewTab === "pdf" && !S.turnPdf,
+      pick: () => {
+        const was = S.previewTab;
+        S.previewTab = "pdf";
+        if (S.turnPdf) void showTurnPdf(null);
+        else if (was === "figure") void refreshOutputs();
+        renderPreview();
+      },
+    },
+  ];
+  if (S.live) {
+    const lv = S.live;
+    const state = liveState === "building" ? " · building…" : liveState === "failed" ? " · failed" : liveSecs ? ` · ${liveSecs.toFixed(1)} s` : "";
+    tabs.push({
+      id: "figure",
+      label: `Figure${state}`,
+      title: `Editing ${lv.what} in place: each save rebuilds just this figure (:EditInPlace stops)`,
+      active: S.previewTab === "figure",
+      pick: () => {
+        S.previewTab = "figure";
+        void refreshOutputs();
+      },
+      close: stopEditInPlace,
+    });
+  }
+  if (S.turnTab) {
+    const t = S.turnTab;
+    tabs.push({ id: "turn", label: t.label, title: `A chat turn's PDF (${t.rev.slice(0, 7)})`, active: S.previewTab === "pdf" && S.turnPdf === t.rev, pick: () => void showTurnPdf(t.rev, t.label), close: closeTurnTab });
+  }
+  tabs.push({ id: "log", label: "Build log", title: "The last build's log (␣l, ⌘L)", active: log, pick: () => toggleLog(true) });
+  return tabs;
+}
+
+function renderPreview() {
+  const log = S.previewTab === "log";
+  $("pdf-host").hidden = log;
+  $("pdf-note").hidden = log;
+  $("log-view").hidden = !log;
+  $("pdf-tools").hidden = log;
+  $("pdf-info").hidden = log;
+  $("preview-tabs").replaceChildren(
+    ...previewTabs().map((t) =>
+      h(
+        "button",
+        { class: "file-tab" + (t.active ? " active" : ""), role: "tab", "aria-selected": String(t.active), title: t.title, onclick: () => (t.active ? setFocus("pdf") : t.pick()) },
+        h("span", { class: "tab-name", text: t.label }),
+        t.close ? h("span", { class: "x", role: "button", "aria-label": `Close ${t.label}`, title: "Close", text: "×", onclick: (e: MouseEvent) => (e.stopPropagation(), t.close!()) }) : null,
+      ),
+    ),
+  );
+}
+
+/** gt / gT: the next or previous tab of the pane with focus; with a count, that tab. */
+function stepTab(dir: 1 | -1, n?: number) {
+  if (S.focus === "pdf") {
+    const tabs = previewTabs();
+    const at = tabs.findIndex((t) => t.active);
+    const next = n !== undefined ? n - 1 : (at + dir + tabs.length) % tabs.length;
+    tabs[next]?.pick();
+    return;
+  }
+  const list = [...S.files.keys()];
+  if (!list.length) return;
+  const at = S.current ? list.indexOf(S.current.path) : 0;
+  const next = n !== undefined ? n - 1 : (at + dir + list.length) % list.length;
+  if (list[next]) void openFile(list[next]);
+}
+
+/** Closes a file's tab (:q). Unsaved edits are saved first unless forced (:q!). */
+async function closeTab(path: string, force = false) {
+  const f = S.files.get(path);
+  if (!f) return message("No file to close");
+  if (!force && f.editor.text !== f.saved) {
+    if (!autosaveOn()) return message(`${path} has unsaved edits: :w saves them, :q! drops them`, "error");
+    if (!(await save(true)) || f.editor.text !== f.saved) return message(`${path} isn't saved yet: :q! drops its edits`, "error");
+  }
+  if (force && f.editor.text !== f.saved) f.editor.setText(f.saved);
+  const list = [...S.files.keys()];
+  const at = list.indexOf(path);
+  f.editor.view.destroy();
+  f.el.remove();
+  S.files.delete(path);
+  if (S.current === f) {
+    S.current = null;
+    const next = list[at + 1] ?? list[at - 1];
+    if (next && S.files.has(next)) await openFile(next);
+  }
+  render();
 }
 
 async function reviewSession(s: Session) {
@@ -2532,7 +2869,7 @@ function setFocus(p: typeof S.focus, move = true) {
   $("pdf-pane").classList.toggle("focused", p === "pdf");
   if (move) {
     if (p === "source") S.current?.editor.focus();
-    else if (p === "pdf") pdf.scroller.focus();
+    else if (p === "pdf") (S.previewTab === "log" ? $("log-view") : pdf.scroller).focus();
     else if (p === "agent") {
       // the chat box is off until the server runs Claude: focus the panel then
       if (!(S.sideTab === "claude" && !$("agent-input-wrap").hidden && chatBox.focus())) $("agent").focus();
@@ -2603,6 +2940,7 @@ function render() {
   $("empty-text").textContent = emptyDoc ? `${S.doc!.title} has no text files yet.` : "Open a document from the server to start.";
   for (const id of ["empty-add", "empty-attach", "empty-outline", "empty-hint"]) $(id).hidden = !emptyDoc;
   renderTabs();
+  renderPreview();
   renderDirty();
   renderBuild();
   renderStatus();
@@ -2618,12 +2956,14 @@ function renderTabs() {
   tabs.replaceChildren(
     ...list.map((p) => {
       const f = S.files.get(p)!;
+      const dirty = f.editor.text !== f.saved;
       return h(
         "button",
-        { class: "file-tab" + (f === S.current ? " active" : ""), onclick: () => (f === S.current ? showOutline() : openFile(p)), draggable: "true", title: touched.has(p) ? "Claude is editing this file in a running turn" : "Drag out to save a copy", ondragstart: (e: DragEvent) => (e.preventDefault(), dragOut(p)) },
-        p,
-        touched.has(p) ? h("span", { class: "claude-editing", text: " ✎" }) : null,
-        f.editor.text !== f.saved ? h("span", { class: "mod", text: " ●" }) : null,
+        { class: "file-tab" + (f === S.current ? " active" : "") + (dirty ? " dirty" : ""), role: "tab", "aria-selected": String(f === S.current), onclick: () => (f === S.current ? f.editor.focus() : openFile(p)), onauxclick: (e: MouseEvent) => e.button === 1 && closeTab(p), draggable: "true", title: touched.has(p) ? "Claude is editing this file in a running turn" : "gt / gT switch tabs, :q closes. Drag out to save a copy", ondragstart: (e: DragEvent) => (e.preventDefault(), dragOut(p)) },
+        h("span", { class: "tab-name", text: p }),
+        touched.has(p) ? h("span", { class: "claude-editing", text: "✎" }) : null,
+        dirty ? h("span", { class: "mod", text: "●" }) : null,
+        h("span", { class: "x", role: "button", "aria-label": `Close ${p}`, title: "Close (:q)", text: "×", onclick: (e: MouseEvent) => (e.stopPropagation(), void closeTab(p)) }),
       );
     }),
   );
@@ -2670,7 +3010,7 @@ function renderBuild() {
   const b = $("build-status");
   b.className = "build-status " + S.buildState;
   b.querySelector(".txt")!.textContent = buildSummary();
-  if (!S.drawerOpen) $("drawer-hint").textContent = buildSummary();
+  $("drawer-hint").textContent = buildSummary();
 }
 
 function renderStatus() {
@@ -2697,7 +3037,8 @@ function renderStatus() {
   } else cl.replaceChildren();
   $("status-file").textContent = S.focus === "pdf" ? `PDF · page ${pdf.currentPage} of ${pdf.pageCount}` : f ? f.path : "";
   $("status-pos").textContent = v && S.focus === "source" ? `${v.cursor.line + 1}:${v.cursor.ch + 1}${v.recording ? `  recording @${v.recording.reg}` : ""}` : "";
-  $("showcmd").textContent = v?.showcmd ?? "";
+  if (!paneLeader) $("showcmd").textContent = v?.showcmd ?? "";
+  updateLeaderOverlay();
   if (v && v.message && v.message !== S.message) message(v.message);
 }
 
@@ -2724,7 +3065,7 @@ function wireUi() {
   $("open-docs").onclick = showDocuments;
   $("empty-add").onclick = () => addFilesDialog();
   $("empty-attach").onclick = () => attachVolume();
-  $("empty-outline").onclick = () => showOutline();
+  $("empty-outline").onclick = () => showOutline("files");
   // with no file open, space keys still work from the empty source pane
   document.addEventListener("keydown", (e) => {
     if (S.current || !S.doc || home.visible || settings.visible || !$("overlay").hidden) return;
@@ -2743,8 +3084,33 @@ function wireUi() {
   $("zoom-out").onclick = () => pdf.zoom(1 / 1.15);
   $("zoom-fit").onclick = () => pdf.zoom("fit");
   $("print-btn").onclick = () => void printPdf();
-  $("pdf-focus").onclick = () => setFocus("pdf");
   pdf.scroller.addEventListener("focus", () => setFocus("pdf", false));
+  // the build log tab: scrolls like the PDF, gt / gT switch tabs, Esc goes back to the source
+  const logView = $("log-view");
+  let logG = false;
+  logView.addEventListener("focus", () => setFocus("pdf", false));
+  logView.addEventListener("keydown", (e) => {
+    if (paneLeaderKey(e)) return;
+    if (e.metaKey) return;
+    const k = e.key;
+    const by = (dy: number) => logView.scrollBy({ top: dy });
+    let handled = true;
+    if (logG && (k === "t" || k === "T")) stepTab(k === "t" ? 1 : -1);
+    else if (logG && k === "g") logView.scrollTop = 0;
+    else if (k === "g") {
+      logG = true;
+      e.preventDefault();
+      return;
+    } else if (k === "G") logView.scrollTop = logView.scrollHeight;
+    else if (k === "j" || k === "ArrowDown") by(40);
+    else if (k === "k" || k === "ArrowUp") by(-40);
+    else if (e.ctrlKey && k === "d") by(logView.clientHeight / 2);
+    else if (e.ctrlKey && k === "u") by(-logView.clientHeight / 2);
+    else if (k === "Escape" || k === "i") setFocus("source");
+    else handled = false;
+    logG = false;
+    if (handled) e.preventDefault();
+  });
   for (const b of document.querySelectorAll<HTMLButtonElement>("#drawer .tab")) b.onclick = () => toggleDrawer(b.dataset.tab as typeof S.drawerTab);
 
   // the sidebar: Escape or ⌃w h (or a click in the text) goes back to the editor, open or not
