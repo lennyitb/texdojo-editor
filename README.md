@@ -41,6 +41,7 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | `␣w`, ⌘⇧H | `:Home` `:Welcome` | Welcome screen |
 | `␣d`, ⌘O | `:Docs` `:Documents` | All documents |
 |  | `:New` | New document |
+|  | `:NewSnippets` | New snippet document (equations and figures, each its own small page) |
 |  | `:NewFromFolder` | New document from a local folder |
 |  | `:Rename` | Rename the document (its name and short name) |
 | ⌘⇧E | `:Export pdf \| zip \| folder` | Export the PDF |
@@ -72,6 +73,11 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | `␣m` | `:Comment text` | Comment on the line or selection |
 | `]t` | `:NextComment` | Next comment |
 | `[t` | `:PrevComment` | Previous comment |
+| `␣s` | `:Snippet title` | New snippet after this one |
+| `␣y` | `:CopySnippet` | Copy the snippet's LaTeX |
+| `␣Y` | `:CopySnippetImage` | Copy the snippet as an image |
+|  | `:ExportSnippet` | Export the snippet as a PDF |
+|  | `:SendSnippet document [file]` | Add the snippet to another document |
 | `␣t`, ⌘⇧T | `:Theme light \| dark \| system` | Switch between the light and dark theme |
 |  | `:Update` `:CheckUpdates` | Check for updates |
 |  | `:Restart` | Restart to install the downloaded update |

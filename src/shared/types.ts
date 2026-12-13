@@ -24,6 +24,36 @@ export interface DocumentInfo {
   packages: string[];
   shell_escape: unknown;
   ssh: string | null;
+  /** "snippets" for a snippet document (each \\snippet its own small page); "document" otherwise. Older servers leave it out. */
+  kind?: string;
+}
+
+/** One snippet of a snippet document's build. */
+export interface SnippetInfo {
+  /** Line of its \\snippet command, from 1, and its last line. */
+  line: number;
+  end_line: number;
+  title: string;
+  /** Its page in the build's PDF, from 1; null when it made none. */
+  page: number | null;
+  bbox: [number, number, number, number] | null;
+  /** Where the cropped page's top-left sits on the uncropped one, in points: SyncTeX positions are moved by it. */
+  offset: [number, number] | null;
+  errors: SnippetError[];
+}
+
+export interface SnippetError {
+  file: string;
+  line: number;
+  message: string;
+}
+
+/** What a snippet document's build made of each snippet. */
+export interface SnippetBuild {
+  commit: string;
+  snippets: SnippetInfo[];
+  /** Errors outside any snippet: the preamble, the shared setup. */
+  errors: SnippetError[];
 }
 
 export interface Version {
@@ -151,6 +181,8 @@ export interface BuildOutputs {
   pdf: Uint8Array | null;
   synctex: string | null;
   log: string | null;
+  /** A snippet document's snippets in this build; null for other documents. */
+  snippets?: SnippetBuild | null;
 }
 
 export interface Connection {
@@ -186,6 +218,12 @@ export interface Bridge {
   createFromFolder(req: { title: string; slug?: string; engine?: string }, dir: string, main: string | null): Promise<DocumentInfo>;
   /** Saves a document's PDF, or its source as a zip or a folder, where the user picks. Null when cancelled. */
   exportDoc(id: string, what: "pdf" | "zip" | "folder", overrides?: Record<string, string>): Promise<string | null>;
+  /** Saves one snippet's cropped page (page from 1) as a PDF where the user picks. Null when cancelled. */
+  exportSnippet(id: string, page: number, name: string): Promise<string | null>;
+  /** Puts a PNG on the clipboard. */
+  copyImage(png: Uint8Array): Promise<void>;
+  /** Appends text to a file of another document (made if missing), as one commit. */
+  appendToDocument(id: string, path: string, text: string): Promise<{ commit: string }>;
   /** Opens the system print dialog for pages drawn by the renderer; false if cancelled. */
   print(title: string, pages: PrintPage[]): Promise<boolean>;
   /** Starts dragging document files out of the window (call from dragstart). */

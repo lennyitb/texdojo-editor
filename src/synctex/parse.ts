@@ -253,3 +253,24 @@ export function findTag(st: SyncTeX, path: string): number | undefined {
   for (const [tag, p] of st.inputs) if (p.endsWith("/" + path) || path.endsWith("/" + p)) return tag;
   return undefined;
 }
+
+/**
+ * Moves every record on the given pages by (-dx, -dy) points: for a PDF whose pages were
+ * cropped after the build (snippet documents), so SyncTeX positions match the cropped page.
+ * Changes `st` in place and returns it.
+ */
+export function shiftPages(st: SyncTeX, offsets: Map<number, [number, number]>): SyncTeX {
+  for (const [n, [dx, dy]] of offsets) {
+    const pg = st.pages.get(n);
+    if (!pg || (dx === 0 && dy === 0)) continue;
+    for (const b of pg.boxes) {
+      b.x -= dx;
+      b.y -= dy;
+    }
+    for (const l of pg.leaves) {
+      l.x -= dx;
+      l.y -= dy;
+    }
+  }
+  return st;
+}

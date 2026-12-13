@@ -7,7 +7,7 @@
 /** Where a ␣ key works: the source editor, the PDF, the sidebar and chat box, or an empty document. */
 export type Pane = "source" | "pdf" | "agent" | "empty";
 
-export type Group = "Panes" | "Build" | "Claude" | "Files" | "Comments" | "Problems" | "Documents" | "View";
+export type Group = "Panes" | "Build" | "Claude" | "Files" | "Comments" | "Problems" | "Documents" | "Snippets" | "View";
 
 export interface CommandDef {
   id: string;
@@ -51,6 +51,7 @@ export const COMMANDS: CommandDef[] = [
   { id: "home", title: "Home", label: "Welcome screen", group: "Documents", ex: ["Home", "Welcome"], leader: "w", accel: "CmdOrCtrl+Shift+H", menu: "File", sep: true },
   { id: "documents", title: "All Documents", label: "All documents", group: "Documents", ex: ["Docs", "Documents"], leader: "d", accel: "CmdOrCtrl+O", menu: "File" },
   { id: "new-document", title: "New Document…", label: "New document", group: "Documents", ex: ["New"], menu: "File" },
+  { id: "new-snippets", title: "New Snippet Document…", label: "New snippet document (equations and figures, each its own small page)", group: "Documents", ex: ["NewSnippets"], menu: "File" },
   { id: "new-from-folder", title: "New Document from Folder…", label: "New document from a local folder", group: "Documents", ex: ["NewFromFolder"], menu: "File" },
   { id: "rename-document", title: "Rename Document…", label: "Rename the document (its name and short name)", group: "Documents", ex: ["Rename"], menu: "File" },
   { id: "export-pdf", title: "Export PDF…", label: "Export the PDF", group: "Documents", ex: ["Export"], args: "pdf | zip | folder", accel: "CmdOrCtrl+Shift+E", menu: "File", sep: true },
@@ -94,6 +95,13 @@ export const COMMANDS: CommandDef[] = [
   { id: "comment", label: "Comment on the line or selection", group: "Comments", ex: ["Comment"], args: "text", leader: "m", panes: ["source"], visual: true },
   { id: "next-comment", label: "Next comment", group: "Comments", ex: ["NextComment"], keys: ["]t"] },
   { id: "prev-comment", label: "Previous comment", group: "Comments", ex: ["PrevComment"], keys: ["[t"] },
+
+  // snippets (snippet documents)
+  { id: "new-snippet", label: "New snippet after this one", group: "Snippets", ex: ["Snippet"], args: "title", leader: "s", panes: ["source", "pdf"] },
+  { id: "copy-snippet", label: "Copy the snippet's LaTeX", group: "Snippets", ex: ["CopySnippet"], leader: "y", panes: ["source", "pdf"] },
+  { id: "copy-snippet-image", label: "Copy the snippet as an image", group: "Snippets", ex: ["CopySnippetImage"], leader: "Y", panes: ["source", "pdf"] },
+  { id: "export-snippet", label: "Export the snippet as a PDF", group: "Snippets", ex: ["ExportSnippet"] },
+  { id: "send-snippet", label: "Add the snippet to another document", group: "Snippets", ex: ["SendSnippet"], args: "document [file]" },
 
   // view
   { id: "theme", title: "Toggle Light/Dark Theme", label: "Switch between the light and dark theme", group: "View", ex: ["Theme"], args: "light | dark | system", leader: "t", accel: "CmdOrCtrl+Shift+T", menu: "View", sep: true },
