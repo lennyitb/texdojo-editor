@@ -1,14 +1,15 @@
 // The app shell: documents from the server, the source and PDF panes, the build drawer,
 // the Claude panel, palettes and the status line.
 
-import type { Bridge, DocEvent, DocumentInfo, OpenedDocument, Prefs, Session, StreamEvent, ThemePref, UpdateState, Version, Volume } from "../shared/types.js";
+import type { Board, Bridge, NewBoard, SnippetInfo, DocEvent, DocumentInfo, OpenedDocument, Prefs, Session, StreamEvent, ThemePref, UpdateState, Version, Volume } from "../shared/types.js";
 import { byEx, byLeader, COMMANDS, keysOf, type Pane } from "../shared/commands.js";
 import { SourceEditor } from "./editor.js";
 import { conflictAt, firstConflict, MARK_OURS, MARK_SEP, MARK_THEIRS, merge3, pickSide } from "../shared/merge.js";
 import type { VimEngine } from "../vim/engine.js";
 import { parseLog, relPath, type Diagnostic } from "./log.js";
-import { PdfPane, renderForPrint } from "./pdf.js";
+import { PdfPane, renderForPrint, type SnippetAction } from "./pdf.js";
 import { newSnippet, parseSnippets, snippetAtLine, snippetBody } from "../shared/snippets.js";
+import { boardName, boardPath, deleteSnippet, duplicateSnippet, findSnippet, freeTitle, isBoardPath, keepOnly } from "../shared/boards.js";
 import { pdfFileName } from "../shared/names.js";
 import { Home } from "./home.js";
 import { SettingsView, updateLine } from "./settings.js";
@@ -159,6 +160,7 @@ async function boot() {
       f.editor.glideToLine(line, 0.3);
     },
     onStatus: renderPdfInfo,
+    onSnippetAction,
   });
   pdf.latched = S.prefs.latch;
   home = new Home(document.getElementById("app")!, {
@@ -535,7 +537,10 @@ async function openFile(path: string, cursor?: { line: number; ch: number }) {
   }
   if (S.current && S.current !== f) S.current.el.hidden = true;
   f.el.hidden = false;
+  const viewWas = S.current ? (isBoardPath(S.current.path) ? S.current.path : "doc") : null;
   S.current = f;
+  const viewNow = isBoardPath(path) ? path : "doc";
+  if (viewWas !== null && viewWas !== viewNow && !S.turnPdf) void refreshOutputs();
   pdf.latchFile = path;
   applyDiagnostics();
   f.editor.focus();
@@ -609,6 +614,7 @@ function isSnippets(): boolean {
  * (One place to widen when other files hold snippets too.)
  */
 function snippetsPath(): string | null {
+  if (inBoard()) return S.current!.path;
   return S.doc && isSnippets() ? S.doc.main : null;
 }
 
@@ -692,7 +698,7 @@ async function exportSnippet() {
   if (!sn.page) return message("This snippet has no page in the last build: build it first (␣b)", "error");
   try {
     const name = pdfFileName(sn.title || `${S.doc.title} - snippet`, S.doc.slug);
-    const path = await td.exportSnippet(S.doc.id, sn.page, name);
+    const path = await td.exportSnippet(S.doc.id, sn.page, name, inBoard() ? boardName(S.current!.path) : undefined);
     if (!path) return message("Export cancelled");
     message(`Saved ${sn.title || "the snippet"} to ${path.replace(/^\/Users\/[^/]+/, "~")}`);
   } catch (e) {
@@ -720,6 +726,390 @@ async function sendSnippet(args: string) {
   } catch (e) {
     message(`Could not add it: ${(e as Error).message}`, "error");
   }
+}
+
+
+// ------------------------------------------------------------------ snippet boards
+
+/** Whether the open file is a snippet board (`.snippets/<name>.tex`): the PDF pane shows its build. */
+function inBoard(): boolean {
+  return isBoardPath(S.current?.path);
+}
+
+/** Where ␣S on a board goes back to, and the board ␣s opens, per document. */
+const boardMemo = new Map<string, { lastBoard?: string; back?: { path: string; line: number } }>();
+function memo() {
+  const id = S.doc?.id ?? "";
+  let m = boardMemo.get(id);
+  if (!m) boardMemo.set(id, (m = {}));
+  return m;
+}
+
+/** The document's boards, as the server last listed them. */
+let boards: Board[] = [];
+async function loadBoards(): Promise<Board[]> {
+  if (!S.doc) return [];
+  try {
+    boards = await td.boards(S.doc.id);
+  } catch {
+    boards = [];
+  }
+  return boards;
+}
+
+/** The figure a board is for, from its header line (as the file is now). */
+function boardLink(path: string): { file: string; label: string | null; line: number; promoted: string | null } | null {
+  const text = S.files.get(path)?.editor.text ?? S.texts[path] ?? "";
+  const head = text.split("\n").find((l) => l.startsWith("% texdojo-board:"));
+  const promoted = text.split("\n").find((l) => l.startsWith("% texdojo-promoted:"))?.slice("% texdojo-promoted:".length).trim() || null;
+  if (!head) return null;
+  const kv = new Map<string, string>();
+  for (const m of head.slice("% texdojo-board:".length).matchAll(/(\w+)=("[^"]*"|\S+)/g)) kv.set(m[1], m[2].replace(/^"|"$/g, ""));
+  const file = kv.get("file");
+  if (!file) return null;
+  return { file, label: kv.get("label") ?? null, line: Number(kv.get("line") ?? 1), promoted };
+}
+
+/** Opens a board and shows its last build (building it when it has none). */
+async function openBoard(name: string) {
+  if (!S.doc) return;
+  const path = boardPath(name);
+  if (S.texts[path] === undefined && !S.files.has(path)) {
+    await pull(false, true);
+    if (S.texts[path] === undefined) return message(`There is no board ${name} (:Boards lists them)`, "error");
+  }
+  if (!inBoard() && S.current) memo().back = { path: S.current.path, line: S.current.editor.vim.cursor.line };
+  await openFile(path);
+}
+
+/** ␣S off a board, :SnippetThis: a board for the figure at the cursor (or the selected lines). */
+async function snippetThis(args: string, visual: boolean) {
+  if (!S.doc) return;
+  if (inBoard()) return boardBack();
+  const f = S.current;
+  if (!f || !f.path.endsWith(".tex")) return message("Put the cursor in a figure (or select the lines to try) in a .tex file", "error");
+  if (isSnippets()) return message("This is a snippet document already: ␣s adds a snippet", "error");
+  const v = f.editor.vim;
+  let req: NewBoard = { file: f.path, line: v.cursor.line + 1 };
+  if (visual && v.mode.startsWith("visual")) {
+    const a = v.anchor.line;
+    const b = v.cursor.line;
+    req = { file: f.path, line: Math.min(a, b) + 1, end_line: Math.max(a, b) + 1 };
+    v.feed("<Esc>");
+  }
+  const name = args.trim();
+  if (name) req.name = name;
+  if (!(await save())) return;
+  try {
+    // a board already made for this figure opens instead of a second one
+    if (!name) {
+      const plan = await td.newBoard(S.doc.id, req, true);
+      const l = plan.board.link;
+      const have = (await loadBoards()).find((b) => b.link && l && b.link.file === l.file && (l.label ? b.link.label === l.label : b.link.line === l.line));
+      if (have) {
+        await openBoard(have.name);
+        return message(`Opened board ${have.name}, already made for ${l?.label ?? "this figure"} (:SnippetThis <name> makes another)`);
+      }
+    }
+    const r = await td.newBoard(S.doc.id, req);
+    memo().back = { path: f.path, line: v.cursor.line };
+    await pull(false, true);
+    await loadBoards();
+    await openFile(r.board.path);
+    message(`New board ${r.board.name}${r.board.link ? ` for ${r.board.link.label ?? `the ${r.board.link.env} at line ${r.board.link.line}`}` : ""}: add \\snippet{title} variants, save to build; Promote puts one into the figure`);
+    void buildBoardNow();
+  } catch (e) {
+    message(`No board: ${(e as Error).message}`, "error");
+  }
+}
+
+/** ␣S on a board, :BoardBack: back to where ␣S was pressed, or the board's figure. */
+async function boardBack() {
+  const m = memo();
+  if (inBoard()) {
+    const link = boardLink(S.current!.path);
+    const back = m.back && (!link || m.back.path === link.file) ? m.back : link ? { path: link.file, line: Math.max(0, link.line - 1) } : null;
+    if (!back) return message("This board is not linked to a figure", "error");
+    await openFile(back.path);
+    S.current?.editor.goto(back.line, 0, true);
+    setFocus("source");
+  } else message("Not on a board (␣s opens the last one)");
+}
+
+/** ␣s outside snippet files: the last board of this document, or the first one. */
+async function lastBoard() {
+  if (!S.doc) return;
+  const m = memo();
+  const list = await loadBoards();
+  const name = (m.lastBoard && list.some((b) => b.name === m.lastBoard) ? m.lastBoard : list[0]?.name) ?? null;
+  if (!name) return message("This document has no snippet boards: ␣S on a figure makes one", "error");
+  await openBoard(name);
+}
+
+async function listBoards() {
+  const list = await loadBoards();
+  if (!list.length) return message("This document has no snippet boards: ␣S on a figure makes one");
+  openPalette(".snippets/");
+  message(list.map((b) => `${b.name}${b.link?.label ? ` (${b.link.label})` : ""}: ${b.snippets.length} variant${b.snippets.length === 1 ? "" : "s"}`).join(" · "));
+}
+
+/** The variant a board command works on: `title` if given, else the current one. */
+function boardSnippet(title: string): { line: number; end: number; title: string } | null {
+  if (!inBoard()) {
+    message("Board commands work on a snippet board (␣s opens one, ␣S makes one)", "error");
+    return null;
+  }
+  if (title) {
+    const sn = findSnippet(S.current!.editor.text, title);
+    if (!sn) message(`No variant ${title} on this board`, "error");
+    return sn;
+  }
+  return currentSnippet();
+}
+
+/** Puts new board text in the editor (undo brings the old back), saves and builds. */
+async function rewriteBoard(text: string, line: number | null, note: string) {
+  const f = S.current!;
+  f.editor.replaceAll(text);
+  if (line) f.editor.goto(line - 1, 0, true);
+  renderDirty();
+  message(note);
+  await saveAndBuild();
+}
+
+async function dupSnippet(title: string, of?: { line: number; title: string }) {
+  const sn = of ? findSnippet(S.current?.editor.text ?? "", String(of.title)) ?? boardSnippet("") : boardSnippet("");
+  if (!sn) return;
+  const text = S.current!.editor.text;
+  const taken = parseSnippets(text).map((x) => x.title);
+  const t = freeTitle(taken, title || `${sn.title || "Variant"} copy`);
+  const r = duplicateSnippet(text, sn, t);
+  await rewriteBoard(r.text, r.line + 1, `Duplicated ${sn.title || "the variant"} as ${t}`);
+}
+
+async function deleteVariant(title: string) {
+  const sn = boardSnippet(title);
+  if (!sn) return;
+  await rewriteBoard(deleteSnippet(S.current!.editor.text, sn), null, `Deleted ${sn.title || "the variant"} (u brings it back)`);
+}
+
+async function keepOnlyVariant(title: string) {
+  const sn = boardSnippet(title);
+  if (!sn) return;
+  await rewriteBoard(keepOnly(S.current!.editor.text, sn), null, `Kept only ${sn.title || "this variant"} (u brings the others back)`);
+}
+
+/** :Promote[!] [title]: the variant goes into the figure (the server commits it). */
+async function promoteVariant(title: string, force: boolean) {
+  const sn = boardSnippet(title);
+  if (!sn || !S.doc) return;
+  if (!(await save())) return;
+  const name = boardName(S.current!.path);
+  try {
+    const r = await td.promote(S.doc.id, name, sn.title || String(parseSnippets(S.current!.editor.text).findIndex((x) => x.line === sn.line) + 1), force);
+    await pull(false, true);
+    message(`${r.message} (${(r.commit ?? "").slice(0, 7)}); build the document to see it there`);
+    void buildBoardNow();
+  } catch (e) {
+    const m = (e as Error).message;
+    message(/changed since/.test(m) ? `${m.split(". It is now")[0]}. :Promote! replaces it.` : `Promote failed: ${m}`, "error");
+  }
+}
+
+async function deleteBoard(name: string) {
+  if (!S.doc) return;
+  const n = name || (inBoard() ? boardName(S.current!.path) : "");
+  if (!n) return message("Usage: :BoardDelete <name> (or run it on the board)", "error");
+  if (inBoard() && boardName(S.current!.path) === n) {
+    S.current!.editor.replaceAll(S.files.get(S.current!.path)!.saved); // its unsaved edits go with it
+    await boardBack().catch(() => {});
+    if (inBoard()) await openFile(S.doc.main);
+  }
+  try {
+    await td.deleteBoard(S.doc.id, n);
+    const f = S.files.get(boardPath(n));
+    if (f) {
+      f.el.remove();
+      S.files.delete(f.path);
+    }
+    if (memo().lastBoard === n) memo().lastBoard = undefined;
+    await pull(false, true);
+    await loadBoards();
+    message(`Deleted board ${n} (its history keeps it)`);
+  } catch (e) {
+    message(`Could not delete board ${n}: ${(e as Error).message}`, "error");
+  }
+}
+
+/** :Variants [n] [what]: asks Claude in the chat for more variants on this board. */
+async function askVariants(args: string, of?: { title: string; current?: boolean }) {
+  if (!S.doc) return;
+  if (!inBoard()) return message("Open a board first (␣s, or ␣S on a figure)", "error");
+  const path = S.current!.path;
+  const name = boardName(path);
+  const m = args.trim().match(/^(\d+)?\s*(.*)$/)!;
+  const n = Number(m[1] ?? 3);
+  const what = m[2]?.trim();
+  if (!(await save())) return;
+  const link = boardLink(path);
+  const base = of && !of.current && of.title ? `, starting from the variant "${of.title}"` : "";
+  const fig = link ? `${link.label ?? "the figure"} in ${link.file}` : "this board";
+  const prompt = `On snippet board ${name} (${path}: variants of ${fig}), add ${n} new variant${n === 1 ? "" : "s"}${base}${what ? `: ${what}` : ", each trying a different idea"}. Add them as new \\snippet{short title} blocks at the end of the board; don't change the document itself or the existing variants. Then build with \`texdojo board build ${name}\`, look at the pages, and fix any variant with errors.`;
+  if (!(S.agentOpen && S.sideTab === "claude")) toggleSidebar("claude", true);
+  message(`Asked Claude for ${n} variant${n === 1 ? "" : "s"} on board ${name}: they show here when its turn builds the board`);
+  await chats.send(prompt).catch((err) => message(`Claude: ${err.message}`, "error"));
+}
+
+/** ]s-style moves between snippets, by ex command and from the PDF. */
+function stepSnippet(dir: 1 | -1) {
+  const path = snippetsPath();
+  if (!path) return message("Not in a snippet document or board", "error");
+  const f = S.files.get(path);
+  const spans = parseSnippets(f?.editor.text ?? S.texts[path] ?? "");
+  if (!spans.length) return message("No snippets yet");
+  let line: number;
+  if (S.focus === "pdf") line = pdf.snippetOfPage(pdf.position().page)?.line ?? 0;
+  else line = (f?.editor.vim.cursor.line ?? 0) + 1;
+  const cur = spans.findIndex((s) => s.line <= line && line <= s.end);
+  const i = cur < 0 ? (dir > 0 ? spans.findIndex((s) => s.line > line) : spans.length - 1) : cur + dir;
+  const to = spans[Math.max(0, Math.min(spans.length - 1, i < 0 ? 0 : i))];
+  f?.editor.goto(to.line - 1, 0, S.focus !== "pdf");
+  const page = pdf.snippetAt(to.line)?.page;
+  if (page) pdf.showPage(page);
+}
+
+/** A button over a board page or on its bar. */
+function onSnippetAction(action: SnippetAction, sn: SnippetInfo | null, arg?: string) {
+  const title = sn?.title ?? "";
+  const at = sn && !sn.current ? sn.line : null;
+  const run = async () => {
+    if (at && S.current) S.current.editor.goto(at - 1, 0); // board commands act on the cursor's variant
+    switch (action) {
+      case "promote":
+        return promoteVariant(title || String(sn ? parseSnippets(S.current!.editor.text).findIndex((x) => x.line === sn.line) + 1 : ""), false);
+      case "duplicate":
+        return dupSnippet("");
+      case "variants":
+        return askVariants("", sn ?? undefined);
+      case "copy":
+        S.focus = "source";
+        return copySnippet();
+      case "delete":
+        return deleteVariant("");
+      case "back":
+        return boardBack();
+      case "open-board":
+        return arg ? openBoard(arg) : undefined;
+      case "new-board":
+        return newEmptyBoard();
+      case "delete-board":
+        return deleteBoard("");
+    }
+  };
+  run().catch((e) => message(String((e as Error).message ?? e), "error"));
+}
+
+async function newEmptyBoard() {
+  if (!S.doc) return;
+  if (!(await save())) return;
+  try {
+    const r = await td.newBoard(S.doc.id, {});
+    await pull(false, true);
+    await loadBoards();
+    await openFile(r.board.path);
+    message(`New empty board ${r.board.name}: add \\snippet{title} blocks, save to build`);
+  } catch (e) {
+    message(`No board: ${(e as Error).message}`, "error");
+  }
+}
+
+/** Builds the open board (the saved head), like build() for the document. */
+async function buildBoardNow() {
+  if (!S.doc || !inBoard()) return;
+  if (S.building) return;
+  const name = boardName(S.current!.path);
+  S.building = true;
+  S.buildState = "running";
+  S.log = "";
+  const sources = snapshotSources();
+  const id = `b${++streamSeq}`;
+  const t0 = performance.now();
+  let exit: number | null = null;
+  let err: string | null = null;
+  streams.set(id, (ev) => {
+    if (ev.type === "log") {
+      S.log += ev.text;
+      if (S.drawerOpen && S.drawerTab === "log") renderLogLive();
+    } else if (ev.type === "done") exit = ev.exit_code;
+    else if (ev.type === "error") err = ev.message;
+  });
+  renderBuild();
+  try {
+    await td.buildBoard(S.doc.id, name, id);
+  } finally {
+    streams.delete(id);
+    S.building = false;
+  }
+  const secs = ((performance.now() - t0) / 1000).toFixed(1);
+  if (err) {
+    S.buildState = "failed";
+    message(`Board build: ${err}`, "error");
+  } else {
+    S.buildState = exit === 0 ? "ok" : "failed";
+    message(exit === 0 ? `Built board ${name} in ${secs} s` : exit === null ? "Board build stopped at the time limit" : `Board build failed (exit ${exit}): the log has why (␣l)`, exit === 0 ? "info" : "error");
+  }
+  S.builtAt = Date.now();
+  await refreshOutputs(sources);
+  const sb = pdf.snippets?.build;
+  if (!err && sb) {
+    const bad = sb.snippets.filter((x) => x.errors.length).length;
+    if (bad || sb.errors.length) message(`Built board ${name} in ${secs} s; ${bad ? `${bad} variant${bad > 1 ? "s have" : " has"} errors` : "the setup has errors"} (shown under ${bad ? "them" : "the bar"})`, "error");
+  }
+  renderBuild();
+}
+
+/** The PDF pane's reading position for each view (the document, each board), kept across switches. */
+const viewPos = new Map<string, { page: number; y: number }>();
+let shownView = "";
+
+/** The board's build in the PDF pane (null when it has none yet). */
+async function loadBoardOutputs(sources: Record<string, string>): Promise<boolean> {
+  if (!S.doc || !inBoard()) return false;
+  const path = S.current!.path;
+  const name = boardName(path);
+  memo().lastBoard = name;
+  const o = await td.boardOutputs(S.doc.id, name);
+  if (!boards.some((b) => b.name === name)) await loadBoards();
+  if (!o.pdf || !o.snippets) return false;
+  const link = boardLink(path);
+  const view = `board:${name}`;
+  await pdf.load(o.pdf, o.synctex, sources, {
+    build: o.snippets,
+    file: path,
+    board: {
+      name,
+      linkText: link ? `${link.label ?? `the figure at line ${link.line}`} in ${link.file}` : null,
+      promoted: link?.promoted ?? null,
+      boards: boards.map((b) => b.name),
+    },
+  });
+  restoreView(view);
+  return true;
+}
+
+/** Called after a load: back to where this view was last read. */
+function restoreView(view: string) {
+  if (view !== shownView) {
+    const p = viewPos.get(view);
+    if (p) pdf.restorePosition(p);
+    else if (view.startsWith("board:")) pdf.scroller.scrollTop = 0; // the bar and the Current tile
+  }
+  shownView = view;
+}
+
+/** Remembers where the view on screen was read, before another replaces it. */
+function leaveView() {
+  if (shownView) viewPos.set(shownView, pdf.position());
 }
 
 // ------------------------------------------------------------------ save & build
@@ -867,6 +1257,7 @@ async function saveAndBuild() {
 
 async function build() {
   if (!S.doc) return;
+  if (inBoard()) return buildBoardNow();
   S.building = true;
   S.buildState = "running";
   S.log = "";
@@ -917,6 +1308,18 @@ function snapshotSources(): Record<string, string> {
 async function refreshOutputs(sources = snapshotSources()) {
   if (!S.doc) return;
   try {
+    const view = inBoard() ? `board:${boardName(S.current!.path)}` : "doc";
+    if (view !== shownView) leaveView();
+    if (inBoard()) {
+      if (!S.turnPdf && !(await loadBoardOutputs(sources))) {
+        if (!S.building) {
+          message("This board has no build yet: building it");
+          void buildBoardNow();
+        }
+      }
+      render();
+      return;
+    }
     const o = await td.outputs(S.doc.id, S.doc.main);
     if (o.log) {
       if (!S.building) S.log = o.log;
@@ -926,8 +1329,16 @@ async function refreshOutputs(sources = snapshotSources()) {
     if (o.pdf && !S.turnPdf) {
       const snip = isSnippets() && o.snippets ? { build: o.snippets, file: S.doc.main } : null;
       await pdf.load(o.pdf, o.synctex, sources, snip);
+      restoreView("doc");
       if (S.buildState === "none") S.buildState = "ok";
-    } else if (S.buildState === "none") message("No build yet: :w or ␣b builds");
+    } else {
+      // back from a board to a document with no build: don't leave the board's pages up
+      if (!S.turnPdf && pdf.snippets?.board) {
+        pdf.clear();
+        shownView = "doc";
+      }
+      if (S.buildState === "none") message("No build yet: :w or ␣b builds");
+    }
   } catch (e) {
     message(`Could not fetch the build: ${(e as Error).message}`, "error");
   }
@@ -1030,9 +1441,13 @@ function onDocEvent(docId: string, ev: DocEvent) {
     S.remoteHead = ev.commit;
     if (ev.editor) S.remoteEditor = ev.editor;
     if (ev.commit && ev.commit !== S.commit) schedulePull();
+  } else if (ev.type === "board") {
+    // a board built by Claude, MCP or the CLI: show it if it is on screen
+    if (S.building || S.turnPdf) return;
+    if (inBoard() && boardName(S.current!.path) === ev.name) S.pulling.then(() => refreshOutputs());
   } else if (ev.type === "build" && ev.status !== "running") {
     // the editor's own builds load their PDF themselves
-    if (S.building || S.turnPdf) return;
+    if (S.building || S.turnPdf || inBoard()) return;
     if (ev.commit === S.commit) refreshOutputs();
     else if (ev.commit === S.remoteHead) S.pulling.then(() => {
       if (S.commit === ev.commit) refreshOutputs();
@@ -1053,7 +1468,7 @@ function schedulePull() {
 // ------------------------------------------------------------------ ex commands and leader keys
 
 /** What each command in the table (src/shared/commands.ts) does, by id. */
-const RUN: Record<string, (args: string, from: { visual?: boolean }) => void> = {
+const RUN: Record<string, (args: string, from: { visual?: boolean; bang?: boolean }) => void> = {
   "focus-editor": () => setFocus("source"),
   "focus-pdf": () => setFocus("pdf"),
   "focus-chat": () => {
@@ -1103,7 +1518,19 @@ const RUN: Record<string, (args: string, from: { visual?: boolean }) => void> = 
   "new-document": () => home.newDocument(),
   "new-from-folder": () => home.newDocument(undefined, true),
   "new-snippets": () => home.newDocument(undefined, false, "snippets"),
-  "new-snippet": (args) => addSnippet(args.trim()),
+  "new-snippet": (args) => (snippetsPath() ? addSnippet(args.trim()) : void lastBoard()),
+  "snippet-this": (args, from) => void snippetThis(args, !!from.visual),
+  boards: () => void listBoards(),
+  board: (args) => (args.trim() ? void openBoard(args.trim()) : void listBoards()),
+  "board-back": () => void boardBack(),
+  "dup-snippet": (args) => void dupSnippet(args.trim()),
+  promote: (args, from) => void promoteVariant(args.trim(), !!from.bang),
+  "keep-only": (args) => void keepOnlyVariant(args.trim()),
+  "delete-snippet": (args) => void deleteVariant(args.trim()),
+  "board-delete": (args) => void deleteBoard(args.trim()),
+  variants: (args) => void askVariants(args),
+  "next-snippet": () => stepSnippet(1),
+  "prev-snippet": () => stepSnippet(-1),
   "copy-snippet": () => copySnippet(),
   "copy-snippet-image": () => void copySnippetImage(),
   "export-snippet": () => void exportSnippet(),
@@ -1200,7 +1627,7 @@ function renderUpdatePill() {
 }
 
 /** Runs a command from the table, from any of its keys, its ex names or the menu. */
-function runCommand(id: string, args = "", from: { visual?: boolean } = {}) {
+function runCommand(id: string, args = "", from: { visual?: boolean; bang?: boolean } = {}) {
   const fn = RUN[id];
   if (!fn) return message(`No command ${id}`, "error");
   try {
@@ -1217,10 +1644,10 @@ function normalMode() {
   if (v.cmdline || v.mode !== "normal") v.feed("<Esc>");
 }
 
-function exCommand(cmd: string, args: string, _bang: boolean): boolean {
+function exCommand(cmd: string, args: string, bang: boolean): boolean {
   const c = byEx(cmd);
   if (!c) return false;
-  runCommand(c.id, args);
+  runCommand(c.id, args, { bang });
   return true;
 }
 

@@ -27,6 +27,22 @@ export interface PdfCallbacks {
   /** PDF scrolled by the user while latched: the source should follow. */
   onLatchScroll(file: string, line: number): void;
   onStatus(): void;
+  /** A button on a snippet board: on a variant's page (sn), or on the board bar (sn null). */
+  onSnippetAction?(action: SnippetAction, sn: SnippetInfo | null, arg?: string): void;
+}
+
+/** What the buttons over a board's pages and on its bar do. */
+export type SnippetAction = "promote" | "duplicate" | "variants" | "copy" | "delete" | "back" | "open-board" | "new-board" | "delete-board";
+
+/** A board's bar over its pages. */
+export interface BoardView {
+  name: string;
+  /** "fig:sweep in main.tex", or null for a board linked to nothing. */
+  linkText: string | null;
+  /** The variant last promoted into the figure. */
+  promoted: string | null;
+  /** Every board of the document, for the switcher. */
+  boards: string[];
 }
 
 interface PageView {
@@ -62,6 +78,8 @@ export interface SnippetView {
   build: SnippetBuild;
   /** The snippets file, for jumps from a label. */
   file: string;
+  /** Set for a snippet board: a bar on top, a Current tile, buttons over each page. */
+  board?: BoardView;
 }
 
 export class PdfPane {
@@ -201,6 +219,10 @@ export class PdfPane {
     this.pagesEl.replaceChildren();
     this.st = null;
     this.idx = null;
+    if (this.snippets) {
+      this.snippets = null;
+      this.fitWidth = true;
+    }
   }
 
   /**
@@ -229,20 +251,112 @@ export class PdfPane {
       }
       return d;
     };
+    const board = sv.board;
+    if (board) out.push(this.boardBar(board));
+    for (const n of sv.build.notes ?? []) out.push(el("pdf-snip-note", n));
     if (sv.build.errors.length) out.push(el("pdf-snip-label", "Setup"), errs(sv.build.errors, true));
     const used = new Set<number>();
     const ordered: SnippetInfo[] = [...sv.build.snippets].sort((a, b) => a.line - b.line);
-    ordered.forEach((sn, i) => {
-      out.push(el("pdf-snip-label", sn.title || `Snippet ${i + 1}`, sn.line));
+    let k = 0;
+    ordered.forEach((sn) => {
+      if (sn.current) {
+        const lab = el("pdf-snip-label current", "Current: the figure as it is in the document");
+        lab.title = "Click to go to the figure";
+        lab.addEventListener("click", () => this.cb.onSnippetAction?.("back", sn));
+        out.push(lab);
+      } else {
+        k++;
+        const promoted = board && board.promoted && board.promoted === sn.title ? "  ·  in the document" : "";
+        out.push(el("pdf-snip-label", (sn.title || `Snippet ${k}`) + promoted, sn.line));
+      }
       const div = sn.page ? divs[sn.page - 1] : undefined;
       if (div && sn.page && !used.has(sn.page)) {
         used.add(sn.page);
+        if (board) div.appendChild(this.tileBar(sn));
         out.push(div);
         if (sn.errors.length) out.push(errs(sn.errors, false));
       } else out.push(sn.errors.length ? errs(sn.errors, true) : el("pdf-snip-card", "Nothing to show", sn.line));
     });
     divs.forEach((d, i) => used.has(i + 1) || out.push(d));
     return out;
+  }
+
+  /** A board's bar: its name and figure, a switcher, new and delete. */
+  private boardBar(b: BoardView): HTMLElement {
+    const bar = document.createElement("div");
+    bar.className = "pdf-board-bar";
+    const btn = (text: string, title: string, fn: () => void) => {
+      const x = document.createElement("button");
+      x.textContent = text;
+      x.title = title;
+      x.addEventListener("click", (e) => {
+        e.stopPropagation();
+        fn();
+      });
+      return x;
+    };
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = `Board ${b.name}`;
+    bar.appendChild(name);
+    if (b.linkText) bar.appendChild(btn(`for ${b.linkText}`, "Back to the figure (␣S)", () => this.cb.onSnippetAction?.("back", null)));
+    else {
+      const s = document.createElement("span");
+      s.className = "muted";
+      s.textContent = "not linked to a figure";
+      bar.appendChild(s);
+    }
+    const sp = document.createElement("span");
+    sp.className = "grow";
+    bar.appendChild(sp);
+    if (b.boards.length > 1) {
+      const sel = document.createElement("select");
+      sel.title = "Open another board";
+      for (const n of b.boards) {
+        const o = document.createElement("option");
+        o.value = n;
+        o.textContent = n;
+        o.selected = n === b.name;
+        sel.appendChild(o);
+      }
+      sel.addEventListener("change", () => this.cb.onSnippetAction?.("open-board", null, sel.value));
+      bar.appendChild(sel);
+    }
+    bar.appendChild(btn("Variants…", "Ask Claude for more variants (:Variants)", () => this.cb.onSnippetAction?.("variants", null)));
+    bar.appendChild(btn("New board", "A new empty board (␣S on a figure makes one for it)", () => this.cb.onSnippetAction?.("new-board", null)));
+    bar.appendChild(btn("Delete board", "Delete this board (its history keeps it)", () => this.cb.onSnippetAction?.("delete-board", null)));
+    return bar;
+  }
+
+  /** The buttons over a board page, shown on hover. */
+  private tileBar(sn: SnippetInfo): HTMLElement {
+    const bar = document.createElement("div");
+    bar.className = "pdf-tile-bar";
+    const acts: [SnippetAction, string, string][] = sn.current
+      ? [
+          ["variants", "Variants…", "Ask Claude for variants of this figure"],
+          ["back", "Go to figure", "Back to the figure in the document"],
+        ]
+      : [
+          ["promote", "Promote", "Put this variant into the document's figure (:Promote)"],
+          ["duplicate", "Duplicate", "A copy of this variant after it, to change (:Dup)"],
+          ["variants", "Variants…", "Ask Claude for variants of this one"],
+          ["copy", "Copy LaTeX", "Copy this variant's LaTeX"],
+          ["delete", "Delete", "Delete this variant from the board"],
+        ];
+    for (const [a, text, title] of acts) {
+      const x = document.createElement("button");
+      x.textContent = text;
+      x.title = title;
+      if (a === "delete") x.className = "danger";
+      x.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.cb.onSnippetAction?.(a, sn);
+      });
+      x.addEventListener("dblclick", (e) => e.stopPropagation());
+      bar.appendChild(x);
+    }
+    return bar;
   }
 
   /** The snippet whose page is `n`, in a snippet build. */
@@ -435,6 +549,11 @@ export class PdfPane {
       if (v.div.offsetTop + v.div.offsetHeight > top) return { page: v.n, y: Math.max(0, (top - v.div.offsetTop) / this.scale) };
     }
     return { page: this.pages.length, y: 0 };
+  }
+
+  /** Scrolls back to a position from `position()`. */
+  restorePosition(p: { page: number; y: number }) {
+    this.restore(p);
   }
 
   private restore(p: { page: number; y: number }) {

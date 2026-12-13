@@ -143,6 +143,18 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 .pdf-snip-errors { margin-top: -6px; }
 .pdf-snip-error { white-space: pre-wrap; cursor: pointer; }
 .pdf-snip-error:hover { text-decoration: underline; }
+/* snippet boards: a bar on top, a Current tile, buttons over each page on hover */
+.pdf-board-bar { position: sticky; top: 0; z-index: 3; align-self: stretch; display: flex; align-items: center; gap: 8px; padding: 6px 10px; margin: -14px -18px 0; background: var(--panel); border-bottom: 1px solid var(--line); font: 12px/1.3 system-ui, sans-serif; }
+.pdf-board-bar .name { font-weight: 600; }
+.pdf-board-bar .grow { flex: 1; }
+.pdf-board-bar button, .pdf-board-bar select, .pdf-tile-bar button { white-space: nowrap; font: 11px/1.2 system-ui, sans-serif; padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--ink); cursor: pointer; }
+.pdf-board-bar button:hover, .pdf-tile-bar button:hover { border-color: var(--ink); }
+.pdf-tile-bar { position: absolute; top: 4px; right: 4px; max-width: calc(100% - 8px); z-index: 2; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; opacity: 0; transition: opacity .12s; pointer-events: none; }
+.pdf-page:hover .pdf-tile-bar { opacity: 1; pointer-events: auto; }
+.pdf-tile-bar button { background: color-mix(in srgb, var(--panel) 92%, transparent); box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+.pdf-tile-bar button.danger:hover { border-color: var(--err); color: var(--err); }
+.pdf-snip-label.current { color: var(--ink); font-weight: 600; }
+.pdf-snip-note { align-self: center; max-width: min(560px, 90%); font: 12px/1.4 system-ui, sans-serif; color: var(--mute); }
 .kind-badge { margin-left: 6px; padding: 0 5px; border-radius: 3px; font-size: 10px; letter-spacing: .02em; vertical-align: 1px; border: 1px solid var(--line); color: var(--mute); }
 .pdf-overlay { position: absolute; inset: 0; pointer-events: none; }
 .pdf-links { position: absolute; inset: 0; pointer-events: none; }
