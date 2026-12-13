@@ -135,6 +135,15 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 .pdf-pages { box-sizing: border-box; width: max-content; min-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 14px 18px; }
 .pdf-page { position: relative; background: #fffefb; box-shadow: 0 1px 3px rgba(0,0,0,.25); flex: none; }
 .pdf-page canvas { display: block; }
+/* snippet documents: a label over each page, errors under it */
+.pdf-snip-label { align-self: center; margin-bottom: -8px; font: 11px/1.3 system-ui, sans-serif; color: var(--mute); cursor: pointer; max-width: 80%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pdf-snip-label:hover { color: var(--ink); text-decoration: underline; }
+.pdf-snip-card, .pdf-snip-errors { align-self: center; max-width: min(560px, 90%); box-sizing: border-box; font: 12px/1.4 "IBM Plex Mono", ui-monospace, monospace; color: var(--err); }
+.pdf-snip-card { padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--err) 50%, transparent); border-radius: 4px; background: color-mix(in srgb, var(--err) 7%, transparent); cursor: pointer; min-width: 160px; }
+.pdf-snip-errors { margin-top: -6px; }
+.pdf-snip-error { white-space: pre-wrap; cursor: pointer; }
+.pdf-snip-error:hover { text-decoration: underline; }
+.kind-badge { margin-left: 6px; padding: 0 5px; border-radius: 3px; font-size: 10px; letter-spacing: .02em; vertical-align: 1px; border: 1px solid var(--line); color: var(--mute); }
 .pdf-overlay { position: absolute; inset: 0; pointer-events: none; }
 .pdf-links { position: absolute; inset: 0; pointer-events: none; }
 .pdf-link { position: absolute; pointer-events: auto; cursor: pointer; border-radius: 2px; }

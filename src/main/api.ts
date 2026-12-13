@@ -131,6 +131,12 @@ export class Api {
     }
   }
 
+  /** One snippet's cropped page of a snippet document's build (the head's by default). */
+  async snippetPdf(id: string, page: number, rev?: string): Promise<Buffer> {
+    const r = await this.req(`/documents/${enc(id)}/snippets/pdf?page=${page}` + (rev ? `&rev=${enc(rev)}` : ""));
+    return Buffer.from(await r.arrayBuffer());
+  }
+
   versions(id: string, limit = 50) {
     return this.json<Version[]>(`/documents/${enc(id)}/versions?limit=${limit}`);
   }

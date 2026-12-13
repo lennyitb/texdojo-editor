@@ -8,6 +8,8 @@ import { conflictAt, firstConflict, MARK_OURS, MARK_SEP, MARK_THEIRS, merge3, pi
 import type { VimEngine } from "../vim/engine.js";
 import { parseLog, relPath, type Diagnostic } from "./log.js";
 import { PdfPane, renderForPrint } from "./pdf.js";
+import { newSnippet, parseSnippets, snippetAtLine, snippetBody } from "../shared/snippets.js";
+import { pdfFileName } from "../shared/names.js";
 import { Home } from "./home.js";
 import { SettingsView, updateLine } from "./settings.js";
 import { SearchTab } from "./search.js";
@@ -595,6 +597,131 @@ function hasUnsaved() {
   return dirtyFiles().length > 0 || comments.dirty;
 }
 
+
+// ------------------------------------------------------------------ snippet documents
+
+function isSnippets(): boolean {
+  return S.doc?.kind === "snippets";
+}
+
+/**
+ * The snippets file the snippet commands work on, or null: a snippet document's main file.
+ * (One place to widen when other files hold snippets too.)
+ */
+function snippetsPath(): string | null {
+  return S.doc && isSnippets() ? S.doc.main : null;
+}
+
+/** The snippets file's editor, opened if it isn't. */
+async function snippetsFile() {
+  const path = snippetsPath();
+  if (!path) return null;
+  if (S.current?.path !== path) await openFile(path);
+  return S.current?.path === path ? S.current : null;
+}
+
+/**
+ * The snippet commands act on: the one whose page is in view when the PDF has focus, else the
+ * one the cursor is in. Its source span (from the current text) and its page in the last build.
+ */
+function currentSnippet(): { line: number; end: number; title: string; page: number | null } | null {
+  const path = snippetsPath();
+  if (!path) {
+    message("Snippet commands work in snippet documents (:NewSnippets makes one)", "error");
+    return null;
+  }
+  const text = S.files.get(path)?.editor.text ?? S.texts[path] ?? "";
+  const spans = parseSnippets(text);
+  let line: number | null = null;
+  if (S.focus === "pdf") {
+    const sn = pdf.snippetOfPage(pdf.position().page);
+    if (sn) line = sn.line;
+  } else if (S.current?.path === path) line = S.current.editor.vim.cursor.line + 1;
+  const span = line ? snippetAtLine(spans, line) : null;
+  if (!span) {
+    message(S.focus === "pdf" ? "No snippet on this page" : "Put the cursor in a snippet (or go to its page in the PDF)", "error");
+    return null;
+  }
+  const built = pdf.snippets?.build.snippets.find((x) => x.line === span.line && x.title === span.title) ?? pdf.snippetAt(span.line);
+  return { ...span, page: built?.page ?? null };
+}
+
+/** ␣s / :Snippet [title]: a new snippet after the current one, cursor in its body, insert mode. */
+async function addSnippet(title: string) {
+  if (!snippetsPath()) return void currentSnippet();
+  const f = await snippetsFile();
+  if (!f) return;
+  const ed = f.editor;
+  const r = newSnippet(ed.text, ed.vim.cursor.line + 1, title);
+  ed.replaceRange(r.insert, { line: r.at, ch: 0 });
+  setFocus("source", false);
+  if (title) {
+    ed.goto(r.body, 0);
+    ed.vim.enterInsert("o", 1, { line: r.body, ch: 0 });
+  } else {
+    // cursor between the braces, to type the title
+    ed.goto(r.body - 1, "\\snippet{".length);
+    ed.vim.enterInsert("i", 1, { line: r.body - 1, ch: "\\snippet{".length });
+  }
+  ed.decorate();
+}
+
+function copySnippet() {
+  const sn = currentSnippet();
+  const path = snippetsPath();
+  if (!sn || !path) return;
+  const text = S.files.get(path)?.editor.text ?? S.texts[path] ?? "";
+  const body = snippetBody(text, { line: sn.line, end: sn.end, title: sn.title });
+  td.clipboardWrite(body + "\n");
+  message(`Copied the LaTeX of ${sn.title || "the snippet"}`);
+}
+
+async function copySnippetImage() {
+  const sn = currentSnippet();
+  if (!sn) return;
+  if (!sn.page) return message("This snippet has no page in the last build: build it first (␣b)", "error");
+  const png = await pdf.pagePng(sn.page, 3);
+  if (!png) return message("There is no PDF to copy from", "error");
+  await td.copyImage(png);
+  message(`Copied ${sn.title || "the snippet"} as an image${hasUnsaved() ? " (the last build: unsaved edits are not in it)" : ""}`);
+}
+
+async function exportSnippet() {
+  const sn = currentSnippet();
+  if (!sn || !S.doc) return;
+  if (!sn.page) return message("This snippet has no page in the last build: build it first (␣b)", "error");
+  try {
+    const name = pdfFileName(sn.title || `${S.doc.title} - snippet`, S.doc.slug);
+    const path = await td.exportSnippet(S.doc.id, sn.page, name);
+    if (!path) return message("Export cancelled");
+    message(`Saved ${sn.title || "the snippet"} to ${path.replace(/^\/Users\/[^/]+/, "~")}`);
+  } catch (e) {
+    message(`Export failed: ${(e as Error).message}`, "error");
+  }
+}
+
+/** :SendSnippet doc [file]: appends the snippet's LaTeX to another document (its main file by default). */
+async function sendSnippet(args: string) {
+  const sn = currentSnippet();
+  if (!sn || !S.doc) return;
+  const [key, file] = args.split(/\s+/).filter(Boolean);
+  if (!key) return message("Usage: :SendSnippet <document short name> [file]", "error");
+  const docs = await td.listDocuments();
+  const target = docs.find((d) => d.slug === key || d.id === key) ?? docs.find((d) => d.title.toLowerCase() === key.toLowerCase());
+  if (!target) return message(`No document ${key}`, "error");
+  if (target.id === S.doc.id) return message("That is this document", "error");
+  const src = snippetsPath()!;
+  const text = S.files.get(src)?.editor.text ?? S.texts[src] ?? "";
+  const body = snippetBody(text, { line: sn.line, end: sn.end, title: sn.title });
+  const path = file || target.main;
+  try {
+    const r = await td.appendToDocument(target.id, path, body);
+    message(`Added ${sn.title || "the snippet"} to the end of ${path} in ${target.title} (${r.commit.slice(0, 7)})`);
+  } catch (e) {
+    message(`Could not add it: ${(e as Error).message}`, "error");
+  }
+}
+
 // ------------------------------------------------------------------ save & build
 
 /**
@@ -772,6 +899,11 @@ async function build() {
   }
   S.builtAt = Date.now();
   await refreshOutputs(sources);
+  const sb = pdf.snippets?.build;
+  if (S.buildState === "ok" && sb) {
+    const bad = sb.snippets.filter((x) => x.errors.length).length;
+    if (bad || sb.errors.length) message(`Built in ${secs} s; ${bad ? `${bad} snippet${bad > 1 ? "s have" : " has"} errors` : "the setup has errors"} (shown under ${bad ? "them" : "the first label"})`, "error");
+  }
   if (S.buildState === "failed") openDrawer("problems");
   renderBuild();
 }
@@ -792,7 +924,8 @@ async function refreshOutputs(sources = snapshotSources()) {
       applyDiagnostics();
     }
     if (o.pdf && !S.turnPdf) {
-      await pdf.load(o.pdf, o.synctex, sources);
+      const snip = isSnippets() && o.snippets ? { build: o.snippets, file: S.doc.main } : null;
+      await pdf.load(o.pdf, o.synctex, sources, snip);
       if (S.buildState === "none") S.buildState = "ok";
     } else if (S.buildState === "none") message("No build yet: :w or ␣b builds");
   } catch (e) {
@@ -969,6 +1102,12 @@ const RUN: Record<string, (args: string, from: { visual?: boolean }) => void> = 
   documents: () => showDocuments(),
   "new-document": () => home.newDocument(),
   "new-from-folder": () => home.newDocument(undefined, true),
+  "new-snippets": () => home.newDocument(undefined, false, "snippets"),
+  "new-snippet": (args) => addSnippet(args.trim()),
+  "copy-snippet": () => copySnippet(),
+  "copy-snippet-image": () => void copySnippetImage(),
+  "export-snippet": () => void exportSnippet(),
+  "send-snippet": (args) => void sendSnippet(args.trim()),
   "rename-document": () => {
     const d = home.selected() ?? S.doc;
     if (!d) return message("Open or select a document to rename", "error");

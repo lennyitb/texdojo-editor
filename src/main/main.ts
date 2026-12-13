@@ -1,12 +1,12 @@
 // Electron main process: the window, the server connection and every network call.
 
 import { pdfFileName } from "../shared/names.js";
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, normalize, sep } from "node:path";
 import { gunzipSync } from "node:zlib";
-import type { AcceptMode, BuildOutputs, Connection, OpenedDocument, Prefs, PrintPage, RunEvent, SaveOptions, StartRun, StreamEvent } from "../shared/types.js";
+import type { AcceptMode, BuildOutputs, Connection, OpenedDocument, Prefs, PrintPage, RunEvent, SaveOptions, SnippetBuild, StartRun, StreamEvent } from "../shared/types.js";
 import { Api } from "./api.js";
 import { byId, COMMANDS } from "../shared/commands.js";
 import { writeZip } from "./zip.js";
@@ -139,7 +139,20 @@ async function save(id: string, files: Record<string, string>, deleted: string[]
 async function outputs(id: string, main: string): Promise<BuildOutputs> {
   const a = need();
   const stem = basename(main).replace(/\.[^.]+$/, "");
-  const [pdf, sync, log] = await Promise.all([a.output(id, `${stem}.pdf`), a.output(id, `${stem}.synctex.gz`), a.output(id, `${stem}.log`)]);
+  const [pdf, sync, log, snip] = await Promise.all([
+    a.output(id, `${stem}.pdf`),
+    a.output(id, `${stem}.synctex.gz`),
+    a.output(id, `${stem}.log`),
+    a.output(id, `${stem}.snippets.json`).catch(() => null),
+  ]);
+  let snippets: SnippetBuild | null = null;
+  if (snip) {
+    try {
+      snippets = JSON.parse(snip.toString("utf8")) as SnippetBuild;
+    } catch {
+      snippets = null;
+    }
+  }
   let synctex: string | null = null;
   if (sync) {
     try {
@@ -148,7 +161,7 @@ async function outputs(id: string, main: string): Promise<BuildOutputs> {
       synctex = sync.toString("utf8");
     }
   }
-  return { pdf: pdf ? new Uint8Array(pdf) : null, synctex, log: log?.toString("utf8") ?? null };
+  return { pdf: pdf ? new Uint8Array(pdf) : null, synctex, log: log?.toString("utf8") ?? null, snippets };
 }
 
 // ------------------------------------------------------------------ export to disk
@@ -207,6 +220,30 @@ async function exportDoc(id: string, what: "pdf" | "zip" | "folder", overrides: 
   }
   shell.showItemInFolder(join(root, list.find((e) => e.path === doc.main)?.path ?? list[0]?.path ?? ""));
   return root;
+}
+
+/** Saves one snippet's cropped page where the user picks. */
+async function exportSnippet(id: string, page: number, name: string): Promise<string | null> {
+  const a = need();
+  const pdf = await a.snippetPdf(id, page);
+  const r = await dialog.showSaveDialog(win!, { title: "Export Snippet", defaultPath: join(app.getPath("downloads"), name), filters: [{ name: "PDF", extensions: ["pdf"] }] });
+  if (r.canceled || !r.filePath) return null;
+  writeFileSync(r.filePath, pdf);
+  shell.showItemInFolder(r.filePath);
+  return r.filePath;
+}
+
+/** Appends `text` to `path` in another document, as one commit on its head. */
+async function appendToDocument(id: string, path: string, text: string): Promise<{ commit: string }> {
+  const a = need();
+  const rel = safeRel(path);
+  if (!rel) throw new Error(`${path} is not a file name in a document`);
+  const { commit, entries } = await a.archive(id);
+  const cur = entries.find((e) => e.path === rel)?.data.toString("utf8") ?? "";
+  const sepr = !cur || cur.endsWith("\n\n") ? "" : cur.endsWith("\n") ? "\n" : "\n\n";
+  const data = Buffer.from(cur + sepr + text.replace(/\s*$/, "\n"), "utf8");
+  const r = await a.putFiles(id, commit ?? "", [{ path: rel, data }], [], `Add a snippet to ${rel}`);
+  return { commit: r.commit };
 }
 
 // ------------------------------------------------------------------ print
@@ -497,6 +534,9 @@ function setupIpc() {
   handle("createFromFolder", (req: { title: string; slug?: string; engine?: string }, dir: string, main: string | null) => createFromFolder(req, dir, main));
   handle("print", printPages);
   handle("exportDoc", (id: string, what: "pdf" | "zip" | "folder", overrides?: Record<string, string>) => exportDoc(id, what, overrides));
+  handle("exportSnippet", (id: string, page: number, name: string) => exportSnippet(id, page, name));
+  handle("copyImage", (png: Uint8Array) => clipboard.write([new ClipboardItem({ "image/png": new Blob([Buffer.from(png)], { type: "image/png" }) })]));
+  handle("appendToDocument", (id: string, path: string, text: string) => appendToDocument(id, path, text));
   ipcMain.on("dragOut", (e, id: string, paths: string[], texts: Record<string, string>) => dragOut(e, id, paths, texts));
   ipcMain.on("clipboardRead", (e) => (e.returnValue = clipboard.readText()));
   ipcMain.on("clipboardWrite", (_e, t: string) => clipboard.writeText(t));

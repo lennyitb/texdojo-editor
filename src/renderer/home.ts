@@ -207,7 +207,7 @@ export class Home {
                   h(
                     "div",
                     { class: "card-body" },
-                    h("div", { class: "card-title", text: d.title }),
+                    h("div", { class: "card-title", text: d.title }, ...snippetBadge(d)),
                     h("div", { class: "muted small", text: `${ago(d.updated_at)}${d.last_editor ? " by " + d.last_editor : ""}` }),
                     buildBadge(d),
                   ),
@@ -287,7 +287,7 @@ export class Home {
           },
           ondblclick: () => this.host.open(d.id),
         },
-        h("span", { class: "doc-title" }, h("span", { class: "t", text: d.title }), h("span", { class: "s mono", text: d.slug })),
+        h("span", { class: "doc-title" }, h("span", { class: "t", text: d.title }, ...snippetBadge(d)), h("span", { class: "s mono", text: d.slug })),
         h("span", { class: "tags" }, ...d.tags.map((t) => h("span", { class: "chip-tag", text: t }))),
         h("span", { class: "muted", text: ago(d.updated_at) }),
         h("span", { text: d.last_editor ?? "—" }),
@@ -488,7 +488,7 @@ export class Home {
   }
 
   /** The new-document form, optionally duplicating a document. */
-  newDocument(from?: DocumentInfo, fromFolder = false) {
+  newDocument(from?: DocumentInfo, fromFolder = false, start?: string) {
     if (!this.visible) this.show(this.view);
     this.closeForm();
     const title = h("input", { value: from ? `${from.title} (copy)` : "", placeholder: "Lab 10: Resonance", spellcheck: "false" }) as HTMLInputElement;
@@ -497,11 +497,13 @@ export class Home {
       "select",
       {},
       h("option", { value: "article", text: "Article (the server's starter)" }),
+      h("option", { value: "snippets", text: "Snippets (equations and figures, no preamble)" }),
       h("option", { value: "empty", text: "Empty" }),
       h("option", { value: "folder", text: "A folder on this Mac…" }),
       ...this.docs.map((d) => h("option", { value: d.slug, text: `Copy of ${d.title}` })),
     ) as HTMLSelectElement;
     if (from) template.value = from.slug;
+    else if (start) template.value = start;
     const engine = h("select", {}, ...["lualatex", "pdflatex", "xelatex"].map((e) => h("option", { value: e, text: engineName(e) }))) as HTMLSelectElement;
     const err = h("div", { class: "error" });
     // a local folder to copy, picked when "Files from a folder" is chosen
@@ -777,4 +779,9 @@ function shellEscape(v: unknown): string {
 /** The TeX logo as \TeX sets it: T, then E lowered half an ex and kerned in on both sides, then X. */
 function texLogo(): HTMLElement {
   return h("span", { class: "tex-logo", "aria-hidden": "true" }, "T", h("span", { class: "tex-e", text: "E" }), "X");
+}
+
+/** A small "snippets" tag after a snippet document's name. */
+function snippetBadge(d: DocumentInfo): HTMLElement[] {
+  return d.kind === "snippets" ? [h("span", { class: "kind-badge", text: "snippets", title: "Snippet document: each \\snippet is its own small page" })] : [];
 }
