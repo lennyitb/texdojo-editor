@@ -81,6 +81,14 @@ export class ChatBox {
     return this._disabled;
   }
 
+  /** Sends what is in the box (Enter, or the Send button) and empties it. */
+  submit() {
+    const t = this.text.trim();
+    if (!t || this._disabled) return;
+    this.cb.send(t);
+    this.clear();
+  }
+
   focus() {
     if (this._disabled) return false;
     this.editor.focus();
@@ -142,11 +150,7 @@ export class ChatBox {
         else this.vim.feed("<CR>");
         return;
       }
-      const t = this.text.trim();
-      if (t) {
-        this.cb.send(t);
-        this.clear();
-      }
+      this.submit();
       return;
     }
     if (e.key === "Escape" && this.vim.mode === "normal" && !this.vim.cmdline && !this.vim.showcmd) {

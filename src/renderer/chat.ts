@@ -3,6 +3,7 @@
 // turns reach the editor even when another chat is on screen.
 
 import type { AcceptMode, AgentRun, Bridge, RunEvent, Session } from "../shared/types.js";
+import { renderMarkdown } from "./markdown.js";
 
 export const MODELS: { id: string; label: string }[] = [
   { id: "", label: "Default model" },
@@ -66,6 +67,12 @@ export interface ChatHost {
   review(session: Session): void;
   focusSource(): void;
   render(): void;
+  /** Sends what is in the chat box (the Send button). */
+  sendBox(): void;
+  /** The paperclip: attach a folder read-only for Claude to read. */
+  attach(): void;
+  /** Focus back to the chat box (after the chats menu closes). */
+  focusBox(): void;
 }
 
 const h = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: (Node | string | null | undefined | false)[]) => {
@@ -208,6 +215,9 @@ export function applyEvent(c: Chat, run: string, ev: RunEvent): "merged" | "reve
     }
     case "limit":
       items.push({ kind: "note", text: `Stopped at the run's ${String(ev.limit)} limit`, error: true });
+      return null;
+    case "title":
+      for (const r of c.runs) r.title = String(ev.title ?? "") || null;
       return null;
     case "error":
       items.push({ kind: "note", text: String(ev.message ?? "error"), error: true });
@@ -623,9 +633,9 @@ export class ChatPanel {
 
   // -------------------------------------------------------------- rendering
 
-  /** A chat's title: the first line of its first prompt. */
+  /** A chat's title: Claude's (or the one it was renamed to), else its first prompt's first line. */
   title(c: Chat): string {
-    return firstLine(c.runs[0]?.prompt ?? "New chat");
+    return c.runs.find((r) => r.title)?.title ?? firstLine(c.runs[0]?.prompt ?? "New chat");
   }
 
   chatState(c: Chat): { text: string; cls: string } {
@@ -637,45 +647,260 @@ export class ChatPanel {
     return { text: r.status === "done" ? "done" : r.status, cls: "" };
   }
 
-  renderList(): HTMLElement[] {
-    const kids: HTMLElement[] = [];
-    kids.push(h("div", { class: "muted chat-hint", text: "Type below to start a new chat. Each chat works on its own branch; ␣n starts another." }));
-    if (!this.chats.length) return kids;
-    kids.push(h("div", { class: "muted", text: "Chats" }));
-    for (const c of this.chats) {
-      const st = this.chatState(c);
-      const r = this.last(c);
-      kids.push(
-        h(
-          "button",
-          { class: "chat-row", onclick: () => this.open(c) },
-          h("span", { class: "chat-title", text: this.title(c) }),
-          h("span", { class: `chat-state ${st.cls}`, text: st.text }),
-          h("span", { class: "chat-age muted", text: r ? ago(r.ended_at ?? r.started_at) : "" }),
-        ),
-      );
-    }
-    return kids;
+  // -------------------------------------------------------------- the chats menu
+
+  /** The menu of this document's chats under the title, while open. */
+  menu: { q: string; sel: number } | null = null;
+  /** The title being renamed in place. */
+  renaming = false;
+
+  /** Opens or closes the chats menu (the title's ⌄, :Chats). */
+  toggleMenu(open = !this.menu) {
+    this.menu = open ? { q: "", sel: 0 } : null;
+    this.renaming = false;
+    this.host.render();
+    if (open) requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".chat-menu input")?.focus());
   }
 
-  renderChat(c: Chat): HTMLElement[] {
-    const kids: HTMLElement[] = [];
-    if (c.accept === "manual") kids.push(h("div", { class: "notice", text: "Manual: Claude's turns stay on this chat's branch. Look at a turn's diff or PDF, then switch to accept edits (␣a) to merge them." }));
-    for (const it of c.items) kids.push(this.renderItem(c, it));
+  private menuChats(): Chat[] {
+    const q = this.menu?.q.trim().toLowerCase() ?? "";
+    return q ? this.chats.filter((c) => this.title(c).toLowerCase().includes(q)) : this.chats;
+  }
+
+  /** Renames the chat on screen (:RenameChat, or Rename in the menu). */
+  async rename(title: string) {
+    const c = this.current;
     const r = this.last(c);
-    if (c.busy) kids.push(h("div", { class: "chat-working muted", text: "Claude is working… ⌘. interrupts" }));
-    else if (r && !LIVE.has(r.status) && r.usage?.calls) kids.push(h("div", { class: "muted chat-usage", text: `${r.usage.calls} calls · ${fmtTokens(r.usage.input_tokens + r.usage.cache_write_tokens + r.usage.output_tokens)} tokens · ≈$${r.usage.cost_usd.toFixed(2)} at API prices` }));
+    this.renaming = false;
+    if (!c || !r) return this.host.message("No chat to rename: send a message first");
+    if (!title.trim()) return this.host.render();
+    try {
+      const u = await this.td.runTitle(r.id, title.trim());
+      for (const x of c.runs) x.title = u.title ?? title.trim();
+    } catch (e) {
+      this.host.message(`Rename failed: ${(e as Error).message}`, "error");
+    }
+    this.host.render();
+  }
+
+  startRename() {
+    if (!this.current) return this.host.message("No chat to rename: send a message first");
+    this.menu = null;
+    this.renaming = true;
+    this.host.render();
+    requestAnimationFrame(() => {
+      const i = document.querySelector<HTMLInputElement>(".chat-rename");
+      i?.focus();
+      i?.select();
+    });
+  }
+
+  private renderMenu(): HTMLElement {
+    const m = this.menu!;
+    const list = this.menuChats();
+    m.sel = Math.max(0, Math.min(m.sel, list.length - 1));
+    const pick = (c: Chat) => {
+      this.menu = null;
+      void this.open(c);
+      this.host.focusBox();
+    };
+    const input = h("input", { class: "chat-menu-filter", placeholder: "Filter chats", spellcheck: "false", "aria-label": "Filter chats" }) as HTMLInputElement;
+    input.value = m.q;
+    input.addEventListener("input", () => {
+      m.q = input.value;
+      m.sel = 0;
+      this.host.render();
+      requestAnimationFrame(() => {
+        const i = document.querySelector<HTMLInputElement>(".chat-menu input");
+        if (i) {
+          i.focus();
+          i.setSelectionRange(i.value.length, i.value.length);
+        }
+      });
+    });
+    input.addEventListener("keydown", (e) => {
+      const move = (d: number) => {
+        m.sel = Math.max(0, Math.min(list.length - 1, m.sel + d));
+        this.host.render();
+        requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".chat-menu input")?.focus());
+      };
+      if (e.key === "Escape") {
+        this.toggleMenu(false);
+        this.host.focusBox();
+      } else if (e.key === "Enter") list[m.sel] && pick(list[m.sel]);
+      else if (e.key === "ArrowDown" || (e.ctrlKey && (e.key === "n" || e.key === "j"))) move(1);
+      else if (e.key === "ArrowUp" || (e.ctrlKey && (e.key === "p" || e.key === "k"))) move(-1);
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    return h(
+      "div",
+      { class: "chat-menu", role: "menu" },
+      input,
+      h(
+        "div",
+        { class: "chat-menu-list" },
+        ...list.map((c, i) => {
+          const st = this.chatState(c);
+          const r = this.last(c);
+          return h(
+            "button",
+            { class: "chat-menu-item" + (i === m.sel ? " sel" : "") + (c === this.current ? " cur" : ""), role: "menuitem", onclick: () => pick(c) },
+            h("span", { class: `dot ${st.cls}`, title: st.text }),
+            h("span", { class: "chat-title", text: this.title(c) }),
+            h("span", { class: "chat-age muted", text: r ? ago(r.ended_at ?? r.started_at) : "" }),
+          );
+        }),
+        list.length ? null : h("div", { class: "muted chat-menu-empty", text: this.chats.length ? "No chat matches." : "No chats yet." }),
+      ),
+      this.current ? h("button", { class: "chat-menu-item rename", onclick: () => this.startRename(), text: "Rename this chat…" }) : null,
+    );
+  }
+
+  /** The header: the chat's title with its menu of past chats, and New chat. */
+  renderHead(): HTMLElement {
+    const c = this.current;
+    const title = c ? this.title(c) : "New chat";
+    const st = c ? this.chatState(c) : null;
+    let titleEl: HTMLElement;
+    if (this.renaming && c) {
+      const input = h("input", { class: "chat-rename", "aria-label": "Chat title", spellcheck: "false" }) as HTMLInputElement;
+      input.value = title;
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") void this.rename(input.value);
+        else if (e.key === "Escape") {
+          this.renaming = false;
+          this.host.render();
+          this.host.focusBox();
+        } else return;
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      input.addEventListener("blur", () => this.renaming && void this.rename(input.value));
+      titleEl = input;
+    } else
+      titleEl = h(
+        "button",
+        { class: "chat-title-btn", title: this.chats.length ? "Past chats (:Chats)" : "No other chats yet", "aria-haspopup": "menu", "aria-expanded": String(!!this.menu), onclick: () => this.toggleMenu() },
+        st ? h("span", { class: `dot ${st.cls}`, title: st.text }) : null,
+        h("span", { class: "chat-head-title", text: title }),
+        h("span", { class: "chev", text: "⌄" }),
+      );
+    return h(
+      "div",
+      { class: "chat-head" },
+      titleEl,
+      h("button", { class: "btn small", title: "New chat (␣n)", onclick: () => this.newChat(), text: "New chat" }),
+      this.menu ? this.renderMenu() : null,
+    );
+  }
+
+  /** The row under the chat box: model, effort, accept edits, attach, usage and Send / Stop. */
+  renderComposer(): HTMLElement {
+    const c = this.current;
+    const opts = c ?? this.draft;
+    const sel = (values: { id: string; label: string }[], cur: string, on: (v: string) => void, title: string) =>
+      h(
+        "select",
+        { class: "chip-select", title, onchange: (e: Event) => on((e.target as HTMLSelectElement).value) },
+        ...values.map((v) => {
+          const o = h("option", { value: v.id, text: v.label });
+          if (v.id === cur) o.setAttribute("selected", "");
+          return o;
+        }),
+      );
+    const models = MODELS.some((m) => m.id === opts.model) ? MODELS : [...MODELS, { id: opts.model, label: opts.model }];
+    const r = this.last(c);
+    const live = this.live(c);
+    const working = !!c?.busy || !!(live && live.status !== "running");
+    const u = r?.usage;
+    const tokens = u ? u.input_tokens + u.cache_write_tokens + u.output_tokens : 0;
+    return h(
+      "div",
+      { class: "composer-row" },
+      sel(models, opts.model, (v) => this.setModel(v).catch((e) => this.host.message(e.message, "error")), "Model"),
+      sel(
+        EFFORTS.map((e) => ({ id: e, label: e ? `${e} effort` : "Default effort" })),
+        opts.effort,
+        (v) => this.setEffort(v).catch((e) => this.host.message(e.message, "error")),
+        "Effort",
+      ),
+      h("button", { class: "chip accept" + (opts.accept === "auto" ? " on" : ""), title: opts.accept === "auto" ? "Accept edits: each turn merges into main (␣a for manual)" : "Manual: turns wait on the chat's branch (␣a to accept edits)", onclick: () => this.toggleAccept(), text: opts.accept === "auto" ? "Accept edits" : "Manual" }),
+      h("button", { class: "chip icon", title: "Attach a folder read-only for Claude (⌘⇧O)", "aria-label": "Attach a folder", onclick: () => this.host.attach(), text: "📎" }),
+      h("span", { class: "grow" }),
+      working ? h("span", { class: "composer-working muted", text: live?.status === "queued" ? "Queued…" : "Working…" }) : null,
+      u?.calls ? h("span", { class: "usage-meter muted", title: `${u.calls} calls · ${fmtTokens(u.input_tokens)} in · ${fmtTokens(u.output_tokens)} out · ${fmtTokens(u.cache_read_tokens)} cache read · ≈$${u.cost_usd.toFixed(2)} at API prices`, text: `${fmtTokens(tokens)} tok` }) : null,
+      working
+        ? h("button", { class: "btn small send stop", title: "Stop Claude's turn (⌘.)", onclick: () => this.interrupt().catch((e) => this.host.message(e.message, "error")), text: "Stop" })
+        : h("button", { class: "btn small primary send", title: "Send (⏎)", onclick: () => this.host.sendBox(), text: "Send" }),
+    );
+  }
+
+  /** The chat on screen, or what a new chat looks like before its first message. */
+  renderChat(c: Chat | null): HTMLElement[] {
+    const kids: HTMLElement[] = [];
+    if (!c) {
+      kids.push(h("div", { class: "chat-empty muted", text: "Ask Claude for a change. Each chat works on its own branch of the document; past chats are under the title." }));
+      return kids;
+    }
+    if (c.accept === "manual") kids.push(h("div", { class: "chat-banner", title: "Look at a turn's diff or PDF, then switch to accept edits (␣a) to merge them", text: "Manual: Claude's turns wait on this chat's branch" }));
+    // tool calls between two pieces of text fold into one activity row
+    let tools: Extract<Item, { kind: "tool" }>[] = [];
+    const flush = () => {
+      if (tools.length) kids.push(this.renderActivity(tools));
+      tools = [];
+    };
+    for (const it of c.items) {
+      if (it.kind === "tool") {
+        tools.push(it);
+        continue;
+      }
+      flush();
+      kids.push(this.renderItem(c, it));
+    }
+    flush();
     return kids;
   }
 
-  private renderItem(c: Chat, it: Item): HTMLElement {
+  /** Several tool calls as one line ("Read 3 files, edited main.tex, ran 2 commands"), unfolding to each. */
+  private renderActivity(tools: Extract<Item, { kind: "tool" }>[]): HTMLElement {
+    const key = tools[0].id;
+    const open = this.openActivity.has(key);
+    const running = tools.some((t) => t.result === undefined);
+    const failed = tools.some((t) => t.error);
+    const el = h(
+      "div",
+      { class: "activity" + (open ? " open" : "") + (failed ? " error" : "") },
+      h(
+        "button",
+        {
+          class: "activity-line",
+          "aria-expanded": String(open),
+          onclick: () => {
+            if (open) this.openActivity.delete(key);
+            else this.openActivity.add(key);
+            this.host.render();
+          },
+        },
+        h("span", { class: "twisty", "aria-hidden": "true" }),
+        h("span", { text: activitySummary(tools) }),
+        running ? h("span", { class: "muted", text: " …" }) : null,
+      ),
+    );
+    if (open) for (const t of tools) el.append(this.renderItem(null, t));
+    return el;
+  }
+  private openActivity = new Set<string>();
+
+  private renderItem(c: Chat | null, it: Item): HTMLElement {
     switch (it.kind) {
       case "user": {
         const { sel, text } = splitSelection(it.text);
         return h("div", { class: "msg-user" }, sel ? h("div", { class: "sel-chip", title: sel.text, text: selectionLabel(sel) }) : null, text);
       }
       case "text":
-        return h("div", { class: "msg-agent", text: it.text });
+        return h("div", { class: "msg-agent" }, renderMarkdown(it.text, (url) => window.open(url)));
       case "note":
         return h("div", { class: "msg-note" + (it.error ? " error" : ""), text: it.text });
       case "tool": {
@@ -692,77 +917,65 @@ export class ChatPanel {
         return el;
       }
       case "turn": {
+        const link = (text: string, on: () => void, title?: string, cls = "") => h("button", { class: "link small " + cls, title, onclick: on, text });
         if (it.resolve) {
           const r = it.resolve;
           const label = { merged: "merged into main", branch: "on the branch", conflict: "still clashes", reverted: "undone: your text is back", deferred: "merging after the turn" }[it.status];
           return h(
             "div",
-            { class: "turn-card resolve " + it.status + (r.reviewed ? "" : " unreviewed") },
-            h("div", { class: "turn-head" }, h("span", { class: "title", text: "Resolution" }), h("span", { class: "muted", text: ` ${label}` }), !r.reviewed && it.status === "merged" ? h("span", { class: "badge", text: "review" }) : null),
-            h("div", { class: "muted", text: `Claude merged your edits with its turn in ${r.paths.join(", ")}` }),
-            h(
-              "div",
-              { class: "row" },
-              h("button", { class: "btn small" + (r.reviewed ? "" : " primary"), title: "␣R", onclick: () => this.reviewResolution(it), text: "Review" }),
-              h("button", { class: "btn small", onclick: () => this.showClashing(it), text: "Claude's version" }),
-              it.status === "merged" ? h("button", { class: "btn small", title: ":UndoResolve", onclick: () => this.undoResolution(it), text: "Undo resolution" }) : null,
-            ),
+            { class: "turn-row resolve " + it.status + (r.reviewed ? "" : " unreviewed"), title: `Claude merged your edits with its turn in ${r.paths.join(", ")}` },
+            h("span", { class: "turn-what" }, h("strong", { text: "Resolution" }), ` ${label}`),
+            !r.reviewed && it.status === "merged" ? h("span", { class: "badge", text: "review" }) : null,
+            h("span", { class: "grow" }),
+            link("Review", () => this.reviewResolution(it), "␣R", r.reviewed ? "" : "strong"),
+            link("Claude's", () => this.showClashing(it), "Claude's version of the clashing turn"),
+            it.status === "merged" ? link("Undo", () => this.undoResolution(it), ":UndoResolve") : null,
           );
         }
-        const label = { merged: "merged into main", branch: c.accept === "manual" ? "on the chat's branch" : "on the branch", conflict: "conflicts with main", reverted: "undone", deferred: "merging after the turn" }[it.status];
-        const build = it.build ? ` · build ${it.build}` : " · building…";
+        const label = { merged: "merged", branch: c?.accept === "manual" ? "on the branch" : "on the branch", conflict: "conflicts with main", reverted: "undone", deferred: "merging after the turn" }[it.status];
+        const build = it.build ? (it.build === "ok" ? "" : ` · build ${it.build}`) : " · building…";
         return h(
           "div",
-          { class: "turn-card " + it.status },
-          h("div", { class: "turn-head" }, h("span", { class: "title", text: `Turn ${it.n}` }), h("span", { class: "muted", text: ` ${label}${build}` })),
-          it.paths?.length ? h("div", { class: "muted", text: `In ${it.paths.join(", ")}` }) : null,
-          h(
-            "div",
-            { class: "row" },
-            h("button", { class: "btn small", onclick: () => this.diffTurn(it), text: "Diff" }),
-            it.build === "ok" ? h("button", { class: "btn small", onclick: () => this.host.showTurnPdf(it.commit, `Turn ${it.n} of “${this.title(c)}”`), text: "PDF" }) : null,
-            it.status === "merged" ? h("button", { class: "btn small", onclick: () => this.undoTurn(it), text: "Undo turn" }) : null,
-            it.status === "conflict" ? h("button", { class: "btn small primary", onclick: () => this.reviewChat(c), text: "Review" }) : null,
-          ),
+          { class: "turn-row " + it.status, title: it.paths?.length ? `In ${it.paths.join(", ")}` : undefined },
+          h("span", { class: "turn-what" }, h("strong", { text: `Turn ${it.n}` }), ` ${label}${build}`),
+          h("span", { class: "grow" }),
+          link("Diff", () => this.diffTurn(it)),
+          it.build === "ok" && c ? link("PDF", () => this.host.showTurnPdf(it.commit, `Turn ${it.n}`), `This turn's PDF in a preview tab (“${this.title(c)}”)`) : null,
+          it.status === "merged" ? link("Undo turn", () => this.undoTurn(it)) : null,
+          it.status === "conflict" && c ? link("Review", () => this.reviewChat(c), undefined, "strong") : null,
         );
       }
     }
   }
+}
 
-  /** The panel header: back to the list, model, effort, accept switch. */
-  renderHead(): HTMLElement {
-    const c = this.current;
-    const opts = c ?? this.draft;
-    const sel = (values: { id: string; label: string }[], cur: string, on: (v: string) => void, title: string) =>
-      h(
-        "select",
-        { class: "chat-select", title, onchange: (e: Event) => on((e.target as HTMLSelectElement).value) },
-        ...values.map((v) => {
-          const o = h("option", { value: v.id, text: v.label });
-          if (v.id === cur) o.setAttribute("selected", "");
-          return o;
-        }),
-      );
-    const models = MODELS.some((m) => m.id === opts.model) ? MODELS : [...MODELS, { id: opts.model, label: opts.model }];
-    return h(
-      "div",
-      { class: "chat-head" },
-      c ? h("button", { class: "btn small", title: "All chats", onclick: () => this.open(null), text: "‹ Chats" }) : h("span", { class: "muted", text: "New chat" }),
-      c ? h("span", { class: "chat-head-title", title: this.title(c), text: this.title(c) }) : h("span", { class: "grow" }),
-      h(
-        "div",
-        { class: "chat-opts" },
-        sel(models, opts.model, (v) => this.setModel(v).catch((e) => this.host.message(e.message, "error")), "Model"),
-        sel(
-          EFFORTS.map((e) => ({ id: e, label: e ? `${e} effort` : "Default effort" })),
-          opts.effort,
-          (v) => this.setEffort(v).catch((e) => this.host.message(e.message, "error")),
-          "Effort",
-        ),
-        h("button", { class: "btn small accept" + (opts.accept === "auto" ? " on" : ""), title: "␣a switches", onclick: () => this.toggleAccept(), text: opts.accept === "auto" ? "Accept edits" : "Manual" }),
-      ),
-    );
+/** One line for a run of tool calls: what was read, edited and run. */
+export function activitySummary(tools: { name: string; summary: string }[]): string {
+  const read = new Set<string>();
+  const edited = new Set<string>();
+  let ran = 0;
+  let searched = 0;
+  let web = 0;
+  let other = 0;
+  for (const t of tools) {
+    const file = t.summary.split("/").pop() ?? t.summary;
+    if (t.name === "Read") read.add(file);
+    else if (WRITERS.has(t.name)) edited.add(file);
+    else if (t.name === "Bash") ran++;
+    else if (t.name === "Grep" || t.name === "Glob") searched++;
+    else if (t.name === "WebSearch" || t.name === "WebFetch") web++;
+    else other++;
   }
+  const n = (k: number, one: string, many = one + "s") => `${k} ${k === 1 ? one : many}`;
+  const parts: string[] = [];
+  if (read.size) parts.push(read.size === 1 ? `read ${[...read][0]}` : `read ${n(read.size, "file")}`);
+  if (edited.size) parts.push(edited.size <= 2 ? `edited ${[...edited].join(", ")}` : `edited ${n(edited.size, "file")}`);
+  if (ran) parts.push(`ran ${n(ran, "command")}`);
+  if (searched) parts.push(`searched ${n(searched, "time")}`);
+  if (web) parts.push(`looked up ${n(web, "page")}`);
+  if (other) parts.push(n(other, "other step"));
+  const s = parts.join(", ") || n(tools.length, "step");
+  return s[0].toUpperCase() + s.slice(1);
 }
 
 export function firstLine(s: string, max = 80): string {

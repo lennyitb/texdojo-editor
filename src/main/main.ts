@@ -73,7 +73,7 @@ function need(): Api {
 // ------------------------------------------------------------------ prefs
 
 const prefsFile = () => join(app.getPath("userData"), "prefs.json");
-const DEFAULT_PREFS: Prefs = { theme: "system", lastDocument: null, latch: true, vimrc: "", labelKeys: "aoeuidhtnspyfgcrlqjkxbmwvz", autosave: true, updateChannel: "stable" };
+const DEFAULT_PREFS: Prefs = { theme: "system", lastDocument: null, latch: true, vimrc: "", labelKeys: "aoeuidhtnspyfgcrlqjkxbmwvz", autosave: true, updateChannel: "stable", leaderDelay: 1000 };
 function readPrefs(): Prefs {
   let p: Prefs;
   try {
@@ -518,6 +518,7 @@ function setupIpc() {
   handle("runStop", (rid: string) => need().runStop(rid));
   handle("runModel", (rid: string, model?: string, effort?: string) => need().runModel(rid, model, effort));
   handle("runAccept", (rid: string, mode: AcceptMode) => need().runAccept(rid, mode));
+  handle("runTitle", (rid: string, title: string) => need().runTitle(rid, title));
   handle("runTurns", (rid: string) => need().runTurns(rid));
   handle("revertTurn", (rid: string, turn: number) => need().revertTurn(rid, turn));
   handle("turnReviewed", (rid: string, turn: number) => need().turnReviewed(rid, turn));

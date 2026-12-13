@@ -25,9 +25,8 @@
       <div id="panes">
         <section id="source-pane" class="pane">
           <div class="pane-head">
-            <div id="file-tabs" class="file-tabs"></div>
+            <div id="file-tabs" class="file-tabs" role="tablist" aria-label="Open files"></div>
             <div class="grow"></div>
-            <span class="hint mono">␣f files · ␣o outline · ␣␣ jump · ␣j highlight in preview</span>
           </div>
           <div id="editors"></div>
           <div id="empty-source" class="empty">
@@ -40,31 +39,32 @@
                 <button id="empty-attach" class="btn" hidden>Attach folder… <span class="mono">␣v</span></button>
                 <button id="empty-outline" class="btn" hidden>Files <span class="mono">␣o</span></button>
               </div>
-              <p id="empty-hint" class="muted" hidden>Or drop files here. Space keys work here too: ␣c Claude · ␣o files · ␣v attach a folder.</p>
+              <p id="empty-hint" class="muted" hidden>Or drop files here.</p>
             </div>
           </div>
         </section>
         <div id="split" class="split" title="Drag to resize"></div>
         <section id="pdf-pane" class="pane">
           <div class="pane-head">
-            <button id="pdf-focus" class="pane-title">PDF</button>
+            <div id="preview-tabs" class="file-tabs" role="tablist" aria-label="Preview"></div>
             <span id="pdf-info" class="muted"></span>
             <div class="grow"></div>
-            <button id="zoom-out" class="btn small" title="Zoom out (-)">−</button>
-            <button id="zoom-fit" class="btn small" title="Fit width (0)">Fit</button>
-            <button id="zoom-in" class="btn small" title="Zoom in (+)">+</button>
-            <button id="latch-btn" class="btn small">Latched to source</button>
-            <button id="print-btn" class="btn small" title="Print (␣ P, ⌥⌘P)">Print</button>
+            <span id="pdf-tools" class="pdf-tools">
+              <button id="zoom-out" class="btn small" title="Zoom out (-)">−</button>
+              <button id="zoom-fit" class="btn small" title="Fit width (0)">Fit</button>
+              <button id="zoom-in" class="btn small" title="Zoom in (+)">+</button>
+              <button id="latch-btn" class="btn small" title="Scroll latching (␣L)">Latched to source</button>
+              <button id="print-btn" class="btn small" title="Print (␣ P, ⌥⌘P)">Print</button>
+            </span>
           </div>
-          <div id="pdf-banner" class="pdf-banner" hidden></div>
           <div id="pdf-host"></div>
           <div id="pdf-note" class="pdf-note muted"></div>
+          <div id="log-view" class="log-view" tabindex="0" hidden><pre class="log" id="log-pre"></pre></div>
         </section>
       </div>
       <section id="drawer" class="closed">
         <div class="drawer-tabs">
           <button data-tab="problems" class="tab">Problems <span id="problem-count"></span></button>
-          <button data-tab="log" class="tab">Build log</button>
           <button data-tab="history" class="tab">History</button>
           <button data-tab="review" class="tab" id="review-tab" hidden>Review</button>
           <span id="drawer-hint" class="muted drawer-hint"></span>
@@ -84,8 +84,10 @@
       <div id="comments-body" hidden></div>
       <div id="agent-input-wrap">
         <div id="agent-selection" class="sel-chip" hidden></div>
-        <div id="agent-input"></div>
-        <div class="agent-foot muted"><span id="agent-state"></span><span>⏎ send · ⇧⏎ line · ⎋⎋ editor · ⌘. stop turn</span></div>
+        <div class="composer">
+          <div id="agent-input"></div>
+          <div id="chat-controls"></div>
+        </div>
       </div>
     </aside>
   </main>

@@ -48,6 +48,9 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | `␣P`, ⌘⌥P | `:Print` `:hardcopy` `:ha` | Print the PDF |
 |  | `:ExportZip` | Export the source as a zip |
 |  | `:ExportFolder` | Export the source to a folder |
+|  | `:q` `:quit` `:clo` `:close` `:bd` `:bdelete` | Close the file's tab (! drops unsaved edits) |
+| `gt` | `:tabn` `:tabnext` | Next tab (in the editor or the preview; {count}gt goes to tab count) |
+| `gT` | `:tabp` `:tabprevious` `:tabN` | Previous tab (in the editor or the preview) |
 | `␣b`, ⌘S | `:w` `:write` `:up` `:update` `:wa` `:wall` `:x` `:wq` | Save to the server and build |
 |  | `:Build` `:make` | Build without saving |
 | `␣r`, ⌘⇧R | `:Reload` `:Pull` `:pull` | Reload the files and PDF from the server (unsaved edits are merged in) |
@@ -61,6 +64,8 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | `]q` | `:cn` `:cnext` | Next problem |
 | `[q` | `:cp` `:cprevious` | Previous problem |
 | `␣n` | `:NewChat` | New Claude chat |
+|  | `:Chats` | Past chats of this document (the menu under the chat's title) |
+|  | `:RenameChat [title]` | Rename the chat on screen |
 | `␣a` | `:Accept` | Accept edits or manual, for the chat on screen |
 | `␣R` | `:ReviewResolution` | Review Claude's latest merge of your edits with its clashing turn |
 |  | `:UndoResolve` | Undo Claude's latest resolution: your text comes back |
@@ -72,7 +77,7 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | `␣:`, ⌘⇧P | `:Commands` | Search commands (palette) |
 | ⌘R | `:Goto` | Go to a section, figure, table or label (palette) |
 | ⌘; |  | Ex command line |
-| `␣o` | `:Outline` | Outline and files panel |
+| `␣o` | `:Outline [files \| outline]` | Outline and files panel (Tab switches between them) |
 | ⌘F | `:Find` | Find and replace |
 |  | `:AddFiles` | Add files to the document |
 | `␣v`, ⌘⇧O | `:Attach` | Attach a folder read-only |
@@ -93,6 +98,7 @@ and the chat box's normal mode, except where a command only makes sense in the e
 |  | `:KeepOnly [title]` | Keep only this variant on the board |
 |  | `:DeleteSnippet [title]` | Delete the variant from the board |
 |  | `:BoardDelete [name]` | Delete the snippet board (its history keeps it) |
+|  | `:EditInPlace` `:Live` | Edit the figure at the cursor in place, with a preview of just that figure that rebuilds in about a second (again: stop) |
 |  | `:Variants [n] [what to try]` | Ask Claude for variants of the board's figure |
 |  | `:NextSnippet` | Next snippet |
 |  | `:PrevSnippet` | Previous snippet |
