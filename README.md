@@ -1,8 +1,13 @@
 # TeX dojo editor
 
-Desktop client for a [TeX dojo](https://github.com/lennyitb/texdojo) server: a vim editor with
-our own engine, a PDF.js viewer with accurate SyncTeX, and a Claude panel for server-side agent
-sessions. Documents always come from the server; nothing is kept on disk.
+A Mac LaTeX editor for a [TeX dojo](https://github.com/lennyitb/texdojo) server, its other half. Documents live on the server; the editor keeps nothing on disk.
+
+![The way of the TeX dojo: server and editor as yin and yang](docs/img/yinyang.svg)
+
+- **SyncTeX that actually works.** Double-click a word in the PDF and land on its line. LuaLaTeX's SyncTeX data is only trustworthy in its word-space records, so that is all the editor reads: on a real lab report that put 94% of clicks on the exact line, against 32% for LaTeX Workshop. Forward search highlights the word, and the two panes can scroll latched together.
+- **Tools built to work with each other.** Vim (our own engine, tested against neovim, with easymotion, sneak, surround and commentary), the PDF, the Claude chat, comments and snippet boards share one Space-led keymap and one command table, so every command has a ␣ key, a ⌘ key and an ex name, in every pane. Claude's turns, your autosaves and the builds all land in the same git history on the server.
+
+Building your own TeX editor? Borrow any idea here you like.
 
 ## Run
 
@@ -11,191 +16,7 @@ npm install
 npm start
 ```
 
-The app signs in with the CLI's login (`texdojo login`, read from
-`~/Library/Application Support/texdojo/login.toml`), or asks for a server and token and keeps
-them in the system keychain. `TEXDOJO_URL` and `TEXDOJO_TOKEN` override both.
+It signs in with the CLI's login (`texdojo login`), or asks for a server and token and keeps them in the keychain. Releases are signed DMGs on the [releases page](https://github.com/lennyitb/texdojo-editor/releases), and the app updates itself.
 
-## Keys
-
-Leader is Space. In the source pane everything is vim (the engine in `src/vim`, tested
-against `nvim --headless`), plus surround, commentary, sneak (`s`), easymotion (`␣␣w`, `␣␣f`…)
-and LaTeX text objects (`ie`/`ae` environments, `ic`/`ac` commands, `i$`/`a$` math).
-
-### Windows
-
-Each window holds one document. ⌘⇧N opens a new window on the welcome screen; opening a
-document that another window has open brings that window to the front instead. ⌘W closes the
-file's tab, then goes to the welcome screen, then closes the window; ⌘⇧W closes the window at
-once. ⌘Q saves every window's unsaved work and quits.
-
-### Commands
-
-Every command is in one table, `src/shared/commands.ts`: its ␣ key, its ⌘ key, its ex name and
-its long name. The menu and the vim keys come from it, and so does this list (`npm run keys`
-rewrites it; a test fails if it is out of date). ␣ keys work in the editor, the PDF, the sidebar
-and the chat box's normal mode, except where a command only makes sense in the editor.
-
-<!-- keys:start -->
-| Keys | Ex command | Does |
-| --- | --- | --- |
-| `␣e`, ⌘E | `:Editor` | Go to the editor |
-| `␣p` | `:Pdf` `:PDF` | Go to the PDF |
-| ⌘K | `:Chat` | Go to the Claude chat |
-| ⌘N |  | Normal mode (leave insert mode) |
-| `␣c` | `:Claude` | Claude sidebar: open and move into it, or close it |
-| `␣C` | `:Comments` | Comments sidebar: open and move into it, or close it |
-| ⌘B | `:Sidebar` | Show or hide the sidebar |
-| `␣w`, ⌘⇧H | `:Home` `:Welcome` | Welcome screen |
-| `␣d`, ⌘O | `:Docs` `:Documents` | All documents |
-|  | `:New` | New document |
-|  | `:NewSnippets` | New snippet document (equations and figures, each its own small page) |
-|  | `:NewFromFolder` | New document from a local folder |
-|  | `:Rename` | Rename the document (its name and short name) |
-| ⌘⇧E | `:Export pdf \| zip \| folder` | Export the PDF |
-| `␣P`, ⌘⌥P | `:Print` `:hardcopy` `:ha` | Print the PDF |
-|  | `:ExportZip` | Export the source as a zip |
-|  | `:ExportFolder` | Export the source to a folder |
-| ⌘W |  | Close the tab; with one tab left, go to the welcome screen; there, close the window (⌘⇧W closes it at once) |
-|  | `:q` `:quit` `:clo` `:close` `:bd` `:bdelete` | Close the file's tab (! drops unsaved edits) |
-| `gt` | `:tabn` `:tabnext` | Next tab (in the editor or the preview; {count}gt goes to tab count) |
-| `gT` | `:tabp` `:tabprevious` `:tabN` | Previous tab (in the editor or the preview) |
-| `␣b`, ⌘S | `:w` `:write` `:up` `:update` `:wa` `:wall` `:x` `:wq` | Save to the server and build |
-|  | `:Build` `:make` | Build without saving |
-| `␣r`, ⌘⇧R | `:Reload` `:Pull` `:pull` | Reload the files and PDF from the server (unsaved edits are merged in) |
-| `␣j`, ⌘J | `:Highlight` | Highlight the cursor's word in the PDF |
-| `␣[` | `:Back` | Back to where the last followed PDF link was clicked |
-| `␣]` | `:Forward` | Forward again after going back in the PDF |
-| `␣L` | `:Latch` | Scroll latching on or off |
-| `␣l`, ⌘L | `:Log` | Build log |
-| `␣h` | `:History` | History |
-| `␣q` | `:Problems` `:copen` | Problems list |
-| `]q` | `:cn` `:cnext` | Next problem |
-| `[q` | `:cp` `:cprevious` | Previous problem |
-| `␣n` | `:NewChat` | New Claude chat |
-|  | `:Chats` | Past chats of this document (the menu under the chat's title) |
-|  | `:RenameChat [title]` | Rename the chat on screen |
-| `␣a` | `:Accept` | Accept edits or manual, for the chat on screen |
-| `␣R` | `:ReviewResolution` | Review Claude's latest merge of your edits with its clashing turn |
-|  | `:UndoResolve` | Undo Claude's latest resolution: your text comes back |
-|  | `:Resolve` | Ask Claude (in the chat on screen) to resolve the conflict markers in this file |
-|  | `:Ours` | Conflict under the cursor: keep your edits |
-|  | `:Theirs` | Conflict under the cursor: keep the server's version |
-|  | `:Both` | Conflict under the cursor: keep both, yours first |
-| `␣f`, ⌘P | `:Files` | Open a file (palette) |
-| `␣:`, ⌘⇧P | `:Commands` | Search commands (palette) |
-| ⌘R | `:Goto` | Go to a section, figure, table or label (palette) |
-| ⌘; |  | Ex command line |
-| `␣o` | `:Outline [files \| outline]` | Outline and files panel (Tab switches between them) |
-| ⌘F | `:Find` | Find and replace |
-|  | `:AddFiles` | Add files to the document |
-| `␣v`, ⌘⇧O | `:Attach` | Attach a folder read-only |
-| `␣m` | `:Comment text` | Comment on the line or selection |
-| `]t` | `:NextComment` | Next comment |
-| `[t` | `:PrevComment` | Previous comment |
-| `␣s` | `:Snippet title` | New snippet after this one (in a document: open its last snippet board) |
-| `␣y` | `:CopySnippet` | Copy the snippet's LaTeX |
-| `␣Y` | `:CopySnippetImage` | Copy the snippet as an image |
-|  | `:ExportSnippet` | Export the snippet as a PDF |
-|  | `:SendSnippet document [file]` | Add the snippet to another document |
-| `␣S` | `:SnippetThis [board name]` | Try variants of the figure at the cursor on a snippet board (on a board: back to the figure) |
-|  | `:Boards` | List the document's snippet boards (pick one to open) |
-|  | `:Board name` | Open a snippet board by name |
-|  | `:BoardBack` | Back from a snippet board to its figure |
-|  | `:Dup [title]` | Duplicate the variant (on a board) |
-|  | `:Promote [title]` | Put the variant into the board's figure (! replaces a figure changed since) |
-|  | `:KeepOnly [title]` | Keep only this variant on the board |
-|  | `:DeleteSnippet [title]` | Delete the variant from the board |
-|  | `:BoardDelete [name]` | Delete the snippet board (its history keeps it) |
-|  | `:EditInPlace` `:Live` | Edit the figure at the cursor in place, with a preview of just that figure that rebuilds in about a second (again: stop) |
-|  | `:Variants [n] [what to try]` | Ask Claude for variants of the board's figure |
-|  | `:NextSnippet` | Next snippet |
-|  | `:PrevSnippet` | Previous snippet |
-| `␣t`, ⌘⇧T | `:Theme light \| dark \| system` | Switch between the light and dark theme |
-|  | `:Update` `:CheckUpdates` | Check for updates |
-|  | `:Restart` | Restart to install the downloaded update |
-| `␣,`, ⌘, | `:Settings` `:Prefs` | Settings |
-<!-- keys:end -->
-
-### More keys
-
-| Keys | Does |
-| --- | --- |
-| In the palette (`␣f` ⌘P) | Search files; start with `>` for commands by name, `@` for the outline, `:` for an ex command. `⌃n`/`⌃p` or ↑/↓ move, Enter picks, Esc closes |
-| `:` (or ⌘;) | Vim's command line, shown in the palette with completions: Tab and ⇧Tab cycle them (command names, then arguments such as `:Theme dark` or `:e results.tex`), ↑/↓ walk the history of commands starting with what you typed |
-| ⌘Q | Save unsaved files to the server and quit, in one press. Only a failed save asks (Cancel or Quit Without Saving) |
-| click TeX dojo | Welcome screen (Esc goes back to the editor) |
-| In All documents | `j`/`k`, Enter, `/`, `n` new, `d` duplicate, `A` archive, `F` new from a folder, `.` or ⋯ document menu |
-| `f` on the welcome screen | New document from a local folder: copies its source files (not build output or hidden files) and picks the main file |
-| `/`, `?` | Find and replace tab: Tab to the replace field, Enter replaces one, ⌘Enter all, Esc cancels |
-| click the current file's tab | Files / outline panel (sections, figures, tables, labels with their pages) |
-| `gj` `gk`, `g0` `g$` | Move by display line on wrapped lines |
-| Drag a file tab or a file in the `␣o` panel | Drops a copy in Finder or another app |
-| ⌥← ⌥→, ⌘← ⌘→, ⌘↑ ⌘↓, ⌥↑ ⌥↓ | macOS moves (word, line, document, paragraph) in every mode; with ⇧ they select in visual mode |
-| ⌥⌫ ⌘⌫, ⌥⌦ ⌘⌦ | Delete a word, or to the line start or end, back or forward |
-| Mouse drag | Visual selection; double click a word, triple click a line, shift click extends |
-| double-click or ⌘-click in the PDF | Jump to the source word |
-| click a link in the PDF | Follow it: `\ref`, `\cite` and contents entries jump within the PDF, `\url` and `\href` open in the browser. Back with `␣[`, `⌃o`, `⌘[` or the mouse's back button; forward with `␣]`, `⌃i`, `⌘]`. ⌘-click a link to jump to its source instead |
-| ⏎, ⇧⏎ in the chat box | Send; new line. The box is vim: it opens in insert mode, Esc gives normal mode, a second Esc goes back to the source |
-| ⌘. (or ⌃C while Claude works) | Stop Claude's current turn. Escape never does |
-| Drop files on the window | Copied into the document as one commit. Dropped on a chat, they go into that chat's workspace only. ⌥-drop a folder to attach it instead |
-| `attach folder` under Files (`␣o`) | Attach a local folder read-only at `/volumes/<name>` for Claude and builds. It stays in step while the editor runs, is never committed, and ejects (⏏) when the editor closes |
-| `␣␣w` `␣␣b` `␣␣e`, `␣␣j` `␣␣k`, `␣␣f`/`F`/`t`/`T`/`s` + a character | Easymotion: labels on the visible targets, nearest first; type a label to jump (also after an operator, `d␣␣w`). The letters are a setting (Settings › Jump label letters, default `aoeuidhtnspyfgcrlqjkxbmwvz`) |
-| In Settings | `j`/`k` move, `h`/`l` change, Enter edits text, Esc goes back |
-
-**Autosave.** Edits reach the server a second after you pause (two while typing, at least every
-15 s), and at once when you leave the text (`␣c`, `␣p`…), switch files or documents, the window
-loses focus, or you send Claude a message. Autosaves fold into one rolling commit, so the history
-stays readable; `:w` still saves and builds. `:set noautosave` turns it off for one document, and
-Settings › Autosave for all. A file with conflict markers from a reload waits until they're gone:
-`:Ours`, `:Theirs` and `:Both` keep a side of the conflict under the cursor, `:Resolve` asks Claude.
-
-Comments are saved in `.texdojo/comments.json` along with the text. Each Claude chat is its own
-session and branch on the server; accept edits merges each turn into main and pulls it, manual
-keeps turns on the chat's branch. A file tab marked ✎ is one a running turn is writing to. If you
-both change the same lines, Claude resolves the clash right after its turn, keeping your text where
-the two disagree; the chat shows a Resolution card. `␣R` reviews what it changed in your text, and
-Undo resolution (`:UndoResolve`) puts your text back.
-
-In the PDF: `j` `k`, `⌃d` `⌃u`, `J` `K` by page, `gg` `G`, `+` `-` `0` zoom.
-
-## Release
-
-Push a version tag and GitHub Actions builds the app on a macOS runner and publishes a GitHub
-release (`.github/workflows/release.yml`). The update files (.zip, blockmap, `latest-mac.yml`) go
-up first, about a minute after the tag, so **Check for updates** in the app finds the new version
-right away. Notarization (2 to 3 minutes at Apple) and `TeX-dojo-<version>-arm64.dmg` follow in
-the same run:
-
-```
-git tag v0.2.0 && git push origin v0.2.0
-```
-
-`npm run dist` builds the same .dmg locally into `out/`. The icon is `build/icon.svg` (icon B,
-torii and sun), rendered to `build/icon.png` and `build/icon.icns` (16 to 1024 px, 1x and 2x).
-
-Signing and notarization turn on when these repository secrets are set; without them the
-build is only ad-hoc signed and macOS asks you to allow it on first open (right-click › Open, or System
-Settings › Privacy & Security › Open Anyway).
-
-| Secret | What it is |
-| --- | --- |
-| `MAC_CERT_P12_BASE64` | Your *Developer ID Application* certificate with its private key, exported from Keychain Access as a .p12, then `base64 -i cert.p12 \| pbcopy` |
-| `MAC_CERT_PASSWORD` | The password you gave the .p12 on export |
-| `APPLE_API_KEY_P8` | An App Store Connect API key (Users and Access › Integrations › Team Keys, Developer access): the whole .p8 file |
-| `APPLE_API_KEY_ID` | That key's Key ID |
-| `APPLE_API_ISSUER` | The Issuer ID shown above the keys list |
-
-## Tests
-
-`npm test` runs the SyncTeX tests (Lab 08 ground truth) and the vim tests (the neovim oracle
-is cached in `test/vim/oracle.json`; delete it to re-run nvim). `node scripts/smoke.mjs <doc>
-<outdir>` drives the built app with Playwright against the configured server; it compiles the
-document if it has no build yet, and changes nothing on the server.
-
-## Claude chat smoke test
-
-`node scripts/chat-smoke.mjs <doc> <outdir> [folder]` drives the built app against the server
-in `TEXDOJO_URL`/`TEXDOJO_TOKEN`: a new chat whose turn merges into main and reaches the
-editor, the turn's diff, Undo turn, manual mode and switching back, a file drop, and an
-attached folder in the file tree. It runs a few Haiku turns at low effort on the server's
-Claude credential.
+- [Using the editor](docs/usage.md): every key and command, autosave, Claude chats, comments
+- [Development](docs/development.md): releases, signing, tests

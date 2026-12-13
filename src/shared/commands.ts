@@ -1,7 +1,7 @@
 // Every app command in one table: its long label (searched with > in the palette), its ex
 // names (:Export zip), its key after ␣ (the leader), its ⌘ key and where it sits in the
 // menu. The renderer installs the vim actions and the : commands from it, the main process
-// builds the menu from it, and the README's key table is generated from it
+// builds the menu from it, and the key table in docs/usage.md is generated from it
 // (`npm run keys`), so none of them drift. Handlers live in the renderer, by id.
 
 /** Where a ␣ key works: the source editor, the PDF, the sidebar and chat box, or an empty document. */
@@ -35,7 +35,7 @@ export interface CommandDef {
   /** The menu it sits in, in table order; sep puts a separator above it. */
   menu?: "File" | "View" | "Go";
   sep?: boolean;
-  /** Left out of the > palette and the README (vim spellings that duplicate another command). */
+  /** Left out of the > palette and the key table (vim spellings that duplicate another command). */
   hidden?: boolean;
 }
 
@@ -159,7 +159,7 @@ export function accelLabel(a: string): string {
     .join("");
 }
 
-/** Every way to run a command, for the README and (later) the palette and overlay. */
+/** Every way to run a command, for the key table and (later) the palette and overlay. */
 export function keysOf(c: CommandDef): string[] {
   const out: string[] = [];
   if (c.leader) out.push(`\`␣${c.leader}\``);
@@ -168,7 +168,7 @@ export function keysOf(c: CommandDef): string[] {
   return out;
 }
 
-/** The README's command table, as markdown. */
+/** The command table in docs/usage.md, as markdown. */
 export function keyTable(): string {
   const rows = COMMANDS.filter((c) => !c.hidden).map((c) => {
     const ex = (c.ex ?? []).map((n, i) => `\`:${n}${i === 0 && c.args ? ` ${c.args}` : ""}\``).join(" ");
