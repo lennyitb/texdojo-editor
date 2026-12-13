@@ -90,8 +90,12 @@ export class Api {
     return { commit, entries: readTar(gunzipSync(buf)) };
   }
 
-  async putFiles(id: string, base: string, files: TarEntry[], del: string[], message?: string): Promise<SaveResult> {
-    const sync = Buffer.from(JSON.stringify({ base, delete: del, message }));
+  /**
+   * One commit on main. `merge` lets the server merge a save from an older version (the
+   * caller must pull after a merged save); `autosave` folds it into the rolling autosave commit.
+   */
+  async putFiles(id: string, base: string, files: TarEntry[], del: string[], message?: string, flags: { autosave?: boolean; merge?: boolean } = {}): Promise<SaveResult> {
+    const sync = Buffer.from(JSON.stringify({ base, delete: del, message, ...flags }));
     const body = gzipSync(writeTar([{ path: ".texdojo/sync.json", data: sync }, ...files]));
     return this.json<SaveResult>(`/documents/${enc(id)}/files`, { method: "PUT", headers: { "Content-Type": "application/gzip" }, body });
   }
@@ -208,6 +212,10 @@ export class Api {
   }
   revertTurn(rid: string, turn: number) {
     return this.post<RunTurn>(`/agent/runs/${enc(rid)}/turns/${turn}/revert`);
+  }
+
+  async turnReviewed(rid: string, turn: number): Promise<void> {
+    await this.req(`/agent/runs/${enc(rid)}/turns/${turn}/reviewed`, { method: "POST" });
   }
 
   /** Uploads files into a session's working copy (gzipped tar). */
