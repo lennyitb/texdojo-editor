@@ -259,23 +259,31 @@ export class PdfPane {
     const ordered: SnippetInfo[] = [...sv.build.snippets].sort((a, b) => a.line - b.line);
     let k = 0;
     ordered.forEach((sn) => {
+      let lab: HTMLElement;
       if (sn.current) {
-        const lab = el("pdf-snip-label current", "Current: the figure as it is in the document");
+        lab = el("pdf-snip-label current", "Current: the figure as it is in the document");
         lab.title = "Click to go to the figure";
         lab.addEventListener("click", () => this.cb.onSnippetAction?.("back", sn));
-        out.push(lab);
       } else {
         k++;
         const promoted = board && board.promoted && board.promoted === sn.title ? "  ·  in the document" : "";
-        out.push(el("pdf-snip-label", (sn.title || `Snippet ${k}`) + promoted, sn.line));
+        lab = el("pdf-snip-label", (sn.title || `Snippet ${k}`) + promoted, sn.line);
       }
       const div = sn.page ? divs[sn.page - 1] : undefined;
       if (div && sn.page && !used.has(sn.page)) {
         used.add(sn.page);
-        if (board) div.appendChild(this.tileBar(sn));
-        out.push(div);
+        // a title bar above the page, as wide as it: the label, and on a board its buttons,
+        // so nothing sits over the snippet itself
+        const head = document.createElement("div");
+        head.className = "pdf-snip-head";
+        head.appendChild(lab);
+        if (board) head.appendChild(this.tileBar(sn));
+        const tile = document.createElement("div");
+        tile.className = "pdf-snip-tile";
+        tile.append(head, div);
+        out.push(tile);
         if (sn.errors.length) out.push(errs(sn.errors, false));
-      } else out.push(sn.errors.length ? errs(sn.errors, true) : el("pdf-snip-card", "Nothing to show", sn.line));
+      } else out.push(lab, sn.errors.length ? errs(sn.errors, true) : el("pdf-snip-card", "Nothing to show", sn.line));
     });
     divs.forEach((d, i) => used.has(i + 1) || out.push(d));
     return out;
@@ -328,7 +336,7 @@ export class PdfPane {
     return bar;
   }
 
-  /** The buttons over a board page, shown on hover. */
+  /** A board page's buttons, in its title bar. */
   private tileBar(sn: SnippetInfo): HTMLElement {
     const bar = document.createElement("div");
     bar.className = "pdf-tile-bar";
@@ -341,7 +349,7 @@ export class PdfPane {
           ["promote", "Promote", "Put this variant into the document's figure (:Promote)"],
           ["duplicate", "Duplicate", "A copy of this variant after it, to change (:Dup)"],
           ["variants", "Variants…", "Ask Claude for variants of this one"],
-          ["copy", "Copy LaTeX", "Copy this variant's LaTeX"],
+          ["copy", "Copy", "Copy this variant's LaTeX"],
           ["delete", "Delete", "Delete this variant from the board"],
         ];
     for (const [a, text, title] of acts) {
