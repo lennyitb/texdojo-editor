@@ -48,6 +48,7 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | `␣P`, ⌘⌥P | `:Print` `:hardcopy` `:ha` | Print the PDF |
 |  | `:ExportZip` | Export the source as a zip |
 |  | `:ExportFolder` | Export the source to a folder |
+| ⌘W |  | Close the tab; with one tab left, go to the welcome screen; there, close the window (⌘⇧W closes it at once) |
 |  | `:q` `:quit` `:clo` `:close` `:bd` `:bdelete` | Close the file's tab (! drops unsaved edits) |
 | `gt` | `:tabn` `:tabnext` | Next tab (in the editor or the preview; {count}gt goes to tab count) |
 | `gT` | `:tabp` `:tabprevious` `:tabN` | Previous tab (in the editor or the preview) |
