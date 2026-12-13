@@ -1,5 +1,7 @@
-// The outline sidebar from the editor mockup: sections, figures, tables, equations and
-// labels across \input files with their PDF pages, a filter, and the document's files below.
+// The panel summoned over the editor's left edge (␣o), with two tabs: Outline (sections,
+// figures, tables, equations and labels across \input files, with their PDF pages) and Files
+// (the document's files as a tree, with attached read-only folders at the bottom). Tab or
+// gt / gT switch tabs; Esc closes it.
 
 import type { Volume } from "../shared/types.js";
 
@@ -30,6 +32,8 @@ export interface OutlineHost {
   volumes(): Volume[];
   attachVolume(): void;
   ejectVolume(name: string): void;
+  /** Adds files from disk (the open dialog). */
+  addFiles(): void;
 }
 
 const h = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: (Node | string | null | false | undefined)[]) => {
@@ -139,15 +143,34 @@ function clean(s: string) {
     .trim();
 }
 
+export type PanelTab = "outline" | "files";
+
+interface FileRow {
+  el: HTMLElement;
+  /** Enter / l: open the file, or open or close the folder. */
+  act?: () => void;
+  /** h on an open folder closes it; elsewhere h goes to the row's folder. */
+  dir?: string;
+  open?: boolean;
+  parent?: string;
+}
+
 export class OutlinePanel {
   readonly el: HTMLDivElement;
   private list: HTMLDivElement;
   private filesEl: HTMLDivElement;
   private filter: HTMLInputElement;
+  private fileFilter: HTMLInputElement;
+  private outlineBody: HTMLDivElement;
+  private filesBody: HTMLDivElement;
+  private tabBtns: Record<PanelTab, HTMLButtonElement>;
   private entries: OutlineEntry[] = [];
   private shown: OutlineEntry[] = [];
   private sel = 0;
+  private fileRows: FileRow[] = [];
+  private fileSel = -1;
   open = false;
+  tab: PanelTab = "outline";
   private pendingG = false;
 
   constructor(
@@ -155,38 +178,65 @@ export class OutlinePanel {
     private host: OutlineHost,
   ) {
     this.filter = h("input", { class: "ol-filter", placeholder: "/ filter sections, figures, labels", spellcheck: "false", "aria-label": "Filter the outline" }) as HTMLInputElement;
+    this.fileFilter = h("input", { class: "ol-filter", placeholder: "/ filter files", spellcheck: "false", "aria-label": "Filter the files" }) as HTMLInputElement;
     this.list = h("div", { class: "ol-list", tabindex: "0" }) as HTMLDivElement;
-    this.filesEl = h("div", { class: "ol-files" }) as HTMLDivElement;
+    this.filesEl = h("div", { class: "ol-list ol-files-list", tabindex: "0" }) as HTMLDivElement;
+    const tab = (t: PanelTab, label: string) => h("button", { class: "ol-tab", role: "tab", onclick: () => this.switchTo(t), text: label }) as HTMLButtonElement;
+    this.tabBtns = { outline: tab("outline", "Outline"), files: tab("files", "Files") };
+    this.outlineBody = h("div", { class: "ol-body" }, h("div", { class: "ol-filter-wrap" }, this.filter), this.list) as HTMLDivElement;
+    this.filesBody = h(
+      "div",
+      { class: "ol-body", hidden: true },
+      h("div", { class: "ol-filter-wrap" }, this.fileFilter),
+      this.filesEl,
+      h(
+        "div",
+        { class: "ol-files-foot" },
+        h("button", { class: "btn small", title: "Add files to the document (a), or drop them on the window", onclick: () => this.host.addFiles(), text: "Add files…" }),
+        h("button", { class: "btn small", title: "Attach a local folder read-only, at /volumes/<name> (v)", onclick: () => this.host.attachVolume(), text: "Attach folder…" }),
+      ),
+    ) as HTMLDivElement;
     this.el = h(
       "div",
       { class: "outline", hidden: true },
-      h("div", { class: "ol-head" }, h("span", { class: "ol-title", text: "Outline" }), h("span", { class: "mono muted small", text: "j/k move · ⏎ jump · ⎋ close" })),
-      h("div", { class: "ol-filter-wrap" }, this.filter),
-      this.list,
-      this.filesEl,
+      h("div", { class: "ol-head", role: "tablist" }, this.tabBtns.outline, this.tabBtns.files, h("span", { class: "grow" }), h("button", { class: "ol-close", title: "Close (Esc)", "aria-label": "Close", onclick: () => this.host.close(), text: "×" })),
+      this.outlineBody,
+      this.filesBody,
     ) as HTMLDivElement;
     parent.appendChild(this.el);
     this.filter.addEventListener("input", () => {
       this.sel = 0;
       this.renderList();
     });
-    this.filter.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" || e.key === "Enter" || e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) {
-        e.preventDefault();
-        if (e.key === "Escape" && !this.filter.value) return this.host.close();
-        if (e.key === "Enter") return this.pick();
-        this.list.focus();
-        if (e.key !== "Escape") this.move(1);
-      }
+    this.fileFilter.addEventListener("input", () => {
+      this.fileSel = 0;
+      this.renderFiles();
     });
+    for (const [input, listEl] of [
+      [this.filter, this.list],
+      [this.fileFilter, this.filesEl],
+    ] as const)
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" || e.key === "Enter" || e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) {
+          e.preventDefault();
+          if (e.key === "Escape" && !input.value) return this.host.close();
+          if (e.key === "Enter") return this.tab === "files" ? this.actFile() : this.pick();
+          listEl.focus();
+          if (e.key !== "Escape") this.move(1);
+        }
+      });
     this.list.addEventListener("keydown", (e) => this.onKey(e));
+    this.filesEl.addEventListener("keydown", (e) => this.onKey(e));
+    this.renderTabs();
   }
 
-  show() {
+  /** Opens the panel on a tab (the last one when left out). */
+  show(tab: PanelTab = this.tab) {
     this.open = true;
     this.el.hidden = false;
+    this.tab = tab;
     this.refresh();
-    // start on the section that holds the cursor
+    // start on the section that holds the cursor, or on the open file
     const file = this.host.currentFile();
     const line = this.host.cursorLine();
     let best = 0;
@@ -194,13 +244,35 @@ export class OutlinePanel {
       if (e.kind === "sec" && e.file === file && e.line <= line) best = i;
     });
     this.sel = best;
+    this.fileSel = -1;
     this.renderList();
-    this.list.focus();
+    this.renderFiles();
+    this.renderTabs();
+    this.focusList();
   }
 
   hide() {
     this.open = false;
     this.el.hidden = true;
+  }
+
+  switchTo(tab: PanelTab) {
+    this.tab = tab;
+    this.renderTabs();
+    this.focusList();
+  }
+
+  private renderTabs() {
+    for (const t of ["outline", "files"] as PanelTab[]) {
+      this.tabBtns[t].classList.toggle("on", this.tab === t);
+      this.tabBtns[t].setAttribute("aria-selected", String(this.tab === t));
+    }
+    this.outlineBody.hidden = this.tab !== "outline";
+    this.filesBody.hidden = this.tab !== "files";
+  }
+
+  private focusList() {
+    (this.tab === "files" ? this.filesEl : this.list).focus();
   }
 
   private drag(e: DragEvent, path: string) {
@@ -253,94 +325,89 @@ export class OutlinePanel {
     const { text, binary } = this.host.files();
     const cur = this.host.currentFile();
     const all = [...text.map((p) => ({ p, text: true })), ...binary.map((p) => ({ p, text: false }))].filter((f) => !f.p.startsWith(".texdojo/")).sort((a, b) => a.p.localeCompare(b.p));
-    // a flat list shown as a tree: folders once, with a triangle that folds them, files under them
-    const rows: HTMLElement[] = [];
-    const dirs = new Set<string>();
-    const hidden = (parts: string[], upTo: number) => {
-      for (let i = 1; i <= upTo; i++) if (this.collapsed.has(parts.slice(0, i).join("/"))) return true;
-      return false;
-    };
+    const main = this.host.main();
+    // the main file first, then the tree
+    const mi = all.findIndex((f) => f.p === main);
+    if (mi > 0) all.unshift(...all.splice(mi, 1));
+    const rows: FileRow[] = [];
     const pad = (depth: number) => `padding-left:${8 + depth * 14}px`;
-    for (const f of all) {
-      const parts = f.p.split("/");
-      for (let i = 1; i < parts.length; i++) {
-        const d = parts.slice(0, i).join("/");
-        if (dirs.has(d)) continue;
-        dirs.add(d);
-        if (hidden(parts, i - 1)) continue;
-        const open = !this.collapsed.has(d);
-        rows.push(
-          h(
-            "button",
-            {
-              class: "ol-file dir" + (open ? " open" : ""),
-              style: pad(i - 1),
-              tabindex: "-1",
-              "aria-expanded": String(open),
-              title: open ? "Collapse" : "Expand",
-              onclick: () => {
-                if (open) this.collapsed.add(d);
-                else this.collapsed.delete(d);
-                this.renderFiles();
-              },
-            },
-            h("span", { class: "twisty", "aria-hidden": "true" }),
-            parts[i - 1],
-          ),
-        );
+    const fileRow = (f: { p: string; text: boolean }, depth: number, name: string, parent?: string): FileRow => {
+      const dirty = this.host.isDirty(f.p);
+      const el = f.text
+        ? h("button", { class: "ol-file" + (f.p === cur ? " cur" : ""), style: pad(depth), onclick: () => this.host.openFile(f.p), tabindex: "-1", draggable: "true", title: f.p === main ? "The main file. Drag out to save a copy" : "Drag out to save a copy", ondragstart: (e: DragEvent) => this.drag(e, f.p) }, name, f.p === main ? h("span", { class: "muted small", text: "  main" }) : null, dirty ? h("span", { class: "mod", text: " ●" }) : null)
+        : h("div", { class: "ol-file bin", style: pad(depth), text: name, draggable: "true", title: "Drag out to save a copy", ondragstart: (e: DragEvent) => this.drag(e, f.p) });
+      return { el, act: f.text ? () => this.host.openFile(f.p) : undefined, parent };
+    };
+    const q = this.fileFilter.value.trim().toLowerCase();
+    if (q) {
+      for (const f of all) if (f.p.toLowerCase().includes(q)) rows.push(fileRow(f, 0, f.p));
+    } else {
+      // a flat list shown as a tree: folders once, with a triangle that folds them (shut by default)
+      const dirs = new Set<string>();
+      const hidden = (parts: string[], upTo: number) => {
+        for (let i = 1; i <= upTo; i++) if (!this.opened.has(parts.slice(0, i).join("/"))) return true;
+        return false;
+      };
+      for (const f of all) {
+        const parts = f.p === main ? [f.p] : f.p.split("/");
+        for (let i = 1; i < parts.length; i++) {
+          const d = parts.slice(0, i).join("/");
+          if (dirs.has(d)) continue;
+          dirs.add(d);
+          if (hidden(parts, i - 1)) continue;
+          const open = this.opened.has(d);
+          const toggle = () => {
+            if (open) this.opened.delete(d);
+            else this.opened.add(d);
+            this.renderFiles();
+          };
+          rows.push({
+            el: h("button", { class: "ol-file dir" + (open ? " open" : ""), style: pad(i - 1), tabindex: "-1", "aria-expanded": String(open), title: open ? "Collapse (h)" : "Expand (l)", onclick: toggle }, h("span", { class: "twisty", "aria-hidden": "true" }), parts[i - 1]),
+            act: toggle,
+            dir: d,
+            open,
+            parent: i > 1 ? parts.slice(0, i - 1).join("/") : undefined,
+          });
+        }
+        if (hidden(parts, parts.length - 1)) continue;
+        rows.push(fileRow(f, parts.length, parts[parts.length - 1], parts.length > 1 ? parts.slice(0, -1).join("/") : undefined));
       }
-      if (hidden(parts, parts.length - 1)) continue;
-      const name = parts[parts.length - 1];
-      rows.push(
-        f.text
-          ? h("button", { class: "ol-file" + (f.p === cur ? " cur" : ""), style: pad(parts.length - 1 + 1), onclick: () => this.host.openFile(f.p), tabindex: "-1", draggable: "true", title: "Drag out to save a copy", ondragstart: (e: DragEvent) => this.drag(e, f.p) }, name, this.host.isDirty(f.p) ? h("span", { class: "mod", text: " ●" }) : null)
-          : h("div", { class: "ol-file bin", style: pad(parts.length - 1 + 1), text: name, draggable: "true", title: "Drag out to save a copy", ondragstart: (e: DragEvent) => this.drag(e, f.p) }),
-      );
+      rows.push(...this.volumeRows(pad));
     }
-    rows.push(...this.volumeRows(pad));
-    this.filesEl.replaceChildren(
-      h(
-        "div",
-        { class: "ol-files-head" },
-        h("span", { text: "Files" }),
-        h("span", { class: "muted small" }, "drop files to add · ", h("button", { class: "link small", onclick: () => this.host.attachVolume(), title: "Attach a local folder read-only, at /volumes/<name>", text: "attach folder" })),
-      ),
-      h("div", { class: "ol-files-list" }, ...rows),
-    );
+    this.fileRows = rows;
+    if (this.fileSel < 0) this.fileSel = Math.max(0, rows.findIndex((r) => r.el.classList.contains("cur")));
+    this.fileSel = Math.max(0, Math.min(this.fileSel, rows.length - 1));
+    rows.forEach((r, i) => r.el.classList.toggle("sel", i === this.fileSel));
+    this.filesEl.replaceChildren(...rows.map((r) => r.el));
+    if (!rows.length) this.filesEl.append(h("div", { class: "muted ol-empty", text: q ? "Nothing matches." : "No files yet: drop some here or Add files…" }));
+    rows[this.fileSel]?.el.scrollIntoView({ block: "nearest" });
   }
 
   /** Attached folders: a drive icon, an eject button, and every item read-only in gray italics. */
-  private volumeRows(pad: (d: number) => string): HTMLElement[] {
-    const rows: HTMLElement[] = [];
+  private volumeRows(pad: (d: number) => string): FileRow[] {
+    const rows: FileRow[] = [];
     for (const v of this.host.volumes()) {
       const key = `/volumes/${v.name}`;
       const open = this.openVolumes.has(key);
-      rows.push(
-        h(
+      const toggle = () => {
+        if (open) this.openVolumes.delete(key);
+        else this.openVolumes.add(key);
+        this.renderFiles();
+      };
+      rows.push({
+        el: h(
           "div",
           { class: "ol-file dir vol" + (open ? " open" : ""), style: pad(0), title: `Read-only at /volumes/${v.name} · ${v.files} files · not committed` },
-          h(
-            "button",
-            {
-              class: "vol-toggle",
-              tabindex: "-1",
-              "aria-expanded": String(open),
-              onclick: () => {
-                if (open) this.openVolumes.delete(key);
-                else this.openVolumes.add(key);
-                this.renderFiles();
-              },
-            },
-            h("span", { class: "twisty", "aria-hidden": "true" }),
-            h("span", { class: "drive", "aria-hidden": "true", text: "⛁" }),
-            v.name,
-          ),
+          h("button", { class: "vol-toggle", tabindex: "-1", "aria-expanded": String(open), onclick: toggle }, h("span", { class: "twisty", "aria-hidden": "true" }), h("span", { class: "drive", "aria-hidden": "true", text: "⛁" }), v.name),
           h("button", { class: "eject", title: "Eject", "aria-label": `Eject ${v.name}`, onclick: () => this.host.ejectVolume(v.name), text: "⏏" }),
         ),
-      );
+        act: toggle,
+        dir: key,
+        open,
+      });
       if (!open) continue;
       if (!v.paths) {
-        rows.push(h("div", { class: "ol-file ro", style: pad(1), text: `${v.files} files (attached elsewhere)` }));
+        rows.push({ el: h("div", { class: "ol-file ro", style: pad(1), text: `${v.files} files (attached elsewhere)` }), parent: key });
         continue;
       }
       const seen = new Set<string>();
@@ -350,9 +417,9 @@ export class OutlinePanel {
           const d = parts.slice(0, i).join("/");
           if (seen.has(d)) continue;
           seen.add(d);
-          rows.push(h("div", { class: "ol-file ro", style: pad(i), text: parts[i - 1] + "/" }));
+          rows.push({ el: h("div", { class: "ol-file ro", style: pad(i), text: parts[i - 1] + "/" }), parent: key });
         }
-        rows.push(h("div", { class: "ol-file ro", style: pad(parts.length), text: parts[parts.length - 1] }));
+        rows.push({ el: h("div", { class: "ol-file ro", style: pad(parts.length), text: parts[parts.length - 1] }), parent: key });
       }
     }
     return rows;
@@ -366,10 +433,16 @@ export class OutlinePanel {
     this.renderFiles();
   }
 
-  /** Folders folded shut in the file list; kept while the app runs. */
-  private collapsed = new Set<string>();
+  /** Folders opened in the file list (they start shut); kept while the app runs. */
+  private opened = new Set<string>();
 
   private move(d: number) {
+    if (this.tab === "files") {
+      this.fileSel = Math.max(0, Math.min(this.fileRows.length - 1, this.fileSel + d));
+      this.fileRows.forEach((r, i) => r.el.classList.toggle("sel", i === this.fileSel));
+      this.fileRows[this.fileSel]?.el.scrollIntoView({ block: "nearest" });
+      return;
+    }
     this.sel = Math.max(0, Math.min(this.shown.length - 1, this.sel + d));
     this.renderList();
   }
@@ -380,10 +453,27 @@ export class OutlinePanel {
     this.host.jump(e.file, e.line);
   }
 
+  private actFile() {
+    this.fileRows[this.fileSel]?.act?.();
+  }
+
+  /** h: closes the folder under the cursor, or moves up to the folder the row is in. */
+  private collapse() {
+    const r = this.fileRows[this.fileSel];
+    if (!r) return;
+    if (r.dir && r.open) return r.act?.();
+    if (!r.parent) return;
+    const at = this.fileRows.findIndex((x) => x.dir === r.parent);
+    if (at >= 0) this.move(at - this.fileSel);
+  }
+
   private onKey(e: KeyboardEvent) {
     const k = e.key;
+    const files = this.tab === "files";
     let handled = true;
     if (this.pendingG && k === "g") this.move(-1e6);
+    else if (this.pendingG && (k === "t" || k === "T")) this.switchTo(files ? "outline" : "files");
+    else if (k === "Tab" && !e.metaKey && !e.ctrlKey) this.switchTo(files ? "outline" : "files");
     else if (k === "j" || k === "ArrowDown" || (e.ctrlKey && k === "n")) this.move(1);
     else if (k === "k" || k === "ArrowUp" || (e.ctrlKey && k === "p")) this.move(-1);
     else if (k === "G") this.move(1e6);
@@ -393,9 +483,12 @@ export class OutlinePanel {
       return;
     } else if (e.ctrlKey && k === "d") this.move(10);
     else if (e.ctrlKey && k === "u") this.move(-10);
-    else if (k === "Enter" || k === "l") this.pick();
+    else if (k === "Enter" || k === "l" || k === "ArrowRight") files ? this.actFile() : this.pick();
+    else if (files && (k === "h" || k === "ArrowLeft")) this.collapse();
+    else if (files && k === "a") this.host.addFiles();
+    else if (files && k === "v") this.host.attachVolume();
     else if (k === "Escape" || k === "q") this.host.close();
-    else if (k === "/") this.filter.focus();
+    else if (k === "/") (files ? this.fileFilter : this.filter).focus();
     else handled = false;
     this.pendingG = false;
     if (handled) e.preventDefault();

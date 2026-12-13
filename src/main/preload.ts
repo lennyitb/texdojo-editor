@@ -41,6 +41,7 @@ const bridge: Bridge = {
   runStop: inv("runStop") as Bridge["runStop"],
   runModel: inv("runModel") as Bridge["runModel"],
   runAccept: inv("runAccept") as Bridge["runAccept"],
+  runTitle: inv("runTitle") as Bridge["runTitle"],
   runTurns: inv("runTurns") as Bridge["runTurns"],
   revertTurn: inv("revertTurn") as Bridge["revertTurn"],
   turnReviewed: inv("turnReviewed") as Bridge["turnReviewed"],
