@@ -177,7 +177,15 @@ export class Volumes {
   /** Ejects in flight, which quitting waits for (briefly). */
   pending: Promise<unknown> = Promise.resolve();
 
-  /** Ejects every volume this window attached (when the window closes). */
+  /** Ejects the volumes attached to one document (when the window that had it open closes). */
+  ejectDoc(doc: string): Promise<unknown> {
+    const mine = this.list.filter((v) => v.doc === doc);
+    if (!mine.length) return this.pending;
+    this.pending = Promise.allSettled([this.pending, ...mine.map((v) => this.eject(v.doc, v.name))]);
+    return this.pending;
+  }
+
+  /** Ejects every volume attached here (when the last window closes, or on quit). */
   ejectAll(): Promise<unknown> {
     const all = [...this.list];
     if (!all.length) return this.pending;

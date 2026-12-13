@@ -21,6 +21,13 @@ Leader is Space. In the source pane everything is vim (the engine in `src/vim`, 
 against `nvim --headless`), plus surround, commentary, sneak (`s`), easymotion (`␣␣w`, `␣␣f`…)
 and LaTeX text objects (`ie`/`ae` environments, `ic`/`ac` commands, `i$`/`a$` math).
 
+### Windows
+
+Each window holds one document. ⌘⇧N opens a new window on the welcome screen; opening a
+document that another window has open brings that window to the front instead. ⌘W closes the
+file's tab, then goes to the welcome screen, then closes the window; ⌘⇧W closes the window at
+once. ⌘Q saves every window's unsaved work and quits.
+
 ### Commands
 
 Every command is in one table, `src/shared/commands.ts`: its ␣ key, its ⌘ key, its ex name and
