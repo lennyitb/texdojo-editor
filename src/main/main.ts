@@ -599,7 +599,7 @@ function menu() {
         { role: "quit" },
       ],
     },
-    { label: "File", submenu: [...fromTable("File"), { type: "separator" }, { role: "close" }] },
+    { label: "File", submenu: [...fromTable("File"), { role: "close", label: "Close Window", accelerator: "CmdOrCtrl+Shift+W" }] },
     {
       label: "Edit",
       submenu: [{ role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }],
