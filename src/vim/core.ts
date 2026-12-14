@@ -63,7 +63,10 @@ function motions(e: VimEngine) {
     const max = e.mode.startsWith("visual") ? Math.max(0, d().len(l) - 1) : d().maxCol(l);
     return { pos: P(l, Math.min(want, max)), linewise: true, keepWant: true };
   };
-  e.defineMotion("j", vert(1));
+  // with displayJk, j/k and gj/gk trade places (see VimEngine.displayJk)
+  const jk = (dir: 1 | -1) => (c: MotionCtx): MotionResult | null => (e.displayJk && !c.hasCount && !c.op ? dvert(dir)(c) : vert(dir)(c));
+  const gjk = (dir: 1 | -1) => (c: MotionCtx): MotionResult | null => (e.displayJk ? vert(dir)(c) : dvert(dir)(c));
+  e.defineMotion("j", jk(1));
   e.defineMotion("<Down>", vert(1));
   e.defineMotion("<C-j>", vert(1));
   e.defineMotion("<C-n>", vert(1));
@@ -80,12 +83,12 @@ function motions(e: VimEngine) {
     const max = e.mode.startsWith("visual") ? Math.max(0, d().len(p.line) - 1) : d().maxCol(p.line);
     return { pos: P(p.line, Math.min(p.ch, max)), want: Math.min(p.ch, max) };
   };
-  e.defineMotion("gj", dvert(1));
+  e.defineMotion("gj", gjk(1));
   e.defineMotion("g<Down>", dvert(1));
-  e.defineMotion("k", vert(-1));
+  e.defineMotion("k", jk(-1));
   e.defineMotion("<Up>", vert(-1));
   e.defineMotion("<C-p>", vert(-1));
-  e.defineMotion("gk", dvert(-1));
+  e.defineMotion("gk", gjk(-1));
   e.defineMotion("g<Up>", dvert(-1));
 
   const lineFnb = (dir: number) => (c: MotionCtx): MotionResult | null => {

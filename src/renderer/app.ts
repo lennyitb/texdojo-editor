@@ -139,6 +139,7 @@ async function boot() {
       if (p.theme) applyTheme();
       if (p.leaderDelay !== undefined) leader.delay = p.leaderDelay;
       if (p.labelKeys) for (const v of [chatBox.vim, ...[...S.files.values()].map((f) => f.editor.vim)]) v.labelKeys = p.labelKeys;
+      if (p.displayJk !== undefined) for (const v of [chatBox.vim, ...[...S.files.values()].map((f) => f.editor.vim)]) v.displayJk = p.displayJk;
       if (p.latch !== undefined && pdf.latched !== p.latch) {
         pdf.latched = p.latch;
         renderPdfInfo();
@@ -1895,6 +1896,7 @@ function exCommand(cmd: string, args: string, bang: boolean): boolean {
 function installCommandKeys(e: VimEngine, pane: Pane) {
   e.completer = completeEx;
   e.labelKeys = S.prefs.labelKeys;
+  e.displayJk = S.prefs.displayJk ?? true;
   for (const c of COMMANDS) {
     // every ␣ key works in visual mode too (v, V and ⌃V), see leaderInVisual
     if (c.leader && (!c.panes || c.panes.includes(pane)))

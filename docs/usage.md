@@ -126,7 +126,7 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | `f` on the welcome screen | New document from a local folder: copies its source files (not build output or hidden files) and picks the main file |
 | `/`, `?` | Find and replace tab: Tab to the replace field, Enter replaces one, ⌘Enter all, Esc cancels |
 | click the current file's tab | Files / outline panel (sections, figures, tables, labels with their pages) |
-| `gj` `gk`, `g0` `g$` | Move by display line on wrapped lines |
+| `j` `k`, `gj` `gk`, `g0` `g$` | `j`/`k` move by screen line on wrapped lines and `gj`/`gk` by file line (a count or an operator keeps `j`/`k` on file lines); Settings › j and k swaps them back. `g0`/`g$` go to the screen line's start and end |
 | Drag a file tab or a file in the `␣o` panel | Drops a copy in Finder or another app |
 | ⌥← ⌥→, ⌘← ⌘→, ⌘↑ ⌘↓, ⌥↑ ⌥↓ | macOS moves (word, line, document, paragraph) in every mode; with ⇧ they select in visual mode |
 | ⌥⌫ ⌘⌫, ⌥⌦ ⌘⌦ | Delete a word, or to the line start or end, back or forward |

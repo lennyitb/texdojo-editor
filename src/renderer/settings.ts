@@ -117,11 +117,22 @@ const SETTINGS: Setting[] = [
   },
   {
     section: "Editor",
+    kind: "choice",
+    key: "displayJk",
+    label: "j and k",
+    help: "Screen lines: j and k move by the lines you see when a long line wraps, and gj and gk move by lines of the file. A count (5j) or an operator (dj) still moves by file lines. File lines: as in vim.",
+    options: [
+      { value: true, label: "Screen lines" },
+      { value: false, label: "File lines" },
+    ],
+  },
+  {
+    section: "Editor",
     kind: "text",
     key: "vimrc",
     label: "vimrc",
     help: "Ex commands run in every editor and the chat box, one per line (map, noremap, set…). Lines starting with \" are comments. Applies to documents opened after this.",
-    placeholder: '" e.g.\nnnoremap j gj\nnnoremap k gk',
+    placeholder: '" e.g.\nnnoremap Y y$\ninoremap jk <Esc>',
   },
   {
     section: "Editor",

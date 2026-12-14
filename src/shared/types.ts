@@ -507,6 +507,8 @@ export interface Prefs {
   updateChannel: "stable" | "test";
   /** Milliseconds after ␣ before the leader overlay lists the next keys; 0 never shows it. */
   leaderDelay: number;
+  /** j/k move by screen lines and gj/gk by file lines (a count or an operator keeps j/k on file lines). */
+  displayJk: boolean;
 }
 
 export interface FolderScan {
