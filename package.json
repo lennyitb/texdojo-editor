@@ -29,6 +29,7 @@
     "electron-builder": "^26.18.0",
     "electron-updater": "^6.8.11",
     "esbuild": "^0.28.2",
+    "node-api-headers": "^1.9.0",
     "pdfjs-dist": "^6.5.438",
     "playwright": "^1.65.2",
     "semver": "^7.8.6",
