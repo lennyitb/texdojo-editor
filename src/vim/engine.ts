@@ -160,6 +160,12 @@ export class VimEngine {
   cmdHistory: string[] = [];
   /** Letters for jump labels (easymotion), best first; the plugin's default when null. */
   labelKeys: string | null = null;
+  /**
+   * j/k move by screen (wrapped) lines and gj/gk by file lines, the other way round from vim.
+   * A count (5j) or an operator (dj) keeps j/k on file lines, so counted jumps and linewise
+   * operators work as usual.
+   */
+  displayJk = false;
   /** Completes an ex command line: whole-line candidates for Tab (set by the host). */
   completer: ((text: string) => string[]) | null = null;
   searchHistory: string[] = [];

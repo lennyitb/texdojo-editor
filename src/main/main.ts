@@ -112,7 +112,7 @@ function need(): Api {
 // ------------------------------------------------------------------ prefs
 
 const prefsFile = () => join(app.getPath("userData"), "prefs.json");
-const DEFAULT_PREFS: Prefs = { theme: "system", lastDocument: null, latch: true, vimrc: "", labelKeys: "aoeuidhtnspyfgcrlqjkxbmwvz", autosave: true, updateChannel: "stable", leaderDelay: 1000 };
+const DEFAULT_PREFS: Prefs = { theme: "system", lastDocument: null, latch: true, vimrc: "", labelKeys: "aoeuidhtnspyfgcrlqjkxbmwvz", autosave: true, updateChannel: "stable", leaderDelay: 1000, displayJk: true };
 function readPrefs(): Prefs {
   let p: Prefs;
   try {

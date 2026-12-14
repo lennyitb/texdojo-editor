@@ -168,6 +168,7 @@ async function boot() {
       if (p.theme) applyTheme();
       if (p.leaderDelay !== undefined) leader.delay = p.leaderDelay;
       if (p.labelKeys) for (const v of [chatBox.vim, ...[...S.files.values()].map((f) => f.editor.vim)]) v.labelKeys = p.labelKeys;
+      if (p.displayJk !== undefined) for (const v of [chatBox.vim, ...[...S.files.values()].map((f) => f.editor.vim)]) v.displayJk = p.displayJk;
       if (p.latch !== undefined && pdf.latched !== p.latch) {
         pdf.latched = p.latch;
         renderPdfInfo();
@@ -406,7 +407,6 @@ async function printPdf() {
   const data = doc ? await pdf.data() : null;
   if (!doc || !data) return message(doc ? "There is no PDF to print yet: build it first (␣b)" : "Open a document to print its PDF", "error");
   printing = true;
-  $("print-btn").setAttribute("disabled", "");
   try {
     const pages = await renderForPrint(data, PRINT_DPI, (n, of) => message(`Getting page ${n} of ${of} ready to print…`));
     message("Printing…");
@@ -417,7 +417,6 @@ async function printPdf() {
     message(`Print failed: ${(e as Error).message}`, "error");
   } finally {
     printing = false;
-    $("print-btn").removeAttribute("disabled");
   }
 }
 
@@ -2113,6 +2112,7 @@ function exCommand(cmd: string, args: string, bang: boolean): boolean {
 function installCommandKeys(e: VimEngine, pane: Pane) {
   e.completer = completeEx;
   e.labelKeys = S.prefs.labelKeys;
+  e.displayJk = S.prefs.displayJk ?? true;
   for (const c of COMMANDS) {
     // every ␣ key works in visual mode too (v, V and ⌃V), see leaderInVisual
     if (c.leader && (!c.panes || c.panes.includes(pane)))
@@ -3527,7 +3527,8 @@ function wireUi() {
   $("zoom-in").onclick = () => pdf.zoom(1.15);
   $("zoom-out").onclick = () => pdf.zoom(1 / 1.15);
   $("zoom-fit").onclick = () => pdf.zoom("fit");
-  $("print-btn").onclick = () => void printPdf();
+  $("export-pdf-btn").onclick = () => runCommand("export-pdf");
+  $("build-btn").onclick = () => runCommand("save-build");
   pdf.scroller.addEventListener("focus", () => setFocus("pdf", false));
   // the build log tab: scrolls like the PDF, gt / gT switch tabs, Esc goes back to the source
   const logView = $("log-view");
