@@ -110,6 +110,12 @@ export class Api {
     return this.stream(`/documents/${enc(id)}/builds`, {}, onEvent);
   }
 
+  /** A running build's log so far, then the rest as it comes; 404 once it ended. */
+  async buildLog(id: string, buildId: string, onEvent: (e: StreamEvent) => void) {
+    const r = await this.req(`/documents/${enc(id)}/builds/${enc(buildId)}/log`);
+    await readLines(r, (l) => onEvent(JSON.parse(l) as StreamEvent));
+  }
+
   /** A file from the latest build's output folder, or null when there is none. */
   async output(id: string, path: string): Promise<Buffer | null> {
     try {

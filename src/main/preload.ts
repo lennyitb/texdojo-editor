@@ -22,6 +22,7 @@ const bridge: Bridge = {
   pull: inv("pull") as Bridge["pull"],
   save: inv("save") as Bridge["save"],
   build: inv("build") as Bridge["build"],
+  buildLog: inv("buildLog") as Bridge["buildLog"],
   outputs: inv("outputs") as Bridge["outputs"],
   versions: inv("versions") as Bridge["versions"],
   diff: inv("diff") as Bridge["diff"],

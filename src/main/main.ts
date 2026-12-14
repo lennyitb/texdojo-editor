@@ -524,6 +524,13 @@ function setupIpc() {
       send(streamId, { type: "error", message: String((e as Error).message ?? e) });
     }
   });
+  handle("buildLog", async (id: string, bid: string, streamId: string) => {
+    try {
+      await need().buildLog(id, bid, (ev) => send(streamId, ev));
+    } catch (e) {
+      send(streamId, { type: "error", message: String((e as Error).message ?? e) });
+    }
+  });
   handle("outputs", outputs);
   handle("boards", (id: string) => need().boards(id));
   handle("classApi", (call: ClassCall) => need().classApi(call.method, call.path, call.body));

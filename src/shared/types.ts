@@ -263,9 +263,23 @@ export interface Connection {
 }
 
 /** A line of a document's change feed (docs/api.md in lennyitb/texdojo). */
+/** Who started a build or looked at a page (servers before 2026-12 send no `by`). */
+export interface BuildBy {
+  /** An identity name: you, an MCP connection ("claude-code"), a chat's agent. */
+  name?: string;
+  /** Claude started it: an editor chat, an MCP connection, an agent's SSH session. */
+  agent?: boolean;
+  /** TeX dojo started it when an agent's work ended. */
+  auto?: boolean;
+  /** The chat (agent session) it came from. */
+  session?: string;
+  run?: string;
+}
+
 export type DocEvent =
   | { type: "head"; commit: string | null; editor?: string }
-  | { type: "build"; build_id: string; commit: string; status: "running" | "ok" | "failed" | "timeout" | "error" }
+  | { type: "build"; build_id: string; commit: string; status: "running" | "ok" | "failed" | "timeout" | "error"; by?: BuildBy; on_main?: boolean; error?: string }
+  | { type: "view"; by: BuildBy; commit?: string; page?: number; board?: string; snippet?: string }
   | { type: "board"; name: string; commit: string; ok: boolean }
   | { type: "keepalive" };
 
@@ -417,6 +431,8 @@ export interface Bridge {
   onDocEvent(cb: (docId: string, ev: DocEvent) => void): () => void;
   save(id: string, files: Record<string, string>, deleted: string[], message?: string, opts?: SaveOptions): Promise<SaveResult>;
   build(id: string, streamId: string): Promise<void>;
+  /** Follows a running build's log (anyone's), as stream events; rejects once it has ended. */
+  buildLog(id: string, buildId: string, streamId: string): Promise<void>;
   outputs(id: string, main: string, rev?: string): Promise<BuildOutputs>;
   versions(id: string): Promise<Version[]>;
   diff(id: string, from: string, to: string): Promise<string>;
