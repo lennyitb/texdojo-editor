@@ -1,6 +1,5 @@
 // Measures what the corners addon does on this Mac: for each title bar and toolbar style,
-// the window's corner radius and where the traffic lights sit, plus a screenshot of the
-// top left corner. Run on macOS after `npm run build`:
+// the window's corner radius and where the traffic lights sit. Run on macOS after `npm run build`:
 //   npx electron scripts/corners-check.cjs [out-dir]
 const { app, BrowserWindow } = require("electron");
 const { execFileSync } = require("node:child_process");
@@ -37,12 +36,6 @@ app.whenReady().then(async () => {
       await sleep(400);
       const resized = { radius: a.cornerRadius(h), lights: a.trafficLights(h) };
       const name = `${titleBarStyle}-${style}`;
-      try {
-        // the window's top left corner and a little desktop around it
-        execFileSync("screencapture", ["-x", "-R", "170,170,260,140", join(out, `${name}.png`)]);
-      } catch (e) {
-        console.log("screencapture failed:", e.message);
-      }
       if (style !== "none") {
         win.setFullScreen(true);
         await sleep(1500);

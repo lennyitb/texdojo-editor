@@ -1,5 +1,5 @@
 # Builds the window corners addon (native/corners.mm) on macOS 26 and measures what it does:
-# corner radius and traffic light position for each style, with screenshots of a window corner.
+# corner radius and traffic light position for each style,.
 # Runs on pull requests that touch the addon; results are the workflow's "corners" artifact.
 name: Window corners
 
