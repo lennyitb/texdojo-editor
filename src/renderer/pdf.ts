@@ -421,7 +421,29 @@ export class PdfPane {
     v.div = d;
     v.links = l;
     v.overlay = o;
+    if (this.claudeMark && this.claudeMark.page === v.n) d.appendChild(this.markEl(this.claudeMark.label));
     return d;
+  }
+
+  /** The page Claude last looked at: a small mark on its corner (null clears it). */
+  claudeMark: { page: number; label: string } | null = null;
+  setClaudeMark(page: number | null, label = "Claude") {
+    for (const el of this.pagesEl.querySelectorAll(".claude-mark")) el.remove();
+    this.claudeMark = page ? { page, label } : null;
+    const v = page ? this.pages[page - 1] : null;
+    if (v) v.div.appendChild(this.markEl(label));
+  }
+  private markEl(label: string) {
+    const m = document.createElement("div");
+    m.className = "claude-mark";
+    m.textContent = label;
+    m.title = `${label} looked at this page`;
+    return m;
+  }
+
+  /** Scrolls to the top of a page. */
+  goToPage(n: number, smooth = true) {
+    if (n >= 1 && n <= this.pages.length) this.scrollToPoint(n, null, 0, 0.02, smooth);
   }
 
   private async draw(page: PDFPageProxy, scale: number): Promise<HTMLCanvasElement> {

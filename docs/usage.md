@@ -53,6 +53,8 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | `␣]` | `:Forward` | Forward again after going back in the PDF |
 | `␣L` | `:Latch` | Scroll latching on or off |
 | `␣l`, ⌘L | `:Log` | Build log |
+| `␣F` | `:FollowClaude` | Follow Claude: the preview shows Claude's builds and scrolls to the page it looks at (on or off) |
+| `␣g` | `:ClaudePage` | Go to the page Claude last looked at |
 | `␣h` | `:History` | History |
 | `␣q` | `:Problems` `:copen` | Problems list |
 | `]q` | `:cn` `:cnext` | Next problem |

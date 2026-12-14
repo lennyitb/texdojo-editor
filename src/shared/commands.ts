@@ -76,6 +76,8 @@ export const COMMANDS: CommandDef[] = [
   { id: "pdf-forward", title: "Forward in PDF", label: "Forward again after going back in the PDF", group: "Build", ex: ["Forward"], leader: "]", panes: ["pdf"], menu: "Go" },
   { id: "latch", short: "Scroll latching", title: "Toggle Scroll Latching", label: "Scroll latching on or off", group: "Build", ex: ["Latch"], leader: "L", menu: "View" },
   { id: "log", title: "Build Log", label: "Build log", group: "Build", ex: ["Log"], leader: "l", accel: "CmdOrCtrl+L", menu: "View" },
+  { id: "follow-claude", short: "Follow Claude", title: "Follow Claude", label: "Follow Claude: the preview shows Claude's builds and scrolls to the page it looks at (on or off)", group: "Build", ex: ["FollowClaude"], leader: "F", menu: "View" },
+  { id: "claude-page", short: "Claude's page", title: "Go to Claude's Page", label: "Go to the page Claude last looked at", group: "Build", ex: ["ClaudePage"], leader: "g", menu: "Go" },
   { id: "history", title: "History", label: "History", group: "Build", ex: ["History"], leader: "h", menu: "View" },
 
   // problems

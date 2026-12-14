@@ -1,7 +1,7 @@
 // The app shell: documents from the server, the source and PDF panes, the build drawer,
 // the Claude panel, palettes and the status line.
 
-import type { Board, Bridge, NewBoard, SnippetInfo, DocEvent, DocumentInfo, OpenedDocument, Prefs, Session, StreamEvent, ThemePref, UpdateState, Version, Volume } from "../shared/types.js";
+import type { Board, Bridge, BuildBy, NewBoard, SnippetInfo, DocEvent, DocumentInfo, OpenedDocument, Prefs, Session, StreamEvent, ThemePref, UpdateState, Version, Volume } from "../shared/types.js";
 import { byEx, byLeader, COMMANDS, keysOf, type Pane } from "../shared/commands.js";
 import { SourceEditor } from "./editor.js";
 import { conflictAt, firstConflict, MARK_OURS, MARK_SEP, MARK_THEIRS, merge3, pickSide } from "../shared/merge.js";
@@ -77,8 +77,16 @@ const S = {
   docClasses: [] as DocClass[],
   /** :set noconstruction: the class-document look off. */
   construction: localStorage.getItem("texdojo.construction") !== "off",
-  /** A chat turn's PDF, open as a preview tab until closed. */
-  turnTab: null as { rev: string; label: string } | null,
+  /** A chat turn's PDF, open as a preview tab until closed; `draft` for Claude's build of a turn still going. */
+  turnTab: null as { rev: string; label: string; draft?: boolean } | null,
+  /** Claude's builds as the change feed reported them, oldest first (the last few). */
+  agentBuilds: [] as AgentBuild[],
+  /** The page (or board snippet) Claude last looked at. */
+  claudeView: null as ClaudeView | null,
+  /** Follow Claude (␣F): show its builds and scroll to the page it looks at. */
+  followClaude: true,
+  /** When following last (re)started: a scroll or click in the PDF after it pauses following. */
+  followFrom: 0,
   /** Edit in place: the figure being edited in the document, previewed alone from its live board. */
   live: null as { file: string; board: string; what: string } | null,
   drawerOpen: false,
@@ -105,6 +113,27 @@ const S = {
   /** :set noautosave for one document, by id. */
   autosaveOff: new Set<string>(),
 };
+
+/** A build Claude (or TeX dojo, for Claude) started, as the change feed told it. */
+interface AgentBuild {
+  id: string;
+  commit: string;
+  by: BuildBy;
+  onMain: boolean;
+  status: string;
+  error?: string;
+  started: number;
+  ended?: number;
+}
+
+interface ClaudeView {
+  by: BuildBy;
+  commit?: string;
+  page?: number;
+  board?: string;
+  snippet?: string;
+  at: number;
+}
 
 /** One register set shared by every file's engine. */
 const sharedRegisters = new Map();
@@ -431,6 +460,9 @@ async function openDocument(id: string) {
   S.log = "";
   S.review = null;
   S.session = null;
+  S.agentBuilds = [];
+  S.claudeView = null;
+  pdf.setClaudeMark(null);
   S.turnPdf = null;
   S.turnTab = null;
   S.live = null;
@@ -1597,13 +1629,195 @@ function onDocEvent(docId: string, ev: DocEvent) {
     // a board built by Claude, MCP or the CLI: show it if it is on screen
     if (S.building || S.turnPdf) return;
     if (inBoard() && boardName(S.current!.path) === ev.name) S.pulling.then(() => refreshOutputs());
-  } else if (ev.type === "build" && ev.status !== "running") {
+  } else if (ev.type === "view") {
+    onClaudeView(ev);
+  } else if (ev.type === "build") {
+    if (ev.by?.agent) onAgentBuild(ev);
+    if (ev.status === "running") return;
     // the editor's own builds load their PDF themselves
     if (S.building || S.turnPdf || inBoard()) return;
     if (ev.commit === S.commit) refreshOutputs();
     else if (ev.commit === S.remoteHead) S.pulling.then(() => {
       if (S.commit === ev.commit) refreshOutputs();
     });
+  }
+}
+
+// ------------------------------------------------------------------ Claude's builds, live
+
+/** Who an agent build or view is for, in words: the chat's title, or the connection's name. */
+function agentWho(by: BuildBy): string {
+  const c = by.session ? chats.bySession(by.session) : null;
+  if (c) return chats.title(c);
+  if (by.name === "claude-code") return "Claude Code";
+  if (by.name === "claude-ai") return "Claude";
+  return by.name || "Claude";
+}
+
+/** Initials for the page mark ("CC" for Claude Code). */
+function agentInitials(by: BuildBy): string {
+  const c = by.session ? chats.bySession(by.session) : null;
+  if (c || !by.name) return "Claude";
+  return agentWho(by);
+}
+
+/** Following, and not paused by your own scrolling since Claude's latest build began. */
+function following(): boolean {
+  return S.followClaude && pdf.inputAt <= S.followFrom;
+}
+
+function onAgentBuild(ev: Extract<DocEvent, { type: "build" }>) {
+  let b = S.agentBuilds.find((x) => x.id === ev.build_id);
+  if (!b) {
+    b = { id: ev.build_id, commit: ev.commit, by: ev.by ?? {}, onMain: ev.on_main !== false, status: ev.status, started: Date.now() };
+    S.agentBuilds.push(b);
+    if (S.agentBuilds.length > 12) S.agentBuilds.shift();
+  }
+  b.status = ev.status;
+  b.error = ev.error;
+  if (ev.status === "running") {
+    // a new build from Claude: following picks up again, and the old page mark goes
+    S.followFrom = performance.now();
+    pdf.setClaudeMark(null);
+  } else {
+    b.ended = Date.now();
+    if (ev.status === "ok") setTimeout(renderAgentPill, 3200);
+  }
+  if (ev.status === "ok" && !b.onMain && !inBoard() && !S.building && following()) {
+    // a chat turn still going built its branch: show that draft beside your PDF
+    void showTurnPdf(ev.commit, `Claude's draft · ${agentWho(b.by)}`).then(() => {
+      if (S.turnTab?.rev === ev.commit) S.turnTab.draft = true;
+      renderPreview();
+    });
+  } else if (ev.status === "ok" && b.onMain && S.turnTab?.draft) {
+    // the turn landed on main: the draft tab gives way to the document's PDF
+    S.turnTab = null;
+    if (S.turnPdf) void showTurnPdf(null);
+  }
+  renderAgentPill();
+}
+
+function onClaudeView(ev: Extract<DocEvent, { type: "view" }>) {
+  S.claudeView = { by: ev.by, commit: ev.commit, page: ev.page, board: ev.board, snippet: ev.snippet, at: Date.now() };
+  const label = agentInitials(ev.by);
+  if (ev.board) {
+    // a snippet: mark its tile when that board is on screen
+    const sn = inBoard() && boardName(S.current!.path) === ev.board ? pdf.snippets?.build.snippets.find((x) => (ev.snippet === "Current" ? x.current : x.title === ev.snippet)) : null;
+    if (sn?.page) {
+      pdf.setClaudeMark(sn.page, label);
+      if (following()) pdf.goToPage(sn.page);
+    }
+  } else if (ev.page) {
+    pdf.setClaudeMark(ev.page, label);
+    if (following() && S.previewTab === "pdf" && !inBoard()) pdf.goToPage(ev.page);
+  }
+  renderAgentPill();
+}
+
+/** ␣F: Follow Claude on or off. */
+function toggleFollowClaude() {
+  S.followClaude = !S.followClaude;
+  S.followFrom = performance.now();
+  message(S.followClaude ? "Following Claude: its builds show here and the preview goes to the page it looks at" : "Not following Claude: its page is still marked (␣g goes there)");
+  renderAgentPill();
+}
+
+/** ␣g: the page Claude last looked at, once. */
+function goToClaudePage() {
+  const v = S.claudeView;
+  if (!v) return message("Claude hasn't looked at a page yet");
+  if (v.board) {
+    if (!(inBoard() && boardName(S.current!.path) === v.board)) return message(`Claude looked at "${v.snippet}" in board ${v.board} (open the board to see it)`);
+    const sn = pdf.snippets?.build.snippets.find((x) => (v.snippet === "Current" ? x.current : x.title === v.snippet));
+    if (sn?.page) pdf.goToPage(sn.page);
+    return;
+  }
+  if (S.previewTab !== "pdf") {
+    S.previewTab = "pdf";
+    renderPreview();
+  }
+  if (v.page) pdf.goToPage(v.page);
+  setFocus("pdf");
+}
+
+/** Shows a running agent build's log in the log tab, as it comes. */
+async function followAgentLog(b: AgentBuild) {
+  if (!S.doc || S.building) return toggleLog(true);
+  const id = `al${++streamSeq}`;
+  S.log = `${agentWho(b.by)} is building ${b.commit.slice(0, 7)}…\n`;
+  streams.set(id, (ev) => {
+    if (ev.type === "log") {
+      S.log += ev.text;
+      if (S.previewTab === "log") renderLogLive();
+    }
+  });
+  toggleLog(true);
+  try {
+    await td.buildLog(S.doc.id, b.id, id);
+  } finally {
+    streams.delete(id);
+  }
+}
+
+let pillTimer: ReturnType<typeof setInterval> | undefined;
+
+/** The preview header's line about Claude: building (with seconds), failed, built, or looking at a page. */
+function renderAgentPill() {
+  const el = $("agent-pill");
+  const now = Date.now();
+  const running = S.agentBuilds.filter((b) => b.status === "running" && now - b.started < 15 * 60_000);
+  const last = S.agentBuilds[S.agentBuilds.length - 1];
+  const failed = last && ["failed", "timeout", "error"].includes(last.status) ? last : null;
+  const fresh = last && last.status === "ok" && last.ended && now - last.ended < 3000 ? last : null;
+  const view = S.claudeView && now - S.claudeView.at < 120_000 ? S.claudeView : null;
+  const kids: (HTMLElement | string)[] = [];
+  const pill = (cls: string, text: string, title: string, onclick: () => void) =>
+    h("button", { class: `pill ${cls}`, title: `${text}\n${title}`, onclick }, h("span", { class: "dot" }), h("span", { class: "txt", text }));
+  if (running.length) {
+    const b = running[running.length - 1];
+    const secs = Math.round((now - b.started) / 1000);
+    const more = running.length > 1 ? ` +${running.length - 1}` : "";
+    kids.push(pill("running", `${agentWho(b.by)} · building${b.onMain ? "" : " draft"} · ${secs} s${more}`, "Claude's build: click for its log as it runs", () => void followAgentLog(b)));
+  } else if (failed) {
+    const what = failed.status === "timeout" ? "timed out" : "failed";
+    kids.push(pill("failed", `${agentWho(failed.by)} · build ${what}${failed.error ? `: ${failed.error}` : ""}`, "Claude's last build did not pass: click for the log", () => toggleLog(true)));
+    const session = failed.by.session;
+    if (session && chats.bySession(session))
+      kids.push(
+        h("button", {
+          class: "btn small",
+          text: "Fix it",
+          title: "Ask that chat to fix the build",
+          onclick: () => {
+            const text = `The build of ${failed.commit.slice(0, 7)} failed${failed.error ? `: ${failed.error}` : ""}. Please fix it and build again.`;
+            failed.status = "handled";
+            void chats.fixSession(session, text);
+            toggleSidebar("claude", true);
+            renderAgentPill();
+          },
+        }),
+      );
+  } else if (fresh) {
+    kids.push(pill("", `${agentWho(fresh.by)} · built`, "Claude's build passed", () => setFocus("pdf")));
+  } else if (view) {
+    const where = view.board ? `“${view.snippet}” in ${view.board}` : `p. ${view.page}`;
+    kids.push(pill("", `${agentWho(view.by)} is looking at ${where}`, "Go to that page (␣g)", goToClaudePage));
+  }
+  if (kids.length)
+    kids.push(
+      h("button", {
+        class: "btn small" + (S.followClaude ? " on" : ""),
+        text: "Follow",
+        title: S.followClaude ? "Following Claude: its drafts open here and the preview goes to its page; scrolling the PDF pauses it until its next build (␣F)" : "Follow Claude (␣F)",
+        onclick: toggleFollowClaude,
+      }),
+    );
+  el.replaceChildren(...kids);
+  el.hidden = !kids.length;
+  if (running.length && !pillTimer) pillTimer = setInterval(renderAgentPill, 1000);
+  else if (!running.length && pillTimer) {
+    clearInterval(pillTimer);
+    pillTimer = undefined;
   }
 }
 
@@ -1623,6 +1837,8 @@ function schedulePull() {
 const RUN: Record<string, (args: string, from: { visual?: boolean; bang?: boolean }) => void> = {
   "focus-editor": () => setFocus("source"),
   "focus-pdf": () => setFocus("pdf"),
+  "follow-claude": () => toggleFollowClaude(),
+  "claude-page": () => goToClaudePage(),
   "focus-chat": () => {
     if (!(S.agentOpen && S.sideTab === "claude")) toggleSidebar("claude", true);
     setFocus("agent");

@@ -21,7 +21,7 @@ type Item =
   | { kind: "text"; text: string }
   | { kind: "tool"; id: string; name: string; summary: string; input: unknown; result?: string; error?: boolean; open?: boolean }
   | { kind: "turn"; run: string; turn: number; /** Counted across the chat's runs. */ n: number; commit: string; build?: string; status: "branch" | "merged" | "conflict" | "reverted" | "deferred"; paths?: string[]; resolve?: Resolution }
-  | { kind: "note"; text: string; error?: boolean };
+  | { kind: "note"; text: string; error?: boolean; /** A failed build Claude wasn't told about: what "Fix it" sends. */ fix?: string };
 
 /** A resolve turn: Claude merged your edits with its clashing turn. */
 export interface Resolution {
@@ -142,6 +142,14 @@ export function applyEvent(c: Chat, run: string, ev: RunEvent): "merged" | "reve
         }
         // thinking blocks stay hidden
       }
+      return null;
+    }
+    case "notice": {
+      // TeX dojo told Claude a build it started failed (mid-turn), or keeps it here for you
+      if (ev.kind !== "build_failed") return null;
+      const text = String(ev.text ?? "A build failed");
+      const told = !!ev.told_claude;
+      items.push({ kind: "note", text: told ? `${text} (Claude was told)` : text, error: true, fix: told ? undefined : `${text} Please fix it and build again.` });
       return null;
     }
     case "turn_end":
@@ -446,6 +454,29 @@ export class ChatPanel {
     this.sort();
     this.host.render();
     await this.follow(chat, run);
+  }
+
+  /** "Fix it" under a failed build: sends the errors to that chat as a new message. */
+  async fix(c: Chat, it: Extract<Item, { kind: "note" }>) {
+    const text = it.fix;
+    if (!text) return;
+    it.fix = undefined;
+    if (this.current !== c) await this.open(c);
+    await this.send(text);
+  }
+
+  /** A chat by its session, for a failed build the change feed reported. */
+  bySession(session: string): Chat | null {
+    return this.chats.find((c) => c.session === session) ?? null;
+  }
+
+  /** Fix a failed build from a chat's session: open that chat and ask. */
+  async fixSession(session: string, text: string) {
+    const c = this.bySession(session);
+    if (!c) return false;
+    if (this.current !== c) await this.open(c);
+    await this.send(text);
+    return true;
   }
 
   newChat() {
@@ -902,7 +933,12 @@ export class ChatPanel {
       case "text":
         return h("div", { class: "msg-agent" }, renderMarkdown(it.text, (url) => window.open(url)));
       case "note":
-        return h("div", { class: "msg-note" + (it.error ? " error" : ""), text: it.text });
+        return h(
+          "div",
+          { class: "msg-note" + (it.error ? " error" : "") },
+          it.text,
+          it.fix && c ? h("button", { class: "btn small fix-btn", title: "Ask Claude to fix the build", onclick: () => void this.fix(c, it) }, "Fix it") : null,
+        );
       case "tool": {
         const el = h(
           "div",
