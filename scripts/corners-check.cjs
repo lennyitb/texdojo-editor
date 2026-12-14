@@ -11,6 +11,9 @@ const out = process.argv.find((a, i) => i > 1 && !a.startsWith("-") && !a.endsWi
 const addonFile = join(__dirname, "..", "dist", "native", "corners.node");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// each style's window is closed before the next opens; that must not quit the app
+app.on("window-all-closed", () => {});
+
 app.whenReady().then(async () => {
   mkdirSync(out, { recursive: true });
   const m = { exports: {} };
