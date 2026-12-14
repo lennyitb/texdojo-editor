@@ -34,6 +34,7 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | `␣d`, ⌘O | `:Docs` `:Documents` | All documents |
 |  | `:New` | New document |
 |  | `:NewSnippets` | New snippet document (equations and figures, each its own small page) |
+|  | `:Classes thumbs \| list` | Document classes: the explorer of your classes (thumbnails or a list) |
 |  | `:NewFromFolder` | New document from a local folder |
 |  | `:Rename` | Rename the document (its name and short name) |
 | ⌘⇧E | `:Export pdf \| zip \| folder` | Export the PDF |
@@ -87,14 +88,26 @@ and the chat box's normal mode, except where a command only makes sense in the e
 |  | `:Board name` | Open a snippet board by name |
 |  | `:BoardBack` | Back from a snippet board to its figure |
 |  | `:Dup [title]` | Duplicate the variant (on a board) |
-|  | `:Promote [title]` | Put the variant into the board's figure (! replaces a figure changed since) |
+|  | `:Promote [title]` | Put the variant into the board's figure (! replaces a figure changed since; in a class: ask Claude to make the variant the default) |
 |  | `:KeepOnly [title]` | Keep only this variant on the board |
 |  | `:DeleteSnippet [title]` | Delete the variant from the board |
 |  | `:BoardDelete [name]` | Delete the snippet board (its history keeps it) |
 |  | `:EditInPlace` `:Live` | Edit the figure at the cursor in place, with a preview of just that figure that rebuilds in about a second (again: stop) |
-|  | `:Variants [n] [what to try]` | Ask Claude for variants of the board's figure |
+|  | `:Variants [n] [what to try]` | Ask Claude for variants of the board's figure (in a class: list its variants) |
 |  | `:NextSnippet` | Next snippet |
 |  | `:PrevSnippet` | Previous snippet |
+|  | `:NewClass [name]` | New document class |
+|  | `:LinkClass owner/repo \| url` | Import a class from a GitHub repo and keep it in sync |
+|  | `:Specimen [name] \| add name` | Show a specimen of the class in the preview (add: put it in the class's list) |
+|  | `:Specimens [all]` | Build all the class's specimens (all: in every variant) |
+|  | `:Variant name` | Show the specimen in a variant of the class (:Variants lists them in a class) |
+|  | `:Compare` | Compare the specimen's first page in every variant |
+|  | `:ClassProblem` | Go to the specimen's first problem in the class |
+|  | `:GitHub [owner/repo \| sync \| ours \| theirs \| markers \| unlink]` | The class's GitHub repo: make or link one, sync, or settle a conflict |
+|  | `:ClassRelease version` | Tag a release of the class (vX.Y), pushed to GitHub when linked |
+|  | `:Class [name [main \| vX.Y \| live]]` | Classes this document uses; with a name, use that class (pinned; ref live follows it) |
+|  | `:ClassUpdate [name]` | Move the document's class pins to the newest commit |
+|  | `:ClassUsage` | Which documents use this class, at which commit |
 | `␣t`, ⌘⇧T | `:Theme light \| dark \| system` | Switch between the light and dark theme |
 |  | `:Update` `:CheckUpdates` | Check for updates |
 |  | `:Restart` | Restart to install the downloaded update |

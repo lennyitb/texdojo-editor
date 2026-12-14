@@ -3,7 +3,8 @@
 // Welcome and All documents mockups.
 
 import { validSlug } from "../shared/names.js";
-import type { Bridge, DocumentInfo, FolderScan, Session } from "../shared/types.js";
+import type { Bridge, ClassInfo, DocumentInfo, FolderScan, Session } from "../shared/types.js";
+import { classApi, cone } from "./classes.js";
 import { renderThumb } from "./pdf.js";
 
 export interface HomeHost {
@@ -21,7 +22,9 @@ export interface HomeHost {
   renamed(d: DocumentInfo): void;
 }
 
-type View = "welcome" | "documents";
+type View = "welcome" | "documents" | "classes";
+type ClassLayout = "thumbs" | "list";
+const LAYOUT_KEY = "texdojo.classesLayout";
 type Filter = { kind: "all" | "recent" | "agent" | "archived" } | { kind: "tag"; tag: string };
 
 const h = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: (Node | string | null | undefined | false)[]) => {
@@ -42,6 +45,14 @@ export class Home {
   view: View = "welcome";
   visible = false;
   private docs: DocumentInfo[] = [];
+  /** Every document, class documents too (they only show in the classes explorer). */
+  private allDocs: DocumentInfo[] = [];
+  private classes: ClassInfo[] = [];
+  private classSel = 0;
+  private classQuery = "";
+  /** Which specimen each class's thumbnail shows (hover arrows flip it). */
+  private classSpec = new Map<string, number>();
+  layout: ClassLayout = localStorage.getItem(LAYOUT_KEY) === "list" ? "list" : "thumbs";
   private archived: DocumentInfo[] = [];
   private review: Session[] = [];
   private active: Session[] = [];
@@ -61,8 +72,9 @@ export class Home {
     this.el.addEventListener("keydown", (e) => this.onKey(e));
   }
 
-  async show(view: View) {
+  async show(view: View, layout?: ClassLayout) {
     this.view = view;
+    if (layout) this.setLayout(layout);
     this.visible = true;
     this.el.hidden = false;
     document.body.classList.add("home");
@@ -87,7 +99,7 @@ export class Home {
 
   private async load() {
     const td = this.host.td;
-    const [docs, archived, review, active] = await Promise.all([
+    const [docs, archived, review, active, classes] = await Promise.all([
       td.listDocuments().catch((e) => {
         this.host.message(`Could not list documents: ${e.message}`, "error");
         return [] as DocumentInfo[];
@@ -95,10 +107,15 @@ export class Home {
       td.listDocuments(undefined, true).catch(() => [] as DocumentInfo[]),
       td.allSessions("review").catch(() => [] as Session[]),
       td.allSessions("active").catch(() => [] as Session[]),
+      classApi(td)
+        .list()
+        .catch(() => [] as ClassInfo[]),
     ]);
     const byTime = (a: DocumentInfo, b: DocumentInfo) => (a.updated_at < b.updated_at ? 1 : -1);
-    this.docs = docs.filter((d) => !d.archived).sort(byTime);
+    this.allDocs = docs.filter((d) => !d.archived).sort(byTime);
+    this.docs = this.allDocs.filter((d) => d.kind !== "class");
     this.archived = archived.filter((d) => d.archived).sort(byTime);
+    this.classes = classes.sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
     this.review = review;
     this.active = active;
   }
@@ -112,23 +129,24 @@ export class Home {
       { class: "home-bar" },
       h("div", { class: "traffic-space" }),
       h("button", { class: "home-brand", text: "TeX dojo", onclick: () => this.show("welcome") }),
-      this.view === "documents" ? h("span", { class: "muted", text: "All documents" }) : null,
+      this.view === "documents" ? h("span", { class: "muted", text: "All documents" }) : this.view === "classes" ? h("span", { class: "muted", text: "Document classes" }) : null,
       h("div", { class: "grow drag" }),
       this.host.hasDocument() ? h("button", { class: "btn small", text: "Back to editor  ⎋", onclick: () => this.host.backToEditor() }) : null,
       h("span", { class: "conn" }, h("span", { class: "dot ok" }), this.host.serverLabel()),
     );
-    const body = this.view === "welcome" ? this.welcome() : this.documents();
+    const body = this.view === "welcome" ? this.welcome() : this.view === "classes" ? this.classView() : this.documents();
     this.el.replaceChildren(top, body);
     if (this.form) this.el.appendChild(this.form);
   }
 
   private welcome(): HTMLElement {
     const last = this.host.lastDocument();
-    const lastDoc = last ? this.docs.find((d) => d.slug === last || d.id === last) : undefined;
+    const lastDoc = last ? this.allDocs.find((d) => d.slug === last || d.id === last) : undefined;
     const actions: [string, string, string, () => void][] = [
       ["n", "New document", "", () => this.newDocument()],
       ["f", "New from a folder", "copy .tex files from this Mac", () => this.newDocument(undefined, true)],
       ["a", "All documents", `${this.docs.length}`, () => this.show("documents")],
+      ["c", "Document classes", `${this.classes.length}`, () => this.show("classes")],
     ];
     if (lastDoc) actions.unshift(["r", `Resume ${lastDoc.title}`, ago(lastDoc.updated_at), () => this.host.open(lastDoc.id)]);
     const waiting: HTMLElement[] = [];
@@ -412,6 +430,290 @@ export class Home {
     return box;
   }
 
+  // ------------------------------------------------------------------ document classes
+
+  setLayout(l: ClassLayout) {
+    this.layout = l;
+    localStorage.setItem(LAYOUT_KEY, l);
+    if (this.visible && this.view === "classes") this.render();
+  }
+
+  private shownClasses(): ClassInfo[] {
+    const q = this.classQuery.trim().toLowerCase();
+    return q ? this.classes.filter((c) => c.name.includes(q) || c.title.toLowerCase().includes(q) || (c.github?.repo ?? "").toLowerCase().includes(q)) : this.classes;
+  }
+
+  private classView(): HTMLElement {
+    const list = this.shownClasses();
+    this.classSel = Math.min(this.classSel, list.length);
+    const search = h("input", { class: "doc-search", placeholder: "/ search classes", value: this.classQuery, spellcheck: "false" }) as HTMLInputElement;
+    search.addEventListener("input", () => {
+      this.classQuery = search.value;
+      this.classSel = 0;
+      const pos = search.selectionStart;
+      this.render();
+      const again = this.el.querySelector<HTMLInputElement>(".doc-search");
+      again?.focus();
+      again?.setSelectionRange(pos, pos);
+    });
+    search.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" || e.key === "Enter" || e.key === "ArrowDown") {
+        e.preventDefault();
+        e.stopPropagation();
+        this.el.focus();
+        if (e.key === "Enter") this.openClassAt(this.classSel);
+      }
+    });
+    const seg = (l: ClassLayout, label: string) => h("button", { class: "seg" + (this.layout === l ? " on" : ""), text: label, onclick: () => this.setLayout(l) });
+    const head = h(
+      "div",
+      { class: "docs-head" },
+      h("h1", {}, cone(22), " Document classes"),
+      h("span", { class: "muted", text: `${this.classes.length} class${this.classes.length === 1 ? "" : "es"}` }),
+      h("div", { class: "segs", title: "v switches" }, seg("thumbs", "Thumbnails"), seg("list", "List")),
+      h("div", { class: "grow" }),
+      search,
+      h("button", { class: "btn big", onclick: () => this.linkClass() }, "Link a repo…", h("span", { class: "mono kbd", text: "l" })),
+      h("button", { class: "btn primary big", onclick: () => this.newClass() }, "New class", h("span", { class: "mono kbd", text: "n" })),
+    );
+    const body =
+      this.layout === "thumbs"
+        ? h(
+            "div",
+            { class: "class-grid" },
+            h("button", { class: "class-card new" + (this.classSel === 0 ? " sel" : ""), onclick: () => this.newClass() }, h("div", { class: "thumb-page blank new-class" }, h("span", { class: "plus", text: "+" })), h("div", { class: "card-body" }, h("div", { class: "card-title", text: "New class" }), h("div", { class: "muted small", text: "an article-based start with one/two columns" }))),
+            ...list.map((c, i) => this.classCard(c, i + 1)),
+          )
+        : h(
+            "div",
+            { class: "class-list" },
+            h("div", { class: "class-row head" }, ...["Class", "Head", "Release", "GitHub", "Used by", "Changed"].map((t) => h("span", { text: t }))),
+            ...(list.length
+              ? list.map((c, i) =>
+                  h(
+                    "button",
+                    { class: "class-row" + (this.classSel === i + 1 ? " sel" : ""), onclick: () => ((this.classSel = i + 1), this.render()), ondblclick: () => this.host.open(c.document_id) },
+                    h("span", { class: "doc-title" }, h("span", { class: "t mono", text: c.name }), c.title !== c.name ? h("span", { class: "s", text: c.title }) : null),
+                    h("span", { class: "mono muted", text: c.head ? c.head.slice(0, 7) : "—" }),
+                    h("span", { text: c.releases[0] ?? "—" }),
+                    h("span", { class: "gh " + (c.github?.state ?? "none"), text: c.github ? `${c.github.repo} · ${c.github.state.replace("_", " ")}` : "—" }),
+                    h("span", { text: c.used_by.length ? c.used_by.map((u) => u.slug).join(", ") : "—" }),
+                    h("span", { class: "muted", text: ago(c.updated_at) }),
+                  ),
+                )
+              : [h("div", { class: "muted empty-row", text: this.classQuery ? "No class matches." : "No classes yet. Press n to make one." })]),
+          );
+    return h(
+      "div",
+      { class: "classes-view" },
+      head,
+      body,
+      h("div", { class: "docs-foot mono", text: (this.layout === "thumbs" ? "h/j/k/l move · ‹ › flip specimen" : "j/k move") + " · ⏎ open · / search · n new · l link a repo · v thumbnails/list · ⎋ back" }),
+    );
+  }
+
+  private classCard(c: ClassInfo, i: number): HTMLElement {
+    const specs = c.specimens.length ? c.specimens : ["two-column-paper"];
+    const at = (this.classSpec.get(c.name) ?? 0) % specs.length;
+    const flip = (d: number) => (e: MouseEvent) => {
+      e.stopPropagation();
+      this.classSpec.set(c.name, (at + d + specs.length) % specs.length);
+      this.render();
+    };
+    const pending = c.release_requests?.length ?? 0;
+    return h(
+      "button",
+      { class: "class-card" + (i === this.classSel ? " sel" : ""), onclick: () => this.host.open(c.document_id) },
+      h(
+        "div",
+        { class: "thumb" },
+        this.specimenThumb(c.name, specs[at]),
+        specs.length > 1 ? h("span", { class: "flip left", role: "button", title: "Previous specimen", text: "‹", onclick: flip(-1) }) : null,
+        specs.length > 1 ? h("span", { class: "flip right", role: "button", title: "Next specimen", text: "›", onclick: flip(1) }) : null,
+        h("span", { class: "spec-name", text: specs[at] }),
+      ),
+      h(
+        "div",
+        { class: "card-body" },
+        h("div", { class: "card-title mono", text: c.name }, pending ? h("span", { class: "kind-badge", text: `${pending} release request${pending > 1 ? "s" : ""}` }) : null),
+        h("div", { class: "muted small", text: [c.releases[0], c.github ? `GitHub ${c.github.state.replace("_", " ")}` : null, `used by ${c.used_by.length}`, ago(c.updated_at)].filter(Boolean).join(" · ") }),
+      ),
+    );
+  }
+
+  private specimenThumb(name: string, specimen: string): HTMLElement {
+    const box = h("div", { class: "thumb-page", style: "width:220px" });
+    const key = `class:${name}:${specimen}`;
+    let p = this.thumbs.get(key);
+    if (!p) {
+      p = this.host.td
+        .specimenPdf(name, "base", specimen)
+        .then((b) => (b ? renderThumb(b, 240) : null))
+        .catch(() => null);
+      this.thumbs.set(key, p);
+    }
+    p.then((cv) => {
+      if (!cv) {
+        box.classList.add("blank");
+        box.append(h("span", { class: "muted small", text: "Not built yet" }));
+        return;
+      }
+      const copy = document.createElement("canvas");
+      copy.width = cv.width;
+      copy.height = cv.height;
+      copy.getContext("2d")!.drawImage(cv, 0, 0);
+      const tall = cv.height / cv.width >= 11 / 8.5;
+      copy.style.width = tall ? "auto" : "100%";
+      copy.style.height = tall ? "100%" : "auto";
+      box.classList.add("loaded");
+      box.append(copy);
+    });
+    return box;
+  }
+
+  /** Drops cached specimen thumbnails (after a class build). */
+  forgetThumbs(name?: string) {
+    for (const k of [...this.thumbs.keys()]) if (k.startsWith(name ? `class:${name}:` : "class:")) this.thumbs.delete(k);
+  }
+
+  private openClassAt(i: number) {
+    if (i === 0 && this.layout === "thumbs") return this.newClass();
+    const c = this.shownClasses()[this.layout === "thumbs" ? i - 1 : i - 1];
+    if (c) this.host.open(c.document_id);
+  }
+
+  private classKey(k: string): boolean {
+    const n = this.shownClasses().length + 1; // the New class card is 0
+    const cols = Math.max(1, Math.floor((this.el.querySelector(".class-grid")?.clientWidth ?? 800) / 244));
+    const move = (d: number) => {
+      const lo = this.layout === "list" ? 1 : 0;
+      this.classSel = Math.max(lo, Math.min(n - 1, this.classSel + d));
+      this.render();
+      this.el.querySelector(".class-card.sel, .class-row.sel")?.scrollIntoView({ block: "nearest" });
+    };
+    if (this.layout === "list" && this.classSel === 0) this.classSel = 1;
+    if (k === "n") this.newClass();
+    else if (k === "l" && this.layout === "list") this.linkClass();
+    else if (k === "L") this.linkClass();
+    else if (k === "v") this.setLayout(this.layout === "thumbs" ? "list" : "thumbs");
+    else if (k === "/") this.el.querySelector<HTMLInputElement>(".doc-search")?.focus();
+    else if (k === "Enter") this.openClassAt(this.classSel);
+    else if (k === "j" || k === "ArrowDown") move(this.layout === "thumbs" ? cols : 1);
+    else if (k === "k" || k === "ArrowUp") move(this.layout === "thumbs" ? -cols : -1);
+    else if ((k === "l" || k === "ArrowRight") && this.layout === "thumbs") move(1);
+    else if ((k === "h" || k === "ArrowLeft") && this.layout === "thumbs") move(-1);
+    else if (k === "G") move(1e6);
+    else if (k === "g") move(-1e6);
+    else if (k === ">" || k === "<") {
+      const c = this.shownClasses()[this.classSel - 1];
+      if (c) {
+        this.classSpec.set(c.name, (this.classSpec.get(c.name) ?? 0) + (k === ">" ? 1 : Math.max(1, c.specimens.length) - 1));
+        this.render();
+      }
+    } else return false;
+    return true;
+  }
+
+  /** The new-class form: a name, what to start from, and whether to make a GitHub repo. */
+  newClass(name = "") {
+    if (!this.visible) void this.show("classes");
+    this.closeForm();
+    const nm = h("input", { value: name, placeholder: "twocol", spellcheck: "false", class: "mono" }) as HTMLInputElement;
+    const from = h(
+      "select",
+      {},
+      h("option", { value: "article", text: "Article-based start (one/two columns, title block, options)" }),
+      h("option", { value: "blank", text: "Blank (\\LoadClass{article} and nothing else)" }),
+      ...this.classes.map((c) => h("option", { value: c.name, text: `Copy of ${c.name}` })),
+    ) as HTMLSelectElement;
+    const gh = h("input", { type: "checkbox" }) as HTMLInputElement;
+    const err = h("div", { class: "error" });
+    const submit = h("button", { class: "btn primary big", type: "submit", text: "Create and open" }) as HTMLButtonElement;
+    const form = h(
+      "form",
+      { class: "new-doc" },
+      h("h2", {}, cone(18), " New document class"),
+      h("label", {}, "Name", nm, h("span", { class: "muted small", text: "Becomes NAME.cls and \\documentclass{NAME}. Lower-case letters, digits and dashes." })),
+      h("label", {}, "Start from", from),
+      h("label", { class: "check" }, gh, h("span", { text: "Also make a private GitHub repo and keep it in sync" })),
+      err,
+      h("div", { class: "row-end" }, h("button", { class: "btn big", type: "button", text: "Cancel", onclick: () => this.closeForm() }), submit),
+    ) as HTMLFormElement;
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const n = nm.value.trim();
+      if (!validSlug(n)) {
+        err.textContent = "A class name takes up to 40 lower-case letters, digits and dashes.";
+        return nm.focus();
+      }
+      submit.disabled = true;
+      submit.textContent = "Creating…";
+      err.textContent = "";
+      try {
+        const c = await classApi(this.host.td).create(n, from.value, gh.checked);
+        this.closeForm();
+        if (c.github?.state === "error") this.host.message(`Created ${c.name}; GitHub: ${c.github.detail ?? "failed"}`, "error");
+        else this.host.message(`Created class ${c.name}${c.github ? ` and ${c.github.repo}` : ""}`);
+        await this.host.open(c.document_id);
+      } catch (x) {
+        err.textContent = `The server said: ${(x as Error).message.replace(/^Error invoking remote method '\w+': (Error: )?/, "")}`;
+        submit.disabled = false;
+        submit.textContent = "Create and open";
+      }
+    });
+    this.showForm(form);
+    nm.focus();
+  }
+
+  /** Imports a class from a GitHub repo (or any https git URL) and keeps it linked. */
+  linkClass(url = "") {
+    if (!this.visible) void this.show("classes");
+    this.closeForm();
+    const repo = h("input", { value: url, placeholder: "owner/repo or https://github.com/owner/repo", spellcheck: "false", class: "mono" }) as HTMLInputElement;
+    const nm = h("input", { placeholder: "the repo's name", spellcheck: "false", class: "mono" }) as HTMLInputElement;
+    const err = h("div", { class: "error" });
+    const submit = h("button", { class: "btn primary big", type: "submit", text: "Import and open" }) as HTMLButtonElement;
+    const form = h(
+      "form",
+      { class: "new-doc" },
+      h("h2", { text: "Link a class repo" }),
+      h("label", {}, "Repository", repo),
+      h("label", {}, "Class name", nm, h("span", { class: "muted small", text: "Optional: the .cls name, when it differs from the repo's." })),
+      err,
+      h("div", { class: "row-end" }, h("button", { class: "btn big", type: "button", text: "Cancel", onclick: () => this.closeForm() }), submit),
+    ) as HTMLFormElement;
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!repo.value.trim()) return repo.focus();
+      submit.disabled = true;
+      submit.textContent = "Importing…";
+      try {
+        const c = await classApi(this.host.td).link(repo.value.trim(), nm.value.trim() || undefined);
+        this.closeForm();
+        this.host.message(`Imported ${c.name} from ${c.github?.repo ?? repo.value.trim()}`);
+        await this.host.open(c.document_id);
+      } catch (x) {
+        err.textContent = `The server said: ${(x as Error).message.replace(/^Error invoking remote method '\w+': (Error: )?/, "")}`;
+        submit.disabled = false;
+        submit.textContent = "Import and open";
+      }
+    });
+    this.showForm(form);
+    repo.focus();
+  }
+
+  private showForm(form: HTMLElement) {
+    form.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this.closeForm();
+      }
+      e.stopPropagation();
+    });
+    this.form = h("div", { class: "modal" }, form);
+    (this.el.parentElement ?? this.el).appendChild(this.form);
+  }
+
   // ------------------------------------------------------------------ actions
 
   private menu: HTMLElement | null = null;
@@ -687,18 +989,20 @@ export class Home {
     const k = e.key;
     let handled = true;
     if (k === "Escape") {
-      if (this.view === "documents" && !this.host.hasDocument()) this.show("welcome");
+      if (this.view !== "welcome" && !this.host.hasDocument()) this.show("welcome");
       else if (this.host.hasDocument()) this.host.backToEditor();
       else handled = false;
-    } else if (k === "n") this.newDocument();
+    } else if (this.view === "classes") handled = this.classKey(k);
+    else if (k === "n") this.newDocument();
     else if (k === "F" || (k === "f" && this.view === "welcome")) this.newDocument(undefined, true);
     else if (this.view === "welcome") {
       const recent = this.docs.slice(0, 6);
       if (/^[1-6]$/.test(k) && recent[Number(k) - 1]) this.host.open(recent[Number(k) - 1].id);
       else if (k === "a") this.show("documents");
+      else if (k === "c") this.show("classes");
       else if (k === "r") {
         const last = this.host.lastDocument();
-        const d = last ? this.docs.find((x) => x.slug === last || x.id === last) : undefined;
+        const d = last ? this.allDocs.find((x) => x.slug === last || x.id === last) : undefined;
         if (d) this.host.open(d.id);
       } else if (k === "l" || k === "ArrowRight") this.moveRecent(1);
       else if (k === "h" || k === "ArrowLeft") this.moveRecent(-1);

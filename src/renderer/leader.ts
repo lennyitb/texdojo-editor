@@ -32,7 +32,7 @@ export const JUMP_KEYS: [string, string][] = [
   ["N", "search match back"],
 ];
 
-const GROUPS: Group[] = ["Panes", "Build", "Claude", "Files", "Comments", "Problems", "Documents", "Snippets", "View"];
+const GROUPS: Group[] = ["Panes", "Build", "Claude", "Files", "Comments", "Problems", "Documents", "Snippets", "Classes", "View"];
 
 /** Commands that take a visual selection along, so ␣ in visual mode lists them. */
 const WITH_SELECTION = new Set(["claude", "new-chat"]);

@@ -632,3 +632,78 @@ button.ol-file.dir:hover { background: var(--panel); }
 .turn-row .turn-what strong { color: var(--ink); }
 .turn-row .badge { padding: 0 6px; border-radius: 8px; background: var(--cmt); color: var(--bg); font-size: 11px; }
 .link.strong { font-weight: 600; }
+
+/* ---------------------------------------------------------------- document classes */
+
+body { --hazard: #f59e0b; --hazard-ink: #1f1a10; --hazard-soft: color-mix(in srgb, #f59e0b 9%, transparent); }
+
+/* the explorer */
+.classes-view { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow: hidden; }
+.classes-view .docs-head h1 { display: flex; align-items: center; gap: 6px; }
+.segs { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg { padding: 3px 10px; font-size: 12px; color: var(--mute); }
+.seg + .seg { border-left: 1px solid var(--line); }
+.seg.on { background: var(--accent-soft); color: var(--ink); }
+.class-grid { flex: 1; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, 240px); gap: 18px; padding: 8px 20px 20px; align-content: start; }
+.class-card { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 8px; border: 1px solid transparent; text-align: left; }
+.class-card:hover { background: var(--panel2); }
+.class-card.sel { border-color: var(--accent); background: var(--panel); }
+.class-card .thumb { position: relative; display: flex; justify-content: center; }
+.class-card .flip { position: absolute; top: 45%; width: 24px; height: 30px; display: flex; align-items: center; justify-content: center; border-radius: 5px; background: var(--panel); box-shadow: 0 1px 3px var(--shadow); font-size: 18px; opacity: 0; transition: opacity .12s; }
+.class-card .flip.left { left: 2px; } .class-card .flip.right { right: 2px; }
+.class-card:hover .flip, .class-card.sel .flip { opacity: 1; }
+.class-card .spec-name { position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%); font: 10px "IBM Plex Mono", monospace; padding: 1px 6px; border-radius: 3px; background: var(--hazard); color: var(--hazard-ink); opacity: .9; white-space: nowrap; }
+.class-card.new .thumb-page { border: 2px dashed var(--hazard); background: var(--hazard-soft); box-shadow: none; width: 220px; }
+.class-card.new .plus { font-size: 44px; color: var(--hazard); font-weight: 300; }
+.class-list { flex: 1; overflow: auto; }
+.class-row { display: grid; grid-template-columns: minmax(0, 2fr) 90px 80px minmax(0, 1.6fr) minmax(0, 1.4fr) 100px; gap: 12px; align-items: center; padding: 8px 20px; border-bottom: 1px solid var(--line); width: 100%; text-align: left; }
+.class-row.head { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--mute); }
+.class-row:not(.head):hover { background: var(--panel2); }
+.class-row.sel { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--hazard); }
+.class-row .doc-title { display: flex; flex-direction: column; }
+.class-row .s { font-size: 11px; color: var(--mute); }
+.gh.conflict, .gh.error { color: var(--err); } .gh.in_sync { color: var(--ok); }
+label.check { flex-direction: row !important; align-items: center; gap: 8px !important; color: var(--ink) !important; }
+
+/* the class document's look: a construction zone (:set noconstruction turns it off) */
+.class-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; letter-spacing: .05em; padding: 2px 8px; border-radius: 4px; background: var(--hazard); color: var(--hazard-ink); }
+body:not(.construction) .class-badge { background: none; color: var(--mute); border: 1px solid var(--line); }
+body.construction #titlebar { position: relative; }
+body.construction #titlebar::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 4px; background: repeating-linear-gradient(-45deg, var(--hazard) 0 10px, var(--hazard-ink) 10px 20px); pointer-events: none; }
+body.construction .cm-editor .cm-gutters { background: color-mix(in srgb, var(--hazard) 7%, var(--panel)); border-right-color: color-mix(in srgb, var(--hazard) 35%, var(--line)); }
+body.construction.specimen-building #titlebar::after, body.construction.doc-building #titlebar::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: repeating-linear-gradient(-45deg, var(--hazard) 0 8px, transparent 8px 16px); background-size: 22.6px 3px; animation: barber .6s linear infinite; pointer-events: none; }
+@keyframes barber { from { background-position: 0 0; } to { background-position: 22.6px 0; } }
+.class-chips { display: inline-flex; gap: 6px; }
+.live-chip { border-color: var(--hazard) !important; color: var(--hazard) !important; }
+.stale-chip { -webkit-app-region: no-drag; }
+
+/* the specimen bar over the preview */
+.specimen-bar { display: flex; flex-direction: column; gap: 4px; padding: 5px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
+body.construction .specimen-bar { background: linear-gradient(var(--hazard-soft), var(--hazard-soft)), var(--panel); border-bottom-color: color-mix(in srgb, var(--hazard) 40%, var(--line)); }
+.spec-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.spec-row select { font: inherit; font-size: 12px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 5px; padding: 1px 4px; max-width: 170px; }
+.spec-label { font: 600 10px "IBM Plex Mono", monospace; letter-spacing: .12em; padding: 1px 6px; border-radius: 3px; background: var(--hazard); color: var(--hazard-ink); }
+.spec-problems.bad { color: var(--err); border-color: color-mix(in srgb, var(--err) 50%, var(--line)); }
+.spec-problems.warn { color: var(--warn); }
+.spec-problems.ok { color: var(--ok); }
+.gh-chip { cursor: pointer; }
+.gh-chip.conflict, .gh-chip.error { color: var(--err); border-color: var(--err); }
+.gh-chip.in_sync { color: var(--ok); }
+.release-req .req { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 3px 0; }
+.release-req .req span { flex: 1; }
+body.construction.on-specimen .pdf-page { outline: 2px dashed var(--hazard); outline-offset: 5px; }
+body.construction.on-specimen .pdf-page::before { content: "SPECIMEN"; position: absolute; top: -18px; left: 0; font: 600 9px "IBM Plex Mono", monospace; letter-spacing: .14em; color: var(--hazard); }
+
+/* compare */
+.compare-overlay { position: fixed; inset: 0; z-index: 20; background: var(--bg); display: flex; flex-direction: column; outline: none; }
+.compare-head { display: flex; align-items: center; gap: 10px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+.compare-grid { flex: 1; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 22px; padding: 20px; align-content: start; }
+.compare-card { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 8px; border: 1px solid transparent; }
+.compare-card:hover { background: var(--panel2); }
+.compare-card.sel { border-color: var(--hazard); }
+
+/* use in document */
+.use-in { width: 520px; }
+.use-list { max-height: 300px; overflow: auto; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 6px; }
+.use-row { display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px; }
+.use-row.sel, .use-row:hover { background: var(--accent-soft); }

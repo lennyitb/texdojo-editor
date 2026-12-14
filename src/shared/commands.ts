@@ -7,7 +7,7 @@
 /** Where a ␣ key works: the source editor, the PDF, the sidebar and chat box, or an empty document. */
 export type Pane = "source" | "pdf" | "agent" | "empty";
 
-export type Group = "Panes" | "Build" | "Claude" | "Files" | "Comments" | "Problems" | "Documents" | "Snippets" | "View";
+export type Group = "Panes" | "Build" | "Claude" | "Files" | "Comments" | "Problems" | "Documents" | "Snippets" | "Classes" | "View";
 
 export interface CommandDef {
   id: string;
@@ -54,6 +54,7 @@ export const COMMANDS: CommandDef[] = [
   { id: "documents", short: "All documents", title: "All Documents", label: "All documents", group: "Documents", ex: ["Docs", "Documents"], leader: "d", accel: "CmdOrCtrl+O", menu: "File" },
   { id: "new-document", title: "New Document…", label: "New document", group: "Documents", ex: ["New"], menu: "File" },
   { id: "new-snippets", title: "New Snippet Document…", label: "New snippet document (equations and figures, each its own small page)", group: "Documents", ex: ["NewSnippets"], menu: "File" },
+  { id: "classes", title: "Document Classes…", label: "Document classes: the explorer of your classes (thumbnails or a list)", group: "Classes", ex: ["Classes"], args: "thumbs | list", menu: "File" },
   { id: "new-from-folder", title: "New Document from Folder…", label: "New document from a local folder", group: "Documents", ex: ["NewFromFolder"], menu: "File" },
   { id: "rename-document", title: "Rename Document…", label: "Rename the document (its name and short name)", group: "Documents", ex: ["Rename"], menu: "File" },
   { id: "export-pdf", title: "Export PDF…", label: "Export the PDF", group: "Documents", ex: ["Export"], args: "pdf | zip | folder", accel: "CmdOrCtrl+Shift+E", menu: "File", sep: true },
@@ -122,14 +123,28 @@ export const COMMANDS: CommandDef[] = [
   { id: "board", label: "Open a snippet board by name", group: "Snippets", ex: ["Board"], args: "name" },
   { id: "board-back", label: "Back from a snippet board to its figure", group: "Snippets", ex: ["BoardBack"] },
   { id: "dup-snippet", label: "Duplicate the variant (on a board)", group: "Snippets", ex: ["Dup"], args: "[title]" },
-  { id: "promote", label: "Put the variant into the board's figure (! replaces a figure changed since)", group: "Snippets", ex: ["Promote"], args: "[title]" },
+  { id: "promote", label: "Put the variant into the board's figure (! replaces a figure changed since; in a class: ask Claude to make the variant the default)", group: "Snippets", ex: ["Promote"], args: "[title]" },
   { id: "keep-only", label: "Keep only this variant on the board", group: "Snippets", ex: ["KeepOnly"], args: "[title]" },
   { id: "delete-snippet", label: "Delete the variant from the board", group: "Snippets", ex: ["DeleteSnippet"], args: "[title]" },
   { id: "board-delete", label: "Delete the snippet board (its history keeps it)", group: "Snippets", ex: ["BoardDelete"], args: "[name]" },
   { id: "edit-in-place", short: "Edit figure in place", label: "Edit the figure at the cursor in place, with a preview of just that figure that rebuilds in about a second (again: stop)", group: "Snippets", ex: ["EditInPlace", "Live"], panes: ["source"] },
-  { id: "variants", label: "Ask Claude for variants of the board's figure", group: "Snippets", ex: ["Variants"], args: "[n] [what to try]" },
+  { id: "variants", label: "Ask Claude for variants of the board's figure (in a class: list its variants)", group: "Snippets", ex: ["Variants"], args: "[n] [what to try]" },
   { id: "next-snippet", label: "Next snippet", group: "Snippets", ex: ["NextSnippet"] },
   { id: "prev-snippet", label: "Previous snippet", group: "Snippets", ex: ["PrevSnippet"] },
+
+  // document classes (class documents: NAME.cls tried out on specimens)
+  { id: "new-class", title: "New Document Class…", label: "New document class", group: "Classes", ex: ["NewClass"], args: "[name]", menu: "File" },
+  { id: "link-class", label: "Import a class from a GitHub repo and keep it in sync", group: "Classes", ex: ["LinkClass"], args: "owner/repo | url" },
+  { id: "specimen", label: "Show a specimen of the class in the preview (add: put it in the class's list)", group: "Classes", ex: ["Specimen"], args: "[name] | add name" },
+  { id: "build-specimens", label: "Build all the class's specimens (all: in every variant)", group: "Classes", ex: ["Specimens"], args: "[all]" },
+  { id: "class-variant", label: "Show the specimen in a variant of the class (:Variants lists them in a class)", group: "Classes", ex: ["Variant"], args: "name" },
+  { id: "compare", label: "Compare the specimen's first page in every variant", group: "Classes", ex: ["Compare"] },
+  { id: "class-problem", label: "Go to the specimen's first problem in the class", group: "Classes", ex: ["ClassProblem"] },
+  { id: "class-github", label: "The class's GitHub repo: make or link one, sync, or settle a conflict", group: "Classes", ex: ["GitHub"], args: "[owner/repo | sync | ours | theirs | markers | unlink]" },
+  { id: "class-release", label: "Tag a release of the class (vX.Y), pushed to GitHub when linked", group: "Classes", ex: ["ClassRelease"], args: "version" },
+  { id: "use-class", label: "Classes this document uses; with a name, use that class (pinned; ref live follows it)", group: "Classes", ex: ["Class"], args: "[name [main | vX.Y | live]]" },
+  { id: "class-update", label: "Move the document's class pins to the newest commit", group: "Classes", ex: ["ClassUpdate"], args: "[name]" },
+  { id: "class-usage", label: "Which documents use this class, at which commit", group: "Classes", ex: ["ClassUsage"] },
 
   // view
   { id: "theme", short: "Light / dark theme", title: "Toggle Light/Dark Theme", label: "Switch between the light and dark theme", group: "View", ex: ["Theme"], args: "light | dark | system", leader: "t", accel: "CmdOrCtrl+Shift+T", menu: "View", sep: true },
