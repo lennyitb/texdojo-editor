@@ -31,13 +31,15 @@ app.whenReady().then(async () => {
       if (style !== "none") a.setToolbar(h, style);
       await sleep(400);
       const after = { radius: a.cornerRadius(h), lights: a.trafficLights(h) };
+      // what src/main/corners.ts does: pin the lights where AppKit put them
+      if (style !== "none" && after.lights) win.setWindowButtonPosition({ x: after.lights.x, y: after.lights.y });
       win.setSize(1000, 640);
       await sleep(400);
       const resized = { radius: a.cornerRadius(h), lights: a.trafficLights(h) };
       const name = `${titleBarStyle}-${style}`;
       try {
         // the window's top left corner and a little desktop around it
-        execFileSync("screencapture", ["-x", "-R", "180,180,160,110", join(out, `${name}.png`)]);
+        execFileSync("screencapture", ["-x", "-R", "170,170,260,140", join(out, `${name}.png`)]);
       } catch (e) {
         console.log("screencapture failed:", e.message);
       }
