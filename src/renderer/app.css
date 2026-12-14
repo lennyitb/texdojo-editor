@@ -261,8 +261,8 @@ button.hist { width: 100%; text-align: left; }
 #palette { width: 620px; max-height: 70vh; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 12px 32px var(--shadow); overflow: hidden; }
 .palette-head { height: 38px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border-bottom: 1px solid var(--line); }
 .palette-head span:first-child { font-weight: 600; color: var(--accent); }
-#palette-input { margin: 8px 10px 6px; background: var(--panel2); }
-#palette-cmd { margin: 8px 10px 6px; padding: 6px 8px; border: 1px solid var(--accent); border-radius: 5px; background: var(--panel2); white-space: pre; overflow: hidden; }
+#palette-input { flex: none; margin: 8px 10px 6px; background: var(--panel2); }
+#palette-cmd { flex: none; margin: 8px 10px 6px; padding: 6px 8px; border: 1px solid var(--accent); border-radius: 5px; background: var(--panel2); white-space: pre; overflow: hidden; }
 #palette-cmd .cur { background: var(--ink); opacity: .6; }
 #palette-list { flex: 1; min-height: 0; overflow: auto; padding: 2px 6px 6px; }
 .item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 30px; padding: 4px 8px; border-radius: 5px; }
