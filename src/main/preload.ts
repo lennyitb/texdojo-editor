@@ -64,6 +64,8 @@ const bridge: Bridge = {
   copyImage: inv("copyImage") as Bridge["copyImage"],
   appendToDocument: inv("appendToDocument") as Bridge["appendToDocument"],
   boards: inv("boards") as Bridge["boards"],
+  classApi: inv("classApi") as Bridge["classApi"],
+  specimenPdf: inv("specimenPdf") as Bridge["specimenPdf"],
   newBoard: inv("newBoard") as Bridge["newBoard"],
   deleteBoard: inv("deleteBoard") as Bridge["deleteBoard"],
   buildBoard: inv("buildBoard") as Bridge["buildBoard"],

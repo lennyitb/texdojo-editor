@@ -7,7 +7,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, normalize, sep } from "node:path";
 import { gunzipSync } from "node:zlib";
-import type { AcceptMode, BuildOutputs, NewBoard, Connection, OpenedDocument, Prefs, PrintPage, RunEvent, SaveOptions, SnippetBuild, StartRun, StreamEvent } from "../shared/types.js";
+import type { AcceptMode, BuildOutputs, ClassCall, NewBoard, Connection, OpenedDocument, Prefs, PrintPage, RunEvent, SaveOptions, SnippetBuild, StartRun, StreamEvent } from "../shared/types.js";
 import { Api } from "./api.js";
 import { byId, COMMANDS } from "../shared/commands.js";
 import { writeZip } from "./zip.js";
@@ -526,6 +526,11 @@ function setupIpc() {
   });
   handle("outputs", outputs);
   handle("boards", (id: string) => need().boards(id));
+  handle("classApi", (call: ClassCall) => need().classApi(call.method, call.path, call.body));
+  handle("specimenPdf", async (name: string, variant: string, specimen: string) => {
+    const b = await need().specimenPdf(name, variant, specimen);
+    return b ? new Uint8Array(b) : null;
+  });
   handle("newBoard", (id: string, req: NewBoard, dryRun?: boolean) => need().newBoard(id, req, dryRun));
   handle("deleteBoard", (id: string, name: string) => need().deleteBoard(id, name));
   handle("buildBoard", async (id: string, name: string, streamId: string) => {

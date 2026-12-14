@@ -21,6 +21,8 @@ import { Comments, COMMENTS_PATH, type Thread } from "./comments.js";
 import { ChatPanel, selectionLabel, withSelection, type EditorSelection } from "./chat.js";
 import { ChatBox } from "./chatbox.js";
 import { LeaderOverlay } from "./leader.js";
+import { classApi, cone, Workshop } from "./classes.js";
+import type { DocClass } from "../shared/types.js";
 import type { ChangeSet, Text } from "@codemirror/state";
 
 declare global {
@@ -70,7 +72,11 @@ const S = {
   focus: "source" as "source" | "pdf" | "agent",
   drawerTab: "problems" as "problems" | "history" | "review",
   /** The preview pane's tab: the PDF (the document's, a board's or a chat turn's) or the build log. */
-  previewTab: "pdf" as "pdf" | "log" | "figure",
+  previewTab: "pdf" as "pdf" | "log" | "figure" | "specimen",
+  /** The classes the open document uses (for the live chips). */
+  docClasses: [] as DocClass[],
+  /** :set noconstruction: the class-document look off. */
+  construction: localStorage.getItem("texdojo.construction") !== "off",
   /** A chat turn's PDF, open as a preview tab until closed. */
   turnTab: null as { rev: string; label: string } | null,
   /** Edit in place: the figure being edited in the document, previewed alone from its live board. */
@@ -111,6 +117,7 @@ let settings: SettingsView;
 let search: SearchTab;
 let outline: OutlinePanel;
 let leader: LeaderOverlay;
+let workshop: Workshop;
 const comments = new Comments();
 let me = "Lenny";
 let update: UpdateState = { phase: "idle", current: "" };
@@ -176,6 +183,40 @@ async function boot() {
   });
   pdf.latched = S.prefs.latch;
   pdf.onTab = (d) => stepTab(d);
+  workshop = new Workshop({
+    td,
+    doc: () => S.doc,
+    message: (t, k) => message(t, k),
+    showPdf: async (bytes) => {
+      if (S.previewTab !== "specimen") return;
+      if (shownView !== "specimen") leaveView();
+      if (bytes) {
+        await pdf.load(bytes, null, snapshotSources());
+        restoreView(`specimen:${workshop.specimen}:${workshop.variant}`);
+      } else pdf.clear();
+      renderPreview();
+    },
+    onSpecimenTab: () => S.previewTab === "specimen",
+    pickSpecimenTab: () => {
+      S.previewTab = "specimen";
+      S.turnPdf = null;
+      renderPreview();
+      void workshop.show();
+    },
+    openFile: (path, line) => {
+      void openFile(path).then(() => {
+        S.current?.editor.goto(line - 1, 0, true);
+        setFocus("source");
+      });
+    },
+    save: () => save(),
+    askClaude: async (prompt) => {
+      if (!(S.agentOpen && S.sideTab === "claude")) toggleSidebar("claude", true);
+      await chats.send(prompt).catch((err) => message(`Claude: ${err.message}`, "error"));
+    },
+    rerender: () => render(),
+  });
+  $("pdf-pane").insertBefore(workshop.bar, $("pdf-host"));
   home = new Home(document.getElementById("app")!, {
     td,
     open: (id) => openDocument(id).catch((e) => message(`Open failed: ${e.message}`, "error")),
@@ -357,10 +398,10 @@ function dragOut(path: string) {
   td.dragOut(S.doc.id, [path], f ? { [path]: f.editor.text } : S.texts[path] !== undefined ? { [path]: S.texts[path] } : {});
 }
 
-function showHome(view: "welcome" | "documents") {
+function showHome(view: "welcome" | "documents" | "classes", layout?: "thumbs" | "list") {
   if (search.open) search.close(false);
   closeOutline();
-  home.show(view);
+  home.show(view, layout);
 }
 
 function hideHome() {
@@ -394,8 +435,11 @@ async function openDocument(id: string) {
   S.turnTab = null;
   S.live = null;
   S.previewTab = "pdf";
+  S.docClasses = [];
   pdf.clear();
   loadOpened(o, true);
+  void workshop.load(true);
+  void loadDocClasses();
   document.title = o.doc.title;
   td.watch(o.doc.id);
   S.prefs = await td.setPrefs({ lastDocument: o.doc.id });
@@ -1263,6 +1307,13 @@ function retryAutosave() {
 
 /** `:set autosave` / `:set noautosave` for this document. */
 function setOption(name: string, on: boolean): boolean {
+  if (name === "construction") {
+    S.construction = on;
+    localStorage.setItem("texdojo.construction", on ? "on" : "off");
+    renderClassChips();
+    message(on ? "Construction look on for class documents" : "Construction look off");
+    return true;
+  }
   if (name !== "autosave") return false;
   if (!S.doc) return true;
   if (on) S.autosaveOff.delete(S.doc.id);
@@ -1325,6 +1376,69 @@ async function build() {
   }
   if (S.buildState === "failed") openDrawer("problems");
   renderBuild();
+  afterClassSave();
+}
+
+/** In a class document a build also refreshes the class and rebuilds the specimen on show. */
+function afterClassSave() {
+  if (S.doc?.kind !== "class") return;
+  home.forgetThumbs(S.doc.slug);
+  void workshop.load().then(() => {
+    if (S.previewTab === "specimen") void workshop.build();
+  });
+}
+
+/** The classes the open document uses, for the title bar's live chips. */
+async function loadDocClasses() {
+  const d = S.doc;
+  if (!d || d.kind === "class") return renderClassChips();
+  S.docClasses = await classApi(td)
+    .docClasses(d.id)
+    .catch(() => [] as DocClass[]);
+  renderClassChips();
+}
+
+function renderClassChips() {
+  const badge = $("class-badge");
+  const isClass = S.doc?.kind === "class";
+  document.body.classList.toggle("construction", isClass && S.construction);
+  badge.hidden = !isClass;
+  if (isClass) badge.replaceChildren(cone(13), document.createTextNode(` CLASS · ${S.doc!.slug}`));
+  const chips = $("class-chips");
+  const live = isClass ? [] : S.docClasses.filter((c) => c.ref === "live");
+  const stale = isClass ? [] : S.docClasses.filter((c) => c.ref !== "live" && c.commit && c.latest && c.commit !== c.latest);
+  chips.replaceChildren(
+    ...live.map((c) => h("span", { class: "chip live-chip mono", title: `Follows every change to class ${c.name} (no pin)`, text: `${c.name}: live` })),
+    ...stale.map((c) => h("button", { class: "chip stale-chip mono", title: `Class ${c.name} has changed since this document pinned it: :ClassUpdate ${c.name}`, text: `${c.name}: update`, onclick: () => runCommand("class-update", c.name) })),
+  );
+}
+
+/** :Specimen add NAME: puts a specimen in the class's own list in texdojo.toml (unsaved). */
+async function addSpecimen(name: string) {
+  await openFile("texdojo.toml");
+  const f = S.current;
+  if (!f || f.path !== "texdojo.toml") return message("This class has no texdojo.toml", "error");
+  const t = f.editor.text;
+  const list = (workshop.info?.specimens ?? []).filter((x) => x !== name).concat(name);
+  const line = `specimens = [${list.map((x) => JSON.stringify(x)).join(", ")}]`;
+  let out: string;
+  if (/^specimens\s*=.*$/m.test(t)) out = t.replace(/^specimens\s*=.*$/m, line);
+  else if (/^\[class\]\s*$/m.test(t)) out = t.replace(/^\[class\]\s*$/m, `[class]\n${line}`);
+  else out = `${t.replace(/\n*$/, "\n")}\n[class]\n${line}\n`;
+  f.editor.replaceAll(out);
+  message(`Added ${name} to the class's specimens: :w saves`);
+}
+
+/** :Class with no name: what the document uses. */
+function classLine(cs: DocClass[]): string {
+  if (!cs.length) return "No classes from class documents: :Class name uses one";
+  return cs.map((c) => `${c.name} = ${c.ref}${c.commit ? ` @ ${c.commit.slice(0, 7)}` : ""}${c.latest && c.commit && c.latest !== c.commit ? " (newer exists)" : ""}${c.found ? "" : " (missing)"}`).join(" · ");
+}
+
+function needClass(): boolean {
+  if (S.doc?.kind === "class") return true;
+  message("Open a class document first (:Classes)", "error");
+  return false;
 }
 
 function snapshotSources(): Record<string, string> {
@@ -1338,6 +1452,11 @@ async function refreshOutputs(sources = snapshotSources()) {
   try {
     if (S.previewTab === "figure" && S.live && !inBoard()) {
       await loadLiveOutputs();
+      render();
+      return;
+    }
+    if (S.previewTab === "specimen" && S.doc.kind === "class") {
+      await workshop.show();
       render();
       return;
     }
@@ -1370,7 +1489,7 @@ async function refreshOutputs(sources = snapshotSources()) {
         pdf.clear();
         shownView = "doc";
       }
-      if (S.buildState === "none") message("No build yet: :w or ␣b builds");
+      if (S.buildState === "none" && S.doc.kind !== "class") message("No build yet: :w or ␣b builds");
     }
   } catch (e) {
     message(`Could not fetch the build: ${(e as Error).message}`, "error");
@@ -1557,11 +1676,83 @@ const RUN: Record<string, (args: string, from: { visual?: boolean; bang?: boolea
   board: (args) => (args.trim() ? void openBoard(args.trim()) : void listBoards()),
   "board-back": () => void boardBack(),
   "dup-snippet": (args) => void dupSnippet(args.trim()),
-  promote: (args, from) => void promoteVariant(args.trim(), !!from.bang),
+  promote: (args, from) => (S.doc?.kind === "class" && !inBoard() ? void workshop.promote(args) : void promoteVariant(args.trim(), !!from.bang)),
   "keep-only": (args) => void keepOnlyVariant(args.trim()),
   "delete-snippet": (args) => void deleteVariant(args.trim()),
   "board-delete": (args) => void deleteBoard(args.trim()),
-  variants: (args) => void askVariants(args),
+  variants: (args) => (S.doc?.kind === "class" && !inBoard() ? message(workshop.info ? `Variants: ${workshop.info.variants.map((v) => (v.kind === "options" ? `${v.name} (${v.options})` : v.name)).join(", ")} · :Variant name shows one` : "Loading the class…") : void askVariants(args)),
+  classes: (args) => {
+    const a = args.trim().toLowerCase();
+    if (a && a !== "thumbs" && a !== "list") return message("Usage: :Classes thumbs | list", "error");
+    showHome("classes", (a || undefined) as "thumbs" | "list" | undefined);
+  },
+  "new-class": (args) => home.newClass(args.trim()),
+  "link-class": (args) => home.linkClass(args.trim()),
+  specimen: (args) => {
+    if (!needClass()) return;
+    const a = args.trim();
+    const add = a.match(/^add\s+([\w-]+)$/);
+    if (add) return void addSpecimen(add[1]);
+    if (a) {
+      const known = workshop.shelf.some((x) => x.name === a) || workshop.info?.specimens.includes(a);
+      if (!known) message(`${a} isn't on the shelf: trying it as a document`);
+    }
+    workshop.pick(a || undefined);
+  },
+  "build-specimens": (args) => {
+    if (!needClass() || !workshop.info) return;
+    const all = args.trim() === "all";
+    S.previewTab = "specimen";
+    renderPreview();
+    void workshop.build(workshop.info.specimens.length ? workshop.info.specimens : workshop.shelf.map((x) => x.name), all ? ["all"] : [workshop.variant]);
+  },
+  "class-variant": (args) => {
+    if (!needClass() || !workshop.info) return;
+    const v = args.trim() || "base";
+    if (!workshop.info.variants.some((x) => x.name === v)) return message(`No variant ${v}: ${workshop.info.variants.map((x) => x.name).join(", ")}`, "error");
+    workshop.pick(undefined, v);
+  },
+  compare: () => needClass() && void workshop.compare(),
+  "class-problem": () => needClass() && workshop.jumpToProblem(),
+  "class-github": (args) => needClass() && void workshop.github(args),
+  "class-release": (args) => needClass() && void workshop.release(args),
+  "class-usage": () => needClass() && message(workshop.usage()),
+  "use-class": (args) => {
+    const d = S.doc;
+    if (!d) return message("Open a document first", "error");
+    if (d.kind === "class") return void workshop.useIn();
+    const [name, ref] = args.trim().split(/\s+/).filter(Boolean);
+    if (!name) return void classApi(td).docClasses(d.id).then((cs) => message(classLine(cs)), (e) => message(e.message, "error"));
+    void (async () => {
+      if (!(await save())) return;
+      try {
+        const cs = await classApi(td).use(d.id, name, ref || "main", true);
+        S.docClasses = cs;
+        renderClassChips();
+        message(`Uses ${classLine(cs.filter((c) => c.name === name))}: building`);
+        await pull(false, true);
+        void build();
+      } catch (e) {
+        message(`:Class: ${(e as Error).message}`, "error");
+      }
+    })();
+  },
+  "class-update": (args) => {
+    const d = S.doc;
+    if (!d || d.kind === "class") return message("Open a document that uses a class", "error");
+    void (async () => {
+      try {
+        const cs = await classApi(td).update(d.id, args.trim() || undefined);
+        S.docClasses = cs;
+        renderClassChips();
+        message(`Classes: ${classLine(cs)}`);
+        await pull(false, true);
+        void build();
+      } catch (e) {
+        message(`:ClassUpdate: ${(e as Error).message}`, "error");
+      }
+    })();
+  },
   "next-snippet": () => stepSnippet(1),
   "prev-snippet": () => stepSnippet(-1),
   "copy-snippet": () => copySnippet(),
@@ -2730,11 +2921,11 @@ function closeTurnTab() {
 }
 
 /** ␣l: the build log tab, or back to the PDF from it. */
-let beforeLog: "pdf" | "figure" = "pdf";
+let beforeLog: "pdf" | "figure" | "specimen" = "pdf";
 function toggleLog(show = S.previewTab !== "log") {
   if (show && S.previewTab !== "log") beforeLog = S.previewTab;
-  S.previewTab = show ? "log" : S.live && beforeLog === "figure" ? "figure" : "pdf";
-  if (!show && S.previewTab === "figure") void refreshOutputs();
+  S.previewTab = show ? "log" : S.live && beforeLog === "figure" ? "figure" : beforeLog === "specimen" && S.doc?.kind === "class" ? "specimen" : "pdf";
+  if (!show && (S.previewTab === "figure" || S.previewTab === "specimen")) void refreshOutputs();
   renderPreview();
   if (show) {
     renderLogLive();
@@ -2759,7 +2950,7 @@ function previewTabs(): { id: string; label: string; title: string; active: bool
         const was = S.previewTab;
         S.previewTab = "pdf";
         if (S.turnPdf) void showTurnPdf(null);
-        else if (was === "figure") void refreshOutputs();
+        else if (was === "figure" || was === "specimen") void refreshOutputs();
         renderPreview();
       },
     },
@@ -2779,6 +2970,20 @@ function previewTabs(): { id: string; label: string; title: string; active: bool
       close: stopEditInPlace,
     });
   }
+  if (S.doc?.kind === "class") {
+    const v = workshop.variant !== "base" ? ` [${workshop.variant}]` : "";
+    tabs.push({
+      id: "specimen",
+      label: `Specimen · ${workshop.specimen || "…"}${v}${workshop.building ? " · building…" : ""}`,
+      title: "The class set on a sample document (:Specimen name, :Variant name)",
+      active: S.previewTab === "specimen",
+      pick: () => {
+        S.previewTab = "specimen";
+        S.turnPdf = null;
+        void refreshOutputs();
+      },
+    });
+  }
   if (S.turnTab) {
     const t = S.turnTab;
     tabs.push({ id: "turn", label: t.label, title: `A chat turn's PDF (${t.rev.slice(0, 7)})`, active: S.previewTab === "pdf" && S.turnPdf === t.rev, pick: () => void showTurnPdf(t.rev, t.label), close: closeTurnTab });
@@ -2789,6 +2994,7 @@ function previewTabs(): { id: string; label: string; title: string; active: bool
 
 function renderPreview() {
   const log = S.previewTab === "log";
+  document.body.classList.toggle("on-specimen", S.previewTab === "specimen" && S.doc?.kind === "class");
   $("pdf-host").hidden = log;
   $("pdf-note").hidden = log;
   $("log-view").hidden = !log;
@@ -2826,7 +3032,7 @@ function stepTab(dir: 1 | -1, n?: number) {
  *  closes the window (⌘⇧W closes the window at once). */
 async function closeEscalating() {
   if (settings.visible) return hideSettings();
-  if (home.visible) return home.view === "documents" ? showHome("welcome") : window.close();
+  if (home.visible) return home.view !== "welcome" ? showHome("welcome") : window.close();
   if (S.current && S.files.size > 1) return closeTab(S.current.path);
   showHome("welcome");
 }
@@ -2960,6 +3166,8 @@ function render() {
   for (const id of ["empty-add", "empty-attach", "empty-outline", "empty-hint"]) $(id).hidden = !emptyDoc;
   renderTabs();
   renderPreview();
+  renderClassChips();
+  if (workshop) workshop.render();
   renderDirty();
   renderBuild();
   renderStatus();
@@ -3026,6 +3234,7 @@ function buildSummary() {
 }
 
 function renderBuild() {
+  document.body.classList.toggle("doc-building", S.buildState === "running");
   const b = $("build-status");
   b.className = "build-status " + S.buildState;
   b.querySelector(".txt")!.textContent = buildSummary();

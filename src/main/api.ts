@@ -137,6 +137,26 @@ export class Api {
     return Buffer.from(await r.arrayBuffer());
   }
 
+  // ---- document classes
+  /** Only the class routes: the renderer names the path, so it is checked here. */
+  classApi(method: "GET" | "POST" | "DELETE", path: string, body?: unknown) {
+    const ok = /^\/classes(\/[A-Za-z0-9._-]+)*$/.test(path) || path === "/specimens" || /^\/documents\/[A-Za-z0-9._-]+\/classes(\/update)?$/.test(path);
+    if (!ok || path.includes("..")) throw new Error(`not a class path: ${path}`);
+    if (method === "GET") return this.json<unknown>(path);
+    if (method === "POST") return this.post<unknown>(path, body ?? {});
+    return this.req(path, { method: "DELETE" }).then(() => null);
+  }
+
+  async specimenPdf(name: string, variant: string, specimen: string): Promise<Buffer | null> {
+    try {
+      const r = await this.req(`/classes/${enc(name)}/specimens/${enc(variant)}/${enc(specimen)}/pdf`);
+      return Buffer.from(await r.arrayBuffer());
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    }
+  }
+
   // ---- snippet boards (.snippets/<name>.tex)
   boards(id: string) {
     return this.json<Board[]>(`/documents/${enc(id)}/boards`);

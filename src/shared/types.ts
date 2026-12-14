@@ -277,6 +277,96 @@ export interface PrintPage {
   height: number;
 }
 
+// ---- document classes (docs/classes.md in lennyitb/texdojo)
+
+export interface GithubLink {
+  repo: string;
+  url: string;
+  /** in_sync, ahead, behind, conflict, error, syncing, read_only */
+  state: string;
+  can_push: boolean;
+  last_sync?: string | null;
+  detail?: string | null;
+}
+
+export interface ClassUse {
+  document_id: string;
+  slug: string;
+  title: string;
+  ref: string;
+  commit: string | null;
+}
+
+export interface ClassVariant {
+  name: string;
+  /** base, options or patch */
+  kind: string;
+  options?: string;
+  path?: string | null;
+}
+
+export interface ReleaseRequest {
+  id: string;
+  version: string;
+  commit: string;
+  requested_by: string;
+  note: string;
+  created_at: string;
+}
+
+export interface ClassInfo {
+  name: string;
+  document_id: string;
+  title: string;
+  head: string | null;
+  updated_at: string;
+  releases: string[];
+  github: GithubLink | null;
+  used_by: ClassUse[];
+  specimens: string[];
+  variants: ClassVariant[];
+  release_requests?: ReleaseRequest[];
+}
+
+export interface SpecimenInfo {
+  name: string;
+  title: string;
+  description: string;
+  /** builtin, or the document it comes from */
+  source: string;
+}
+
+export interface SpecimenProblem {
+  page: number | null;
+  /** file:line in the class (twocol.cls:120) or the specimen */
+  at: string | null;
+  message: string;
+}
+
+export interface SpecimenResult {
+  specimen: string;
+  variant: string;
+  commit: string;
+  ok: boolean;
+  pages: number;
+  seconds: number;
+  errors: SpecimenProblem[];
+  warnings: SpecimenProblem[];
+  boxes: SpecimenProblem[];
+  built_at: string;
+}
+
+export interface DocClass {
+  name: string;
+  ref: string;
+  commit: string | null;
+  latest: string | null;
+  found: boolean;
+}
+
+/** The class API calls the renderer may make: method and path under the server. */
+export type ClassCall = { method: "GET" | "POST" | "DELETE"; path: string; body?: unknown };
+
 export interface Bridge {
   connection(): Promise<Connection>;
   login(url: string, token: string): Promise<Connection>;
@@ -298,6 +388,10 @@ export interface Bridge {
   appendToDocument(id: string, path: string, text: string): Promise<{ commit: string }>;
   /** Snippet boards of a document (`.snippets/*.tex`). */
   boards(id: string): Promise<Board[]>;
+  /** A document-class API call (paths under /classes, /specimens, /documents/{id}/classes). */
+  classApi<T = unknown>(call: ClassCall): Promise<T>;
+  /** A built specimen's PDF, or null when it was never built. */
+  specimenPdf(name: string, variant: string, specimen: string): Promise<Uint8Array | null>;
   /** Makes a board (commits it); with dryRun only says what it would make. */
   newBoard(id: string, req: NewBoard, dryRun?: boolean): Promise<BoardCreated>;
   deleteBoard(id: string, name: string): Promise<{ commit: string }>;
