@@ -15,6 +15,7 @@ struct PageState: Decodable, Equatable {
         var id: String
         var slug: String
         var title: String
+        var main: String
     }
     struct Tab: Decodable, Equatable, Identifiable {
         var path: String
@@ -31,63 +32,166 @@ struct PageState: Decodable, Equatable {
     var col = 0
     var showcmd = ""
     var cmdline = ""
+    var leader: String?
+    var visual = false
     var saving = false
 }
 
-/// One-way messages from the page: PageMessage in src/web/bridge.ts.
+/// A problem in the TeX log: Diagnostic in src/renderer/log.ts.
+struct Problem: Decodable, Equatable, Hashable {
+    var kind: String
+    var file: String?
+    var line: Int?
+    var text: String
+}
+
+/// PdfState in src/web/bridge.ts.
+struct PdfState: Decodable, Equatable {
+    var page = 1
+    var pages = 0
+    var scale = 1.0
+    var fit = true
+    var leader = false
+}
+
+/// One-way messages from the pages: PageMessage and PdfMessage in src/web/bridge.ts.
 enum PageMessage: Decodable {
     case ready
     case state(PageState)
+    case pdfState(PdfState)
     case message(String, isError: Bool)
     case clipboard(String)
     case command(String, args: String)
+    case pulled
+    case source(path: String, text: String)
+    case forwardSync(file: String, line: Int, col: Int)
+    case sourceScroll(file: String, line: Double)
+    case problems([Problem])
+    case goto(file: String, line: Int, col: Int?, approximate: Bool)
+    case selectSource
+    case latchScroll(file: String, line: Double)
+    case menu(String)
 
-    private enum Keys: CodingKey { case type, state, text, kind, id, args }
+    private enum Keys: CodingKey { case type, state, text, kind, id, args, path, file, line, col, approximate, problems }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
-        switch try c.decode(String.self, forKey: .type) {
+        func string(_ k: Keys) throws -> String { try c.decode(String.self, forKey: k) }
+        switch try string(.type) {
         case "ready": self = .ready
         case "state": self = .state(try c.decode(PageState.self, forKey: .state))
-        case "message": self = .message(try c.decode(String.self, forKey: .text), isError: try c.decode(String.self, forKey: .kind) == "error")
-        case "clipboard": self = .clipboard(try c.decode(String.self, forKey: .text))
-        case "command": self = .command(try c.decode(String.self, forKey: .id), args: try c.decode(String.self, forKey: .args))
+        case "pdf-state": self = .pdfState(try c.decode(PdfState.self, forKey: .state))
+        case "message": self = .message(try string(.text), isError: try string(.kind) == "error")
+        case "clipboard": self = .clipboard(try string(.text))
+        case "command": self = .command(try string(.id), args: try string(.args))
+        case "pulled": self = .pulled
+        case "source": self = .source(path: try string(.path), text: try string(.text))
+        case "forward-sync": self = .forwardSync(file: try string(.file), line: try c.decode(Int.self, forKey: .line), col: try c.decode(Int.self, forKey: .col))
+        case "source-scroll": self = .sourceScroll(file: try string(.file), line: try c.decode(Double.self, forKey: .line))
+        case "problems": self = .problems(try c.decode([Problem].self, forKey: .problems))
+        case "goto": self = .goto(file: try string(.file), line: try c.decode(Int.self, forKey: .line), col: try c.decodeIfPresent(Int.self, forKey: .col), approximate: try c.decode(Bool.self, forKey: .approximate))
+        case "select-source": self = .selectSource
+        case "latch-scroll": self = .latchScroll(file: try string(.file), line: try c.decode(Double.self, forKey: .line))
+        case "menu": self = .menu(try string(.text))
         case let other: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "Unknown message \(other)")
         }
     }
 }
 
-@MainActor protocol EditorBridgeDelegate: AnyObject {
-    func page(_ message: PageMessage)
-    /// The page asked to open a document. False when another window has it (that one comes forward).
-    func mayOpen(_ id: String) -> Bool
-}
-
-/// The editor web view and its bridge.
-@MainActor final class EditorBridge: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
+/// A web view showing one of the app's own pages, with its one-way messages and events.
+@MainActor class WebPane: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     let webView: WKWebView
-    weak var delegate: EditorBridgeDelegate?
+    let files = AppFiles()
+    private let page: String
+    private(set) var isReady = false
+    /// Events for a page that has not loaded yet.
+    private var waiting: [(String, Any)] = []
+    /// A message, and the body it came in for what is passed on as it is.
+    var received: (PageMessage, [String: Any]) -> Void = { _, _ in }
 
-    override init() {
+    init(page: String) {
+        self.page = page
         let config = WKWebViewConfiguration()
-        config.setURLSchemeHandler(AppFiles(), forURLScheme: AppFiles.scheme)
+        config.setURLSchemeHandler(files, forURLScheme: AppFiles.scheme)
         webView = WKWebView(frame: .zero, configuration: config)
         super.init()
-        let content = config.userContentController
-        content.addScriptMessageHandler(WeakReplyHandler(self), contentWorld: .page, name: "texdojo")
-        content.add(WeakHandler(self), name: "texdojoPage")
+        config.userContentController.add(WeakHandler(self), name: "texdojoPage")
         webView.navigationDelegate = self
+        webView.uiDelegate = self
         webView.underPageBackgroundColor = .textBackgroundColor
         #if DEBUG
         webView.isInspectable = true
         #endif
-        webView.load(URLRequest(url: AppFiles.url("editor.html")))
+        prepare(config.userContentController)
+        load()
     }
 
-    func emit(_ channel: String, _ payload: Any = NSNull()) {
+    /// For a subclass's own handlers, before the page loads.
+    func prepare(_ content: WKUserContentController) {}
+
+    private func load() {
+        isReady = false
+        webView.load(URLRequest(url: AppFiles.url(page)))
+    }
+
+    func send(_ channel: String, _ payload: Any = NSNull()) {
+        guard isReady else { return waiting.append((channel, payload)) }
         webView.callAsyncJavaScript("texdojo._emit(channel, payload)", arguments: ["channel": channel, "payload": payload], in: nil, in: .page) { result in
             if case .failure(let error) = result { NSLog("texdojo: event %@ failed: %@", channel, error.localizedDescription) }
         }
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any], JSONSerialization.isValidJSONObject(body) else { return }
+        do {
+            let data = try JSONSerialization.data(withJSONObject: body)
+            let decoded = try JSONDecoder().decode(PageMessage.self, from: data)
+            if case .ready = decoded {
+                isReady = true
+                let events = waiting
+                waiting = []
+                received(decoded, body)
+                for (channel, payload) in events { send(channel, payload) }
+            } else { received(decoded, body) }
+        } catch {
+            NSLog("texdojo: bad page message: %@", String(describing: error))
+        }
+    }
+
+    // The page never leaves its own files; links open in the browser.
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        guard let url = action.request.url else { return .cancel }
+        if url.scheme == AppFiles.scheme { return .allow }
+        if action.navigationType == .linkActivated { Self.browse(url) }
+        return .cancel
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = action.request.url { Self.browse(url) }
+        return nil
+    }
+
+    private static func browse(_ url: URL) {
+        if ["http", "https", "mailto"].contains(url.scheme) { NSWorkspace.shared.open(url) }
+    }
+
+    /// WebKit ended the page's process (memory): start it again. The page says it is ready anew.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { load() }
+}
+
+@MainActor protocol EditorBridgeDelegate: AnyObject {
+    /// The page asked to open a document. False when another window has it (that one comes forward).
+    func mayOpen(_ id: String) -> Bool
+}
+
+/// The editor page, which also makes calls that Swift answers.
+final class EditorBridge: WebPane, WKScriptMessageHandlerWithReply {
+    weak var delegate: EditorBridgeDelegate?
+
+    init() { super.init(page: "editor.html") }
+
+    override func prepare(_ content: WKUserContentController) {
+        content.addScriptMessageHandler(WeakReplyHandler(self), contentWorld: .page, name: "texdojo")
     }
 
     /// Saves everything in the page; the paths still unsaved, or an error when it does not answer.
@@ -123,31 +227,12 @@ enum PageMessage: Decodable {
             return (nil, error.localizedDescription)
         }
     }
-
-    // One-way messages.
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, JSONSerialization.isValidJSONObject(message.body) else { return }
-        do {
-            let data = try JSONSerialization.data(withJSONObject: message.body)
-            delegate?.page(try JSONDecoder().decode(PageMessage.self, from: data))
-        } catch {
-            NSLog("texdojo: bad page message: %@", String(describing: error))
-        }
-    }
-
-    // The page never leaves its own files; links open in the browser.
-    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-        guard let url = action.request.url else { return .cancel }
-        if url.scheme == AppFiles.scheme { return .allow }
-        if action.navigationType == .linkActivated, ["http", "https", "mailto"].contains(url.scheme) { NSWorkspace.shared.open(url) }
-        return .cancel
-    }
 }
 
 // WKUserContentController keeps its handlers alive, and they would keep the web view alive.
 private final class WeakHandler: NSObject, WKScriptMessageHandler {
-    weak var target: EditorBridge?
-    init(_ target: EditorBridge) { self.target = target }
+    weak var target: WebPane?
+    init(_ target: WebPane) { self.target = target }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         target?.userContentController(controller, didReceive: message) as Void?
     }
@@ -162,22 +247,29 @@ private final class WeakReplyHandler: NSObject, WKScriptMessageHandlerWithReply 
     }
 }
 
-/// Serves the app's own web files (Resources/Web) at texdojo://app/. PDFs and images will come
-/// from the same scheme, so bytes never cross the bridge as JSON.
+/// Serves the app's own web files (Resources/Web) at texdojo://app/, and a build's bytes at
+/// texdojo://app/build/<n>/<name>, so they never cross the bridge as JSON.
 final class AppFiles: NSObject, WKURLSchemeHandler {
     static let scheme = "texdojo"
     static func url(_ file: String) -> URL { URL(string: "\(scheme)://app/\(file)")! }
 
+    /// The build on offer, by path: "build/3/pdf".
+    var build: [String: Data] = [:]
+
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
-        let types = ["html": "text/html", "js": "text/javascript", "css": "text/css"]
-        guard let url = task.request.url, url.host() == "app", url.pathComponents.count == 2,
-              let type = types[url.pathExtension],
-              let file = Bundle.main.url(forResource: url.lastPathComponent, withExtension: nil, subdirectory: "Web"),
-              let data = try? Data(contentsOf: file)
-        else { return task.didFailWithError(URLError(.fileDoesNotExist)) }
-        task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "\(type); charset=utf-8", "Content-Length": "\(data.count)"])!)
+        guard let url = task.request.url, url.host() == "app", let (data, type) = find(url) else { return task.didFailWithError(URLError(.fileDoesNotExist)) }
+        task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": type, "Content-Length": "\(data.count)", "Cache-Control": "no-store"])!)
         task.didReceive(data)
         task.didFinish()
+    }
+
+    private func find(_ url: URL) -> (Data, String)? {
+        if let data = build[String(url.path().dropFirst())] { return (data, "application/octet-stream") }
+        let types = ["html": "text/html", "js": "text/javascript", "mjs": "text/javascript", "css": "text/css"]
+        guard url.pathComponents.count == 2, let type = types[url.pathExtension],
+              let file = Bundle.main.url(forResource: url.lastPathComponent, withExtension: nil, subdirectory: "Web"),
+              let data = try? Data(contentsOf: file) else { return nil }
+        return (data, "\(type); charset=utf-8")
     }
 
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}

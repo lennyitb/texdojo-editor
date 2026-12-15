@@ -1,40 +1,8 @@
-// The TeX dojo server: login, the HTTP API (a port of src/main/api.ts) and the open documents'
+// The TeX dojo server: the HTTP API (a port of src/main/api.ts) and the open documents'
 // files (openDoc and save in src/main/main.ts). The token stays here; the web view never sees it.
 
 import Foundation
-
-struct Login: Equatable, Sendable {
-    var url: String
-    var token: String
-
-    /// TEXDOJO_URL and TEXDOJO_TOKEN, else the login `texdojo login` saved. Signing in from the
-    /// app, with the token in the Keychain, comes in stage 2.
-    static func find(environment: [String: String] = ProcessInfo.processInfo.environment) -> Login? {
-        if let url = environment["TEXDOJO_URL"], let token = environment["TEXDOJO_TOKEN"], !url.isEmpty, !token.isEmpty {
-            return Login(url: url, token: token)
-        }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let config = environment["XDG_CONFIG_HOME"].map { URL(filePath: $0) } ?? home.appending(path: ".config")
-        for dir in [home.appending(path: "Library/Application Support"), config] {
-            if let text = try? String(contentsOf: dir.appending(path: "texdojo/login.toml"), encoding: .utf8), let login = parse(toml: text) { return login }
-        }
-        return nil
-    }
-
-    static func parse(toml: String) -> Login? {
-        func value(_ key: String) -> String? {
-            for line in toml.split(whereSeparator: \.isNewline) {
-                let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                guard parts.count == 2, parts[0] == key, parts[1].hasPrefix("\"") else { continue }
-                let quoted = parts[1].dropFirst()
-                if let end = quoted.firstIndex(of: "\"") { return String(quoted[..<end]) }
-            }
-            return nil
-        }
-        guard let url = value("url"), let token = value("token"), !url.isEmpty, !token.isEmpty else { return nil }
-        return Login(url: url, token: token)
-    }
-}
+import Synchronization
 
 struct ServerError: LocalizedError {
     var status: Int
@@ -48,6 +16,53 @@ struct DocumentSummary: Codable, Identifiable, Equatable, Sendable {
     var slug: String
     var title: String
     var updated_at: String
+}
+
+/// A build's stream (StreamEvent in src/shared/types.ts).
+enum BuildEvent: Decodable, Equatable, Sendable {
+    case log(String), done(exit: Int?), error(String), other
+
+    private enum Keys: CodingKey { case type, text, exit_code, message }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        switch try c.decode(String.self, forKey: .type) {
+        case "log": self = .log(try c.decode(String.self, forKey: .text))
+        case "done": self = .done(exit: try c.decodeIfPresent(Int.self, forKey: .exit_code))
+        case "error": self = .error(try c.decode(String.self, forKey: .message))
+        default: self = .other
+        }
+    }
+}
+
+/// A document's change feed (DocEvent in src/shared/types.ts).
+enum DocEvent: Decodable, Equatable, Sendable {
+    struct By: Decodable, Equatable, Sendable {
+        var name: String?
+        var agent: Bool?
+    }
+    case head(commit: String?, editor: String?)
+    case build(commit: String, status: String, by: By?)
+    case view(page: Int?, board: String?, by: By)
+    case other
+
+    private enum Keys: CodingKey { case type, commit, editor, status, by, page, board }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        switch try c.decode(String.self, forKey: .type) {
+        case "head": self = .head(commit: try c.decodeIfPresent(String.self, forKey: .commit), editor: try c.decodeIfPresent(String.self, forKey: .editor))
+        case "build": self = .build(commit: try c.decode(String.self, forKey: .commit), status: try c.decode(String.self, forKey: .status), by: try c.decodeIfPresent(By.self, forKey: .by))
+        case "view": self = .view(page: try c.decodeIfPresent(Int.self, forKey: .page), board: try c.decodeIfPresent(String.self, forKey: .board), by: try c.decode(By.self, forKey: .by))
+        default: self = .other
+        }
+    }
+}
+
+/// The latest build's files, as the PDF page and the log view use them.
+struct BuildOutputs: Sendable {
+    var pdf: Data?
+    var synctex: Data?
+    var log: String?
+    var snippets: Data?
 }
 
 /// Plain HTTP calls.
@@ -83,6 +98,33 @@ struct API: Sendable {
             throw ServerError(status: http.statusCode, message: message)
         }
         return (data, http)
+    }
+
+    /// A streamed answer's lines (ndjson). Throws after `silence` seconds with nothing.
+    func lines(_ path: String, post body: Data? = nil, silence: TimeInterval, _ line: @Sendable (Data) async throws -> Void) async throws {
+        guard let url = URL(string: base + path) else { throw ServerError(status: 0, message: "Not a server address: \(base)") }
+        var r = URLRequest(url: url, timeoutInterval: silence)
+        r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        r.setValue("application/x-ndjson", forHTTPHeaderField: "Accept")
+        if let body {
+            r.httpMethod = "POST"
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            r.httpBody = body
+        }
+        let (bytes, response) = try await session.bytes(for: r)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard 200..<300 ~= status else {
+            var data = Data()
+            for try await b in bytes.prefix(4096) { data.append(b) }
+            let said = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            throw ServerError(status: status, message: said?["error"] as? String ?? "\(status) \(HTTPURLResponse.localizedString(forStatusCode: status))")
+        }
+        for try await text in bytes.lines { try await line(Data(text.utf8)) }
+    }
+
+    /// A file of the latest build, or nil when it has none.
+    func output(_ id: String, _ path: String) async throws -> Data? {
+        do { return try await request("/documents/\(Self.escape(id))/output/\(path.split(separator: "/").map { Self.escape(String($0)) }.joined(separator: "/"))").0 } catch let e as ServerError where e.status == 404 { return nil }
     }
 
     func whoami() async throws -> String {
@@ -126,6 +168,8 @@ actor Server {
     /// Per open document: the commit its files came from, and their bytes at that commit.
     private var opened: [String: (base: String, files: [String: Data])] = [:]
 
+    init(_ api: API? = nil) { self.api = api }
+
     /// Connects once; later callers wait for the same attempt. A failed one is tried again.
     private func connect() async {
         if api != nil { return }
@@ -134,11 +178,15 @@ actor Server {
         connecting = nil
     }
 
+    /// Where the login in use came from.
+    private(set) var source: Login.Source?
+
     private func attempt() async {
-        guard let login = Login.find() else {
-            connection = ["url": "", "connected": false, "error": "No login. Run `texdojo login` in a terminal first."]
+        guard let (login, source) = Login.find() else {
+            connection = ["url": "", "connected": false, "error": "Not signed in"]
             return
         }
+        self.source = source
         let a = API(login)
         do {
             let name = try await a.whoami()
@@ -153,6 +201,37 @@ actor Server {
         await connect()
         if let api { return api }
         throw ServerError(status: 0, message: connection["error"] as? String ?? "Not connected to a TeX dojo server")
+    }
+
+    struct Status: Sendable {
+        var url: String
+        var name: String?
+        var error: String?
+        var source: Login.Source?
+    }
+
+    func status() async -> Status {
+        await connect()
+        return Status(url: connection["url"] as? String ?? "", name: connection["name"] as? String, error: connection["error"] as? String, source: source)
+    }
+
+    /// Checks the token with the server, then keeps it in the Keychain.
+    func signIn(url: String, token: String) async throws {
+        let login = Login(url: Login.address(url), token: token.trimmingCharacters(in: .whitespacesAndNewlines))
+        let a = API(login)
+        let name = try await a.whoami()
+        try Keychain.app.save(login)
+        api = a
+        source = .keychain
+        connection = ["url": a.base, "connected": true, "name": name]
+    }
+
+    /// Forgets the Keychain's login. One from the command line, if there is one, is used again.
+    func signOut() {
+        Keychain.app.delete()
+        api = nil
+        source = nil
+        connection = ["url": "", "connected": false]
     }
 
     func connectionJSON() async throws -> Data {
@@ -213,6 +292,49 @@ actor Server {
     }
 
     func close(_ id: String) { opened[id] = nil }
+
+    /// The text files as the server has them, which is what a build starting now reads.
+    func sources(_ id: String) -> Data {
+        var text: [String: String] = [:]
+        for (path, data) in opened[id]?.files ?? [:] where !path.hasPrefix(".texdojo/") { text[path] = Self.text(path, data) }
+        return (try? JSONSerialization.data(withJSONObject: text)) ?? Data("{}".utf8)
+    }
+
+    /// Builds main and reports the log as it comes.
+    func build(_ id: String, _ event: @Sendable (BuildEvent) async -> Void) async throws {
+        try await need().lines("/documents/\(API.escape(id))/builds", post: Data("{}".utf8), silence: 900) { line in
+            await event(try JSONDecoder().decode(BuildEvent.self, from: line))
+        }
+    }
+
+    func outputs(_ id: String, main: String) async throws -> BuildOutputs {
+        let a = try await need()
+        let stem = ((main as NSString).lastPathComponent as NSString).deletingPathExtension
+        async let pdf = a.output(id, stem + ".pdf")
+        async let synctex = a.output(id, stem + ".synctex.gz")
+        async let log = a.output(id, stem + ".log")
+        async let snippets = a.output(id, stem + ".snippets.json")
+        return try await BuildOutputs(pdf: pdf, synctex: synctex.map { (try? Gzip.unpack($0)) ?? $0 }, log: log.map { String(decoding: $0, as: UTF8.self) }, snippets: (try? await snippets) ?? nil)
+    }
+
+    /// Follows a document's change feed until the task is cancelled, reconnecting with backoff.
+    /// The feed opens with the current head, so nothing missed while disconnected is lost.
+    func follow(_ id: String, _ event: @Sendable (DocEvent) async -> Void) async {
+        let wait = Mutex(1.0)
+        while !Task.isCancelled {
+            do {
+                // a keepalive comes every 20 s; a minute of silence means the connection is dead
+                try await need().lines("/documents/\(API.escape(id))/events", silence: 60) { line in
+                    wait.withLock { $0 = 1 }
+                    if let e = try? JSONDecoder().decode(DocEvent.self, from: line), e != .other { await event(e) }
+                }
+            } catch let e as ServerError where e.status == 404 || e.status == 405 {
+                return // a server without the feed: reloading by hand still works
+            } catch {}
+            let pause = wait.withLock { w in defer { w = min(w * 2, 30) }; return w }
+            try? await Task.sleep(for: .seconds(pause))
+        }
+    }
 
     /// The file as text, or nil when the editor should leave it alone.
     static func text(_ path: String, _ data: Data) -> String? {

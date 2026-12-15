@@ -35,17 +35,43 @@ struct Layout: Decodable {
         var kind: String
         var command: String?
         var label: String?
+        var tip: String?
         var symbol: String?
+    }
+    struct LeaderTable: Decodable {
+        struct Key: Decodable {
+            var id: String
+            var key: String
+            var label: String
+            var group: String
+            var panes: [String]?
+            /// It works on a selection, so it shows in visual mode.
+            var selection: Bool
+        }
+        struct Jump: Decodable {
+            var key: String
+            var label: String
+        }
+        var groups: [String]
+        var keys: [Key]
+        var jumps: [Jump]
     }
 
     var commands: [String: Command]
     var tooltips: [String: String]
     var menus: [Menu]
     var toolbar: [BarItem]
+    var pdfTools: [BarItem]
+    var leader: LeaderTable
 
     static let shared: Layout = {
         guard let url = Bundle.main.url(forResource: "layout", withExtension: "json") else { fatalError("layout.json is missing from the app") }
-        do { return try JSONDecoder().decode(Layout.self, from: Data(contentsOf: url)) } catch { fatalError("layout.json: \(error)") }
+        do {
+            var layout = try JSONDecoder().decode(Layout.self, from: Data(contentsOf: url))
+            // a ␣ key for something this app does not have yet would only say so
+            layout.leader.keys.removeAll { !DocumentWindow.commands.contains($0.id) }
+            return layout
+        } catch { fatalError("layout.json: \(error)") }
     }()
 }
 
@@ -132,6 +158,7 @@ struct Accelerator: Equatable {
             switch name {
             case "new-window": return [item("New Window", #selector(AppDelegate.newWindow(_:)), "N", [.command, .shift])]
             case "close-window": return [item("Close Window", #selector(NSWindow.performClose(_:)), "W", [.command, .shift])]
+            case "sign-in": return [item("Server Login…", #selector(AppDelegate.showSignIn(_:)))]
             default: return [] // update comes with Sparkle (stage 2); reload and devtools are Electron's
             }
         }

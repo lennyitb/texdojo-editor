@@ -1,6 +1,6 @@
 # The native macOS app
 
-`mac/` is an AppKit app for macOS 26 that replaces Electron's window, not its editor: the source editor and vim engine run in one web view, and everything around it is native. Electron stays and ships alongside it. This is stage 1, a spike: it opens, edits, reloads and saves documents. Building, the PDF, Claude, comments and the rest come later, and their menu items are disabled until then.
+`mac/` is an AppKit app for macOS 26 that replaces Electron's window, not its editor: the source editor and vim engine run in one web view, the PDF pages in a second, and everything around them is native. Electron stays and ships alongside it. It opens, edits, saves and builds documents, shows the PDF, log and problems, and follows changes made elsewhere. Claude, comments, history, the outline, snippet boards and classes come later, and their menu items are disabled until then.
 
 ```
 brew install xcodegen
@@ -9,7 +9,7 @@ mac/build.sh test       # Swift unit tests
 mac/build.sh release
 ```
 
-It signs in with the CLI's login (`texdojo login`) or `TEXDOJO_URL` and `TEXDOJO_TOKEN`. Builds are ad-hoc signed and named "TeX dojo native", so they sit beside the Electron app.
+It signs in with, in this order, `TEXDOJO_URL` and `TEXDOJO_TOKEN`, the login typed into Server Login… (kept in the Keychain), or the CLI's (`texdojo login`). Builds are ad-hoc signed and named "TeX dojo native", so they sit beside the Electron app.
 
 ## How it fits together
 
@@ -17,17 +17,29 @@ It signs in with the CLI's login (`texdojo login`) or `TEXDOJO_URL` and `TEXDOJO
 | --- | --- |
 | The editor page: open files, saving, merging a reload, vim keys | `src/web/editor-entry.ts` |
 | The bridge, page side and Swift side | `src/web/bridge.ts`, `mac/Sources/Bridge.swift` |
-| Login, HTTP, open documents | `mac/Sources/Server.swift`, `Archive.swift` |
+| The PDF page: `PdfPane` and SyncTeX | `src/web/pdf-entry.ts` |
+| HTTP, streams, open documents | `mac/Sources/Server.swift`, `Archive.swift` |
+| Login and Keychain | `mac/Sources/Login.swift` |
+| Builds, the change feed, log and problems, login sheet | `mac/Sources/Preview.swift` |
+| ␣ keys outside the pages, and the overlay | `mac/Sources/Leader.swift` |
 | Menus and toolbar, from `docs/layout.json` | `mac/Sources/Layout.swift` |
 | One window per document; tabs, status line, lists | `mac/Sources/DocumentWindow.swift`, `Views.swift` |
 
 - The page calls `window.texdojo` with the Electron preload's names and shapes (`connection`, `listDocuments`, `open`, `pull`, `save`). Swift calls `texdojo._emit(channel, payload)`. The token never reaches the page.
 - ⌘ keys belong to the menus. Shifted letters must be upper case in a key equivalent, or ⌘N also runs ⌘⇧N.
+- The two pages never talk to each other; Swift passes a SyncTeX jump, a latched scroll or a selection from one to the other, and moves the keys (first responder, then the page's own focus).
+- A build's PDF, SyncTeX and sources go to the PDF page from memory at `texdojo://app/build/<n>/…`, not over the bridge. They are served whole: they are already in memory, and PDF.js is given all the bytes.
+- ␣ in a page is read by that page (the vim engine, or `pdf-entry.ts`), which reports what is pending; in a native list or the log, `LeaderKeys` reads it. The overlay and all three use the `leader` table in `docs/layout.json`.
 - Edits reach the server on `:w`, ⌘S, closing the window or ⌘Q. There is no autosave yet.
 
-## The gate
+## The gates
 
-`mac/gate.sh <document>` drives a debug build with real key events: it types a line, saves with `:w`, checks the server has it, saves again with ⌘S, undoes both edits and quits with ⌘Q, then checks the text is as it was. It makes three commits, so use a scratch document. `mac/gate.sh --look <document>` only opens a document and switches tabs.
+They drive a debug build with real key events, so it comes to the front while they run. Use a scratch document: all but the last two commit to it, and put its text back.
+
+- `mac/gate.sh --build <document>`: types a line, ⌘S builds it, checks the PDF shows it, SyncTeX both ways, the ␣ overlay in both panes, pinch events, a failing build and its problem, and an edit by another client.
+- `mac/gate.sh <document>`: saving with `:w` and ⌘S, the menu keys, and ⌘Q saving the last edits.
+- `mac/gate.sh --look <document>`: opens it and switches tabs.
+- `mac/gate.sh --scroll <document>`: scrolls its PDF and counts late frames.
 
 ## WebKit next to Electron
 
@@ -37,10 +49,12 @@ Measured 2026-12-15 on an M4 at 60 Hz with the same page in both engines, two ru
 | --- | --- | --- |
 | Key to painted frame, median / 95th percentile | 9 ms / 12-14 ms | 12 ms / 21-22 ms |
 | PDF open, to first pages drawn | 97-115 ms | 57-64 ms |
-| Scroll frames over 1.5x the refresh | 62-63 of 858 (7%) | 0-1 of 858 |
-| Longest scroll frame | 95-125 ms | 18-82 ms |
+| Scroll frames over 1.5x the refresh | 62-63 of 858 (7%) at first; 0-7 of 888 in the app now | 0-1 of 858 |
+| Longest scroll frame | 95-125 ms at first; 25-76 ms now | 18-82 ms |
 | Blank pages seen while scrolling | none | none |
 
-Typing is faster in WebKit. PDF scrolling stutters while pages are drawn, so stage 2 should draw them in smaller steps or further ahead. Text selection through PDF.js gives the same text in both.
+Typing is faster in WebKit. PDF scrolling stuttered because PDF.js draws on software canvases by default, which WebKit copies to the GPU as they come into view; `pdf.ts` asks for GPU canvases in WebKit only (`enableHWA`). Measured in the app with `--scroll` at the same pane width: 64-66 late frames of 888 before, 0-7 in five runs after. Text selection through PDF.js gives the same text in both.
 
-Pinch zoom needs work in stage 2: `pdf.ts` listens for the ctrl+wheel events Chromium makes from a pinch, and WebKit has its own gesture events. Pinching and input methods (IME) need hands on a trackpad and keyboard and have not been tried.
+WebKit reports a pinch as gesture events, which `pdf.ts` now handles next to Chromium's ctrl+wheel. The gate sends made-up ones; a real trackpad pinch still needs a try.
+
+Input methods do not work in the editor, in either app: it takes text from key presses and refuses the browser's own input (`beforeinput` in `src/renderer/editor.ts`), so composed text such as Japanese is dropped.

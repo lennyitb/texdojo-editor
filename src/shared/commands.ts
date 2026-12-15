@@ -191,3 +191,37 @@ export function keyTable(): string {
   });
   return ["| Keys | Ex command | Does |", "| --- | --- | --- |", ...rows].join("\n");
 }
+
+/** The overlay's groups, in order. */
+export const GROUPS: Group[] = ["Panes", "Build", "Claude", "Files", "Comments", "Problems", "Documents", "Snippets", "Classes", "View"];
+
+/** Commands that take a visual selection along, so ␣ in visual mode lists them. */
+export const WITH_SELECTION = new Set(["claude", "new-chat"]);
+
+/** A command's name in a few words, for the overlay. */
+export function shortLabel(c: CommandDef): string {
+  if (c.short) return c.short;
+  const base = c.title ?? c.label;
+  return base.replace(/…$/, "").split(/ \(|: |, /)[0];
+}
+
+/** The jump keys after ␣␣ (easymotion), in the order the plugin defines them. */
+export const JUMP_KEYS: [string, string][] = [
+  ["w", "word forward"],
+  ["b", "word back"],
+  ["e", "word end"],
+  ["ge", "word end back"],
+  ["W", "WORD forward"],
+  ["B", "WORD back"],
+  ["E", "WORD end"],
+  ["gE", "WORD end back"],
+  ["j", "line down"],
+  ["k", "line up"],
+  ["f", "char forward"],
+  ["F", "char back"],
+  ["t", "till char"],
+  ["T", "till char back"],
+  ["s", "char anywhere"],
+  ["n", "search match"],
+  ["N", "search match back"],
+];

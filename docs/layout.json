@@ -355,6 +355,9 @@
         },
         "-",
         "settings",
+        {
+          "special": "sign-in"
+        },
         "-",
         {
           "role": "services"
@@ -776,5 +779,369 @@
       "kind": "status",
       "class": "mono muted"
     }
-  ]
+  ],
+  "leader": {
+    "groups": [
+      "Panes",
+      "Build",
+      "Claude",
+      "Files",
+      "Comments",
+      "Problems",
+      "Documents",
+      "Snippets",
+      "Classes",
+      "View"
+    ],
+    "keys": [
+      {
+        "id": "focus-editor",
+        "key": "e",
+        "label": "Editor",
+        "group": "Panes",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "focus-pdf",
+        "key": "p",
+        "label": "PDF",
+        "group": "Panes",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "claude",
+        "key": "c",
+        "label": "Claude",
+        "group": "Panes",
+        "panes": null,
+        "selection": true
+      },
+      {
+        "id": "comments",
+        "key": "C",
+        "label": "Comments",
+        "group": "Panes",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "home",
+        "key": "w",
+        "label": "Welcome screen",
+        "group": "Documents",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "documents",
+        "key": "d",
+        "label": "All documents",
+        "group": "Documents",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "print",
+        "key": "P",
+        "label": "Print",
+        "group": "Documents",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "save-build",
+        "key": "b",
+        "label": "Save and build",
+        "group": "Build",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "pull",
+        "key": "r",
+        "label": "Reload from server",
+        "group": "Build",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "forward-sync",
+        "key": "j",
+        "label": "Highlight in PDF",
+        "group": "Build",
+        "panes": [
+          "source",
+          "pdf",
+          "agent"
+        ],
+        "selection": false
+      },
+      {
+        "id": "pdf-back",
+        "key": "[",
+        "label": "Back in PDF",
+        "group": "Build",
+        "panes": [
+          "pdf"
+        ],
+        "selection": false
+      },
+      {
+        "id": "pdf-forward",
+        "key": "]",
+        "label": "Forward in PDF",
+        "group": "Build",
+        "panes": [
+          "pdf"
+        ],
+        "selection": false
+      },
+      {
+        "id": "latch",
+        "key": "L",
+        "label": "Scroll latching",
+        "group": "Build",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "log",
+        "key": "l",
+        "label": "Build Log",
+        "group": "Build",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "follow-claude",
+        "key": "F",
+        "label": "Follow Claude",
+        "group": "Build",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "claude-page",
+        "key": "g",
+        "label": "Claude's page",
+        "group": "Build",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "history",
+        "key": "h",
+        "label": "History",
+        "group": "Build",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "problems",
+        "key": "q",
+        "label": "Problems",
+        "group": "Problems",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "new-chat",
+        "key": "n",
+        "label": "New chat",
+        "group": "Claude",
+        "panes": null,
+        "selection": true
+      },
+      {
+        "id": "accept",
+        "key": "a",
+        "label": "Accept edits / manual",
+        "group": "Claude",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "review-resolution",
+        "key": "R",
+        "label": "Review Claude's merge",
+        "group": "Claude",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "files",
+        "key": "f",
+        "label": "Open file",
+        "group": "Files",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "palette-commands",
+        "key": ":",
+        "label": "Search commands",
+        "group": "Files",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "outline",
+        "key": "o",
+        "label": "Outline and files",
+        "group": "Files",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "attach",
+        "key": "v",
+        "label": "Attach a folder",
+        "group": "Files",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "comment",
+        "key": "m",
+        "label": "Comment",
+        "group": "Comments",
+        "panes": [
+          "source"
+        ],
+        "selection": true
+      },
+      {
+        "id": "new-snippet",
+        "key": "s",
+        "label": "New snippet / last board",
+        "group": "Snippets",
+        "panes": [
+          "source",
+          "pdf"
+        ],
+        "selection": false
+      },
+      {
+        "id": "copy-snippet",
+        "key": "y",
+        "label": "Copy snippet LaTeX",
+        "group": "Snippets",
+        "panes": [
+          "source",
+          "pdf"
+        ],
+        "selection": false
+      },
+      {
+        "id": "copy-snippet-image",
+        "key": "Y",
+        "label": "Copy snippet image",
+        "group": "Snippets",
+        "panes": [
+          "source",
+          "pdf"
+        ],
+        "selection": false
+      },
+      {
+        "id": "snippet-this",
+        "key": "S",
+        "label": "Snippet board for figure",
+        "group": "Snippets",
+        "panes": [
+          "source",
+          "pdf"
+        ],
+        "selection": true
+      },
+      {
+        "id": "theme",
+        "key": "t",
+        "label": "Light / dark theme",
+        "group": "View",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "settings",
+        "key": ",",
+        "label": "Settings",
+        "group": "View",
+        "panes": null,
+        "selection": false
+      }
+    ],
+    "jumps": [
+      {
+        "key": "w",
+        "label": "word forward"
+      },
+      {
+        "key": "b",
+        "label": "word back"
+      },
+      {
+        "key": "e",
+        "label": "word end"
+      },
+      {
+        "key": "ge",
+        "label": "word end back"
+      },
+      {
+        "key": "W",
+        "label": "WORD forward"
+      },
+      {
+        "key": "B",
+        "label": "WORD back"
+      },
+      {
+        "key": "E",
+        "label": "WORD end"
+      },
+      {
+        "key": "gE",
+        "label": "WORD end back"
+      },
+      {
+        "key": "j",
+        "label": "line down"
+      },
+      {
+        "key": "k",
+        "label": "line up"
+      },
+      {
+        "key": "f",
+        "label": "char forward"
+      },
+      {
+        "key": "F",
+        "label": "char back"
+      },
+      {
+        "key": "t",
+        "label": "till char"
+      },
+      {
+        "key": "T",
+        "label": "till char back"
+      },
+      {
+        "key": "s",
+        "label": "char anywhere"
+      },
+      {
+        "key": "n",
+        "label": "search match"
+      },
+      {
+        "key": "N",
+        "label": "search match back"
+      }
+    ]
+  }
 }

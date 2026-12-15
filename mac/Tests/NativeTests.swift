@@ -45,7 +45,7 @@ struct ServerTests {
     @Test func readsTheCommandLineLogin() {
         #expect(Login.parse(toml: "url = \"https://x.test/texdojo\"\ntoken = \"a=b\"\n") == Login(url: "https://x.test/texdojo", token: "a=b"))
         #expect(Login.parse(toml: "url = \"https://x.test\"") == nil)
-        #expect(Login.find(environment: ["TEXDOJO_URL": "u", "TEXDOJO_TOKEN": "t"]) == Login(url: "u", token: "t"))
+        #expect(Login.find(environment: ["TEXDOJO_URL": "u", "TEXDOJO_TOKEN": "t"])?.login == Login(url: "u", token: "t"))
     }
 
     @Test func tellsTextFromBinary() {
@@ -99,5 +99,75 @@ struct ServerTests {
             #expect(menu.performKeyEquivalent(with: event))
             #expect(target.ran == [i.title])
         }
+    }
+}
+
+struct StreamTests {
+    private func decode<T: Decodable>(_ json: String) throws -> T { try JSONDecoder().decode(T.self, from: Data(json.utf8)) }
+
+    @Test func buildEvents() throws {
+        #expect(try decode(#"{"type":"started","build_id":"b"}"#) == BuildEvent.other)
+        #expect(try decode(#"{"type":"log","stream":"stdout","text":"hi\n"}"#) == BuildEvent.log("hi\n"))
+        #expect(try decode(#"{"type":"done","exit_code":null,"timed_out":true,"elapsed_ms":5}"#) == BuildEvent.done(exit: nil))
+        #expect(try decode(#"{"type":"error","message":"no"}"#) == BuildEvent.error("no"))
+    }
+
+    @Test func documentEvents() throws {
+        #expect(try decode(#"{"type":"head","commit":"abc"}"#) == DocEvent.head(commit: "abc", editor: nil))
+        #expect(try decode(#"{"type":"build","build_id":"b","commit":"c","status":"ok","by":{"name":"n","agent":true}}"#) == DocEvent.build(commit: "c", status: "ok", by: .init(name: "n", agent: true)))
+        #expect(try decode(#"{"type":"view","by":{"name":"claude-code"},"page":3}"#) == DocEvent.view(page: 3, board: nil, by: .init(name: "claude-code")))
+        #expect(try decode(#"{"type":"keepalive"}"#) == DocEvent.other)
+    }
+}
+
+struct LoginTests {
+    @Test func addresses() {
+        #expect(Login.address(" example.com/texdojo// ") == "https://example.com/texdojo")
+        #expect(Login.address("localhost:8080") == "http://localhost:8080")
+        #expect(Login.address("http://x.test") == "http://x.test")
+    }
+
+    /// Under its own service name, so it never touches the app's login.
+    @Test func keychainKeepsOneLogin() throws {
+        let box = Keychain(service: "zone.lenny.texdojo.native.tests.\(UUID().uuidString)")
+        defer { box.delete() }
+        #expect(box.read() == nil)
+        try box.save(Login(url: "https://a.test", token: "one"))
+        try box.save(Login(url: "https://b.test", token: "two"))
+        #expect(box.read() == Login(url: "https://b.test", token: "two"))
+        box.delete()
+        #expect(box.read() == nil)
+    }
+}
+
+@MainActor struct LeaderTests {
+    private let table = Layout.shared.leader
+
+    @Test func readsTwoKeys() {
+        var keys = LeaderKeys()
+        func press(_ k: String, _ m: NSEvent.ModifierFlags = [], pane: String = "pdf") -> LeaderKeys.Outcome { keys.key(k, modifiers: m, pane: pane, table: table) }
+        #expect(press("e") == .notMine)
+        #expect(press(" ", .shift) == .notMine)
+        #expect(press(" ") == .pending)
+        #expect(press("e") == .run("focus-editor"))
+        #expect(press(" ") == .pending)
+        #expect(press("L", .shift) == .run("latch"))
+        #expect(press(" ") == .pending)
+        #expect(press("\u{1b}") == .cancelled)
+        #expect(press(" ") == .pending)
+        #expect(press("s", .command) == .notMine) // a menu key, and ␣ still waits
+        #expect(press("[") == .run("pdf-back"))
+        #expect(press(" ", pane: "empty") == .pending)
+        #expect(press("[", pane: "empty") == .unknown("["))
+    }
+
+    @Test func overlayFollowsThePane() {
+        let source = Leader(pane: "source").entries(table), pdf = Leader(pane: "pdf").entries(table)
+        #expect(source.contains { $0.key == "j" } && source.last?.key == "␣")
+        #expect(pdf.contains { $0.key == "[" } && !source.contains { $0.key == "[" })
+        #expect(Leader(pane: "source", visual: true).entries(table).count < source.count)
+        #expect(Leader(prefix: " ", pane: "source").entries(table).contains { $0.key == "␣ge" })
+        #expect(Leader(prefix: " g", pane: "source").entries(table).map(\.key) == ["e", "E"])
+        #expect(Leader(prefix: "x", pane: "source").entries(table).isEmpty)
     }
 }

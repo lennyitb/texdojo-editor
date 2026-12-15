@@ -46,6 +46,8 @@ import AppKit
 
     @objc func newWindow(_ sender: Any?) { openWindow().showDocuments() }
 
+    @objc func showSignIn(_ sender: Any?) { (front ?? openWindow()).showSignIn() }
+
     @objc func runMenuCommand(_ item: NSMenuItem) {
         guard let id = item.representedObject as? String else { return }
         if front == nil { openWindow() }

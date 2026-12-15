@@ -1,4 +1,4 @@
-// The stage 1 gate, in debug builds only: drives the real window with real key events.
+// The gates, in debug builds only: drives the real window with real key events.
 //   mac/gate.sh <document>
 // It opens the document, types a marker line with vim, saves with :w, checks the keys that
 // belong to the menus, then undoes everything and quits with ⌘Q, which must save the undo, so
@@ -18,7 +18,13 @@ import WebKit
         Task {
             let shots = env["TEXDOJO_GATE_OUT"].flatMap { $0.isEmpty ? nil : $0 }
             do {
-                if env["TEXDOJO_GATE_LOOK"] == "1" {
+                if env["TEXDOJO_GATE_LOOK"] == "scroll" {
+                    try await scroll(window, document)
+                    finish(true)
+                } else if env["TEXDOJO_GATE_LOOK"] == "build" {
+                    try await build(window, document, shots: shots)
+                    finish(true)
+                } else if env["TEXDOJO_GATE_LOOK"] == "1" {
                     try await look(window, document, shots: shots)
                     finish(true)
                 } else {
@@ -118,12 +124,21 @@ import WebKit
         try await Task.sleep(for: .seconds(2))
         guard let sheet = w.window?.attachedSheet, !model.page.tabs.contains(where: \.dirty) else { throw Failure(description: "no documents sheet") }
         w.window?.endSheet(sheet)
+        w.showSignIn()
+        try await Task.sleep(for: .seconds(1))
+        if let login = w.window?.attachedSheet, let view = login.contentView {
+            if let shots, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: rep)
+                try rep.representation(using: .png, properties: [:])?.write(to: URL(filePath: shots + "/login.png"))
+            }
+            w.window?.endSheet(login)
+        } else { throw Failure(description: "no login sheet") }
         w.openDocument(document)
         try await until("the document opens", 30) { model.page.doc != nil && model.page.current != nil }
         let first = model.page.current!
         pass("opened \(model.page.doc!.slug): \(model.page.files.count) text files")
         if let other = model.page.files.first(where: { $0 != first }) {
-            w.bridge.emit("open-file", ["path": other])
+            w.bridge.send("open-file", ["path": other])
             try await until("a second tab") { model.page.tabs.count == 2 && model.page.current == other }
             try await until("the app is in front") { NSApp.isActive && w.window?.isKeyWindow == true }
             w.focusEditor()
@@ -137,6 +152,141 @@ import WebKit
         }
     }
 
+    /// The stage 2 gate: an edit, ⌘S builds it, the PDF follows, SyncTeX both ways, ␣ keys, a
+    /// failing build and its problem, and a change made elsewhere. The text ends as it was.
+    private static func build(_ w: DocumentWindow, _ document: String, shots: String?) async throws {
+        let model = w.model, pdf = w.preview.pane.webView
+        func inPdf(_ js: String) async throws -> Any? { try await pdf.callAsyncJavaScript(js, arguments: [:], in: nil, contentWorld: .page) }
+        func pages() async throws -> String { try await inPdf("const s = document.querySelector('.pdf-scroll'); s.scrollTop = s.scrollHeight; return [...document.querySelectorAll('.textLayer')].map((l) => l.textContent).join(' ')") as? String ?? "" }
+        w.openDocument(document)
+        try await until("the document opens", 30) { model.page.doc != nil && model.page.current != nil }
+        let main = model.page.current!
+        let original = try await text(w)
+        guard original.contains("\\end{document}") else { throw Failure(description: "not a whole document") }
+        try await until("the app is in front") { NSApp.isActive && w.window?.isKeyWindow == true }
+        w.focusEditor()
+
+        let word = "Gate" + UUID().uuidString.prefix(6).filter(\.isLetter) + "word"
+        type(w, "G?end{doc\rO\(word) was typed here.\u{1b}")
+        try await until("typing") { try await text(w).contains(word) }
+        command(w, "s")
+        try await until("⌘S starts a build", 30) { model.build == .running }
+        if let shots { try await snapshot(w, to: shots + "/building.png") }
+        try await until("the build ends", 180) { model.build != .running }
+        guard model.build == .ok else { throw Failure(description: "the build failed: \(model.message)") }
+        pass("⌘S saved and built: \(model.message)")
+        try await until("the PDF shows the new text", 20) { try await pages().contains(word) }
+        pass("the PDF shows the new text")
+
+        func press(_ keys: String) { type(w, keys) }
+        func flashed() async throws -> Bool { try await inPdf("return !!document.querySelector('.pdf-overlay > :not(.pdf-click)')") as? Bool == true }
+        command(w, "j")
+        try await until("⌘J highlights in the PDF") { try await flashed() }
+        pass("⌘J highlights the cursor's place in the PDF")
+        try await Task.sleep(for: .seconds(3))
+
+        press("gg")
+        try await until("gg") { model.page.line == 1 }
+        let target = original.components(separatedBy: "\n").count // the line typed above \end{document}
+        _ = try await inPdf("""
+            const span = [...document.querySelectorAll(".textLayer span")].find((s) => s.textContent.includes("\(word)")), r = span.getBoundingClientRect();
+            span.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true, clientX: r.left + 12, clientY: r.top + r.height / 2 }));
+            """)
+        try await until("⌘-click goes to the source") { model.page.line > 1 }
+        guard try await text(w).components(separatedBy: "\n")[model.page.line - 1].contains(word) else { throw Failure(description: "⌘-click went to line \(model.page.line), not near \(target)") }
+        guard w.window?.firstResponder === w.bridge.webView else { throw Failure(description: "⌘-click left the keys in the PDF") }
+        pass("⌘-click in the PDF puts the caret on line \(model.page.line) of the source")
+
+        press(" ")
+        guard model.overlay == nil else { throw Failure(description: "the overlay came at once") }
+        try await until("␣ shows the overlay", 3) { model.overlay?.pane == "source" }
+        if let shots { try await snapshot(w, to: shots + "/overlay.png") }
+        press("p")
+        try await until("␣p focuses the PDF") { w.window?.firstResponder === pdf && model.overlay == nil }
+        press(" ")
+        try await until("␣ shows the overlay in the PDF", 3) { model.overlay?.pane == "pdf" }
+        press("e")
+        try await until("␣e focuses the editor") { w.window?.firstResponder === w.bridge.webView && model.overlay == nil }
+        pass("␣ shows the native overlay in both panes; ␣p and ␣e move the keys")
+        press(" q")
+        try await until("␣q shows the problems") { model.tab == .problems && w.window?.firstResponder !== w.bridge.webView }
+        try await Task.sleep(for: .milliseconds(300))
+        press(" e")
+        try await until("␣e works from a native list") { w.window?.firstResponder === w.bridge.webView }
+        model.tab = .pdf
+        pass("␣q shows the problems, and ␣e comes back from them")
+
+        // a pinch as WebKit reports it, and back
+        let scale = model.pdf.scale
+        _ = try await inPdf("""
+            for (const [type, scale] of [["gesturestart", 1], ["gesturechange", 1.25], ["gestureend", 1.25]])
+              document.querySelector(".pdf-scroll").dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { scale, clientX: 200, clientY: 200 }));
+            """)
+        try await until("a pinch zooms the PDF") { abs(model.pdf.scale / scale - 1.25) < 0.01 }
+        w.preview.pane.send("command", ["id": "zoom-fit"])
+        try await until("Fit fits it again") { model.pdf.fit && abs(model.pdf.scale - scale) < 0.01 }
+        pass("pinch gestures zoom the PDF, and Fit undoes it")
+
+        // an error: the build fails, the problem is listed and leads to its line
+        type(w, "G?end{doc\rO\\undefinedgatecommand\u{1b}")
+        command(w, "s")
+        try await until("the second build starts", 30) { model.build == .running }
+        try await until("the second build ends", 180) { model.build != .running }
+        try await until("its problem is listed", 20) { model.problems.contains { $0.kind == "error" && $0.line != nil } }
+        guard model.build == .failed, model.tab == .problems else { throw Failure(description: "a failed build did not show its problems") }
+        let bad = model.problems.first { $0.kind == "error" && $0.line != nil }!
+        pass("a failed build opens its problems: \(bad.file ?? "?"):\(bad.line!) \(bad.text)")
+        if let shots { try await snapshot(w, to: shots + "/problems.png") }
+
+        // both edits out again: the text as it was, built, through the other client's eyes
+        press("uu")
+        try await until("u takes both edits out") { try await text(w) == original }
+        command(w, "s")
+        try await until("the third build starts", 30) { model.build == .running }
+        try await until("the third build ends", 180) { model.build != .running }
+        guard model.build == .ok, model.tab == .pdf else { throw Failure(description: "the last build did not go back to the PDF: \(model.message)") }
+        try await until("the PDF is as it was", 20) { try await !pages().contains(word) }
+        guard try await serverText(document, main) == original else { throw Failure(description: "the server's text is not as it was") }
+        pass("both edits undone, saved and built; the text is as it was")
+
+        // someone else's edit, through another connection
+        guard let login = Login.find()?.login else { throw Failure(description: "no login") }
+        let other = Server(API(login)), id = model.page.doc!.id
+        _ = try await other.open(id)
+        let edited = original + "% from another client\n"
+        _ = try await other.save(id, files: [main: edited], deleted: [], message: nil, autosave: false)
+        try await until("another client's edit arrives", 15) { try await text(w) == edited }
+        _ = try await other.save(id, files: [main: original], deleted: [], message: nil, autosave: false)
+        try await until("and goes", 15) { try await text(w) == original }
+        pass("edits made by another client arrive on their own")
+    }
+
+    /// How smoothly a document's PDF scrolls while its pages are drawn: end to end and back at
+    /// 40 px a frame, right after it loads. Changes nothing.
+    private static func scroll(_ w: DocumentWindow, _ document: String) async throws {
+        w.window?.setContentSize(NSSize(width: 1600, height: 900))
+        w.window?.center()
+        w.split.autosaveName = nil // the user's own divider stays where it was
+        w.split.setPosition(1600 - 1140, ofDividerAt: 0)
+        w.openDocument(document)
+        try await until("the PDF loads", 60) { w.model.pdf.pages > 0 }
+        let found = try await w.preview.pane.webView.callAsyncJavaScript("""
+            const el = document.querySelector(".pdf-scroll"), frame = () => new Promise(requestAnimationFrame);
+            let last = await frame(), at = [];
+            const step = 1000 / 60, gaps = [];
+            for (const dir of [1, -1]) {
+              for (let y = -1; y !== el.scrollTop; ) {
+                y = el.scrollTop; el.scrollTop += 40 * dir;
+                const now = await frame(); gaps.push(now - last);
+                if (now - last > 1.5 * step) at.push(Math.round(now - last));
+                last = now;
+              }
+            }
+            return `${gaps.length} frames, ${at.length} late, longest ${Math.round(Math.max(...gaps))} ms, ${el.clientWidth} px wide at ${devicePixelRatio}x: ${at.join(" ")}`;
+            """, arguments: [:], in: nil, contentWorld: .page)
+        pass("\(w.model.pdf.pages) pages: \(found ?? "nothing")")
+    }
+
     private nonisolated static func pass(_ what: String) { print("ok   \(what)") }
 
     private static func text(_ w: DocumentWindow) async throws -> String {
@@ -145,7 +295,7 @@ import WebKit
     }
 
     private nonisolated static func serverText(_ document: String, _ path: String) async throws -> String {
-        guard let login = Login.find() else { throw Failure(description: "no login") }
+        guard let login = Login.find()?.login else { throw Failure(description: "no login") }
         let (_, entries) = try await API(login).archive(document)
         return entries.first { $0.path == path }.map { String(decoding: $0.data, as: UTF8.self) } ?? ""
     }
@@ -204,6 +354,12 @@ import WebKit
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
         page.draw(in: web.convert(web.bounds, to: frame))
+        if let over = w.overlayView, w.model.overlay != nil, let top = over.bitmapImageRepForCachingDisplay(in: over.bounds) {
+            over.cacheDisplay(in: over.bounds, to: top)
+            NSColor.windowBackgroundColor.setFill() // the blur behind it is the window server's
+            over.convert(over.bounds, to: frame).insetBy(dx: 12, dy: 12).fill()
+            top.draw(in: over.convert(over.bounds, to: frame), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
         NSGraphicsContext.restoreGraphicsState()
         try rep.representation(using: .png, properties: [:])?.write(to: URL(filePath: path))
         print("     screenshot \(path)")
