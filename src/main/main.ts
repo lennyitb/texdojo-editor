@@ -7,7 +7,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, normalize, sep } from "node:path";
 import { gunzipSync } from "node:zlib";
-import type { AcceptMode, BuildOutputs, ClassCall, NewBoard, Connection, OpenedDocument, Prefs, PrintPage, RunEvent, SaveOptions, SnippetBuild, StartRun, StreamEvent } from "../shared/types.js";
+import type { AcceptMode, BuildOutputs, ClassCall, NewBoard, Connection, OpenedDocument, Prefs, PreviewMenu, PreviewMenuItem, PrintPage, RunEvent, SaveOptions, SnippetBuild, StartRun, StreamEvent } from "../shared/types.js";
 import { Api } from "./api.js";
 import { byId, COMMANDS } from "../shared/commands.js";
 import { writeZip } from "./zip.js";
@@ -632,10 +632,49 @@ function setupIpc() {
   handle("exportDoc", (id: string, what: "pdf" | "zip" | "folder", overrides?: Record<string, string>) => exportDoc(id, what, overrides));
   handle("exportSnippet", (id: string, page: number, name: string, board?: string) => exportSnippet(id, page, name, board));
   handle("copyImage", (png: Uint8Array) => clipboard.write([new ClipboardItem({ "image/png": new Blob([Buffer.from(png)], { type: "image/png" }) })]));
+  handle("previewMenu", (m: PreviewMenu) => previewMenu(m));
   handle("appendToDocument", (id: string, path: string, text: string) => appendToDocument(id, path, text));
   ipcMain.on("dragOut", (e, id: string, paths: string[], texts: Record<string, string>) => dragOut(e, id, paths, texts));
   ipcMain.on("clipboardRead", (e) => (e.returnValue = clipboard.readText()));
   ipcMain.on("clipboardWrite", (_e, t: string) => clipboard.writeText(t));
+}
+
+// ------------------------------------------------------------------ PDF preview menu
+
+/**
+ * The preview's right-click menu, as in native apps: Look Up first, then copying, the jump to
+ * the source and Claude. Look Up and Speech act on the page's selection here; the other items
+ * go back to the page by id.
+ */
+function previewMenu(m: PreviewMenu): Promise<PreviewMenuItem | null> {
+  const wc = caller.getStore();
+  const win = wc ? BrowserWindow.fromWebContents(wc) : null;
+  if (!wc || !win) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let done = false;
+    const pick = (id: PreviewMenuItem | null) => {
+      if (done) return;
+      done = true;
+      resolve(id);
+    };
+    const item = (label: string, id: PreviewMenuItem, enabled = true): MenuItemConstructorOptions => ({ label, enabled, click: () => pick(id) });
+    const has = !!m.selection;
+    const tpl: MenuItemConstructorOptions[] = [];
+    if (has && process.platform === "darwin") {
+      tpl.push({ label: `Look Up “${m.selection}”`, click: () => (pick(null), wc.showDefinitionForSelection()) }, { type: "separator" });
+    }
+    tpl.push(item("Copy", "copy", has), item("Copy as LaTeX Source", "copy-source", has), { type: "separator" }, item(has ? "Show in Editor" : "Show Source Here", "show"));
+    if (has) {
+      tpl.push({ type: "separator" });
+      if (m.canAsk) tpl.push(item("Ask Claude About This", "ask"));
+      tpl.push(item("Search with Google", "search"));
+      if (process.platform === "darwin") {
+        tpl.push({ type: "separator" }, { label: "Speech", submenu: [{ role: "startSpeaking" }, { role: "stopSpeaking" }] });
+      }
+    }
+    // a click runs after the menu closes; give it a moment before calling it dismissed
+    Menu.buildFromTemplate(tpl).popup({ window: win, callback: () => setTimeout(() => pick(null), 150) });
+  });
 }
 
 // ------------------------------------------------------------------ window

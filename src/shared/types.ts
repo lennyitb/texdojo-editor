@@ -406,6 +406,8 @@ export interface Bridge {
   exportSnippet(id: string, page: number, name: string, board?: string): Promise<string | null>;
   /** Puts a PNG on the clipboard. */
   copyImage(png: Uint8Array): Promise<void>;
+  /** Shows the PDF preview's context menu; resolves with the chosen item's id, or null. */
+  previewMenu(m: PreviewMenu): Promise<PreviewMenuItem | null>;
   /** Appends text to a file of another document (made if missing), as one commit. */
   appendToDocument(id: string, path: string, text: string): Promise<{ commit: string }>;
   /** Snippet boards of a document (`.snippets/*.tex`). */
@@ -546,3 +548,14 @@ export interface FolderScan {
   bytes: number;
   engine: "lualatex" | "xelatex" | "pdflatex" | null;
 }
+
+/** What the PDF preview's context menu is shown for. */
+export interface PreviewMenu {
+  /** The selection, shortened for the Look Up item; "" when nothing is selected. */
+  selection: string;
+  /** Claude can be asked here (the server runs it and a document is open). */
+  canAsk: boolean;
+}
+
+/** Items of the preview's menu that the page acts on (Look Up and Speech are done natively). */
+export type PreviewMenuItem = "copy" | "copy-source" | "show" | "ask" | "search";

@@ -7,7 +7,7 @@ import { SourceEditor } from "./editor.js";
 import { conflictAt, firstConflict, MARK_OURS, MARK_SEP, MARK_THEIRS, merge3, pickSide } from "../shared/merge.js";
 import type { VimEngine } from "../vim/engine.js";
 import { parseLog, relPath, type Diagnostic } from "./log.js";
-import { PdfPane, renderForPrint, type SnippetAction } from "./pdf.js";
+import { PdfPane, renderForPrint, type PdfContextMenu, type SnippetAction, type SourceSelection } from "./pdf.js";
 import { newSnippet, parseSnippets, snippetAtLine, snippetBody } from "../shared/snippets.js";
 import { boardName, boardPath, deleteSnippet, duplicateSnippet, findSnippet, freeTitle, isBoardPath, keepOnly } from "../shared/boards.js";
 import { pdfFileName } from "../shared/names.js";
@@ -203,6 +203,9 @@ async function boot() {
         if (t.approximate) message("Approximate: no word spacing to read here", "info");
       });
     },
+    onSelectSource: (t) => showSelectionInEditor(t),
+    onContextMenu: (m) => void previewMenu(m),
+    clipboardWrite: (t) => td.clipboardWrite(t),
     onLatchScroll: (file, line) => {
       const f = S.current;
       if (!f || f.path !== file) return;
@@ -1834,7 +1837,11 @@ function schedulePull() {
 
 /** What each command in the table (src/shared/commands.ts) does, by id. */
 const RUN: Record<string, (args: string, from: { visual?: boolean; bang?: boolean }) => void> = {
-  "focus-editor": () => setFocus("source"),
+  // from the PDF with text selected, ␣e takes the selection along, in visual mode
+  "focus-editor": () => {
+    if (S.focus === "pdf" && pdf.hasSelection()) void pdf.sendSelection();
+    else setFocus("source");
+  },
   "focus-pdf": () => setFocus("pdf"),
   "follow-claude": () => toggleFollowClaude(),
   "claude-page": () => goToClaudePage(),
@@ -3336,6 +3343,68 @@ async function sessionAction(s: Session, what: "merge" | "end" | "discard") {
 }
 
 // ------------------------------------------------------------------ focus, theme, rendering
+
+// ------------------------------------------------------------------ text selected in the PDF
+
+/** A selection from the PDF, in the editor: its file open, the range in visual mode. */
+function showSelectionInEditor(t: SourceSelection) {
+  void openFile(t.file).then(() => {
+    const f = S.current;
+    if (!f || f.path !== t.file) return;
+    f.editor.selectVisual({ line: t.from.line - 1, ch: t.from.col }, { line: t.to.line - 1, ch: t.to.col }, t.mode);
+    setFocus("source");
+    if (t.note) message(t.note, "info");
+  });
+}
+
+/** The source text of a range picked from the PDF. */
+function sourceText(t: SourceSelection): string | null {
+  const src = S.files.get(t.file)?.editor.text ?? S.texts[t.file];
+  if (src == null) return null;
+  const lines = src.split("\n").slice(t.from.line - 1, t.to.line);
+  if (!lines.length) return null;
+  if (t.mode === "visual-line") return lines.join("\n");
+  if (lines.length === 1) return lines[0].slice(t.from.col, t.to.col + 1);
+  lines[0] = lines[0].slice(t.from.col);
+  lines[lines.length - 1] = lines[lines.length - 1].slice(0, t.to.col + 1);
+  return lines.join("\n");
+}
+
+/** Right-click in the PDF: Look Up, Copy, Copy as LaTeX Source, Show in Editor, Ask Claude, Search. */
+async function previewMenu(m: PdfContextMenu) {
+  const flat = m.text.replace(/\s+/g, " ").trim();
+  const selection = flat.length > 28 ? flat.slice(0, 26).trimEnd() + "…" : flat;
+  const id = await td.previewMenu({ selection, canAsk: !!S.doc && !chatBox.disabled });
+  if (id === "copy") pdf.copySelection();
+  else if (id === "show") {
+    if (flat) void pdf.sendSelection();
+    else pdf.reverseAt(m.at);
+  } else if (id === "copy-source") {
+    const t = await pdf.selectionToSource();
+    const text = t && sourceText(t);
+    if (!t || !text) return message("Couldn't place the selection in the source", "error");
+    td.clipboardWrite(text);
+    message(t.approximate ? `Copied the LaTeX source (approximate): ${t.file}:${t.from.line}` : `Copied the LaTeX source from ${t.file}:${t.from.line}`);
+  } else if (id === "search") window.open(`https://www.google.com/search?q=${encodeURIComponent(flat)}`, "_blank");
+  else if (id === "ask") void askClaudeAbout(m.text);
+}
+
+/** Ask Claude About This: the selection quoted in the chat box, with where it is, ready to type. */
+async function askClaudeAbout(text: string) {
+  const t = await pdf.selectionToSource();
+  if (!(S.agentOpen && S.sideTab === "claude")) toggleSidebar("claude", true);
+  if (chatBox.disabled) return message("Claude isn't available on this server", "error");
+  const quote = text
+    .split("\n")
+    .map((l) => (l.trim() ? `> ${l}` : ">"))
+    .join("\n");
+  const where = t ? `\n(${t.file}, line${t.to.line > t.from.line ? `s ${t.from.line}–${t.to.line}` : ` ${t.from.line}`})` : "";
+  const body = `${quote}${where}\n\n`;
+  const lines = body.split("\n");
+  chatBox.editor.setText(body, { line: lines.length - 1, ch: 0 });
+  setFocus("agent");
+  if (chatBox.vim.mode !== "insert") chatBox.vim.feed("A");
+}
 
 function setFocus(p: typeof S.focus, move = true) {
   if (p !== "source") void flushAutosave();
