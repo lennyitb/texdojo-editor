@@ -9,7 +9,8 @@ import { basename, dirname, join, normalize, sep } from "node:path";
 import { gunzipSync } from "node:zlib";
 import type { AcceptMode, BuildOutputs, ClassCall, NewBoard, Connection, OpenedDocument, Prefs, PreviewMenu, PreviewMenuItem, PrintPage, RunEvent, SaveOptions, SnippetBuild, StartRun, StreamEvent } from "../shared/types.js";
 import { Api } from "./api.js";
-import { byId, COMMANDS } from "../shared/commands.js";
+import { byId } from "../shared/commands.js";
+import { LAYOUT, type MenuEntry } from "../shared/layout.js";
 import { writeZip } from "./zip.js";
 import { scanFolder, type FolderScan } from "./folder.js";
 import type { TarEntry } from "./tar.js";
@@ -681,57 +682,27 @@ function previewMenu(m: PreviewMenu): Promise<PreviewMenuItem | null> {
 
 function menu() {
   const send = (cmd: string) => () => current()?.webContents.send("command", cmd);
-  // the File, View and Go items come from the command table, in its order
-  const fromTable = (m: "File" | "View" | "Go"): MenuItemConstructorOptions[] =>
-    COMMANDS.filter((c) => c.menu === m).flatMap((c, i): MenuItemConstructorOptions[] => [
-      ...(c.sep && i > 0 ? [{ type: "separator" as const }] : []),
-      { label: c.title ?? c.label, accelerator: c.accel, click: send(c.id) },
-    ]);
-  const tpl: MenuItemConstructorOptions[] = [
-    {
-      label: app.name,
-      submenu: [
-        { role: "about" },
-        updateMenuItem(),
-        { type: "separator" },
-        { label: "Settings…", accelerator: byId.get("settings")!.accel, click: send("settings") },
-        { type: "separator" },
-        { role: "services" },
-        { type: "separator" },
-        { role: "hide" },
-        { role: "hideOthers" },
-        { role: "unhide" },
-        { type: "separator" },
-        { role: "quit" },
-      ],
-    },
-    {
-      label: "File",
-      submenu: [
-        { label: "New Window", accelerator: "CmdOrCtrl+Shift+N", click: () => void createWindow() },
-        { type: "separator" },
-        ...fromTable("File"),
-        { type: "separator" },
-        { role: "close", label: "Close Window", accelerator: "CmdOrCtrl+Shift+W" },
-      ],
-    },
-    {
-      label: "Edit",
-      submenu: [{ role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }],
-    },
-    {
-      label: "View",
-      submenu: [
-        ...fromTable("View"),
-        { type: "separator" },
-        { role: "reload", accelerator: "CmdOrCtrl+Alt+R" },
-        { role: "toggleDevTools" },
-        { role: "togglefullscreen" },
-      ],
-    },
-    { label: "Go", submenu: fromTable("Go") },
-    { role: "windowMenu" },
-  ];
+  // every menu comes from LAYOUT.menus (src/shared/layout.ts), shared with the native app
+  const item = (e: MenuEntry): MenuItemConstructorOptions => {
+    if (e === "-") return { type: "separator" };
+    if (typeof e === "string") {
+      const c = byId.get(e)!;
+      return { label: c.title ?? c.label, accelerator: c.accel, click: send(c.id) };
+    }
+    if ("role" in e) return { role: e.role };
+    switch (e.special) {
+      case "new-window": return { label: "New Window", accelerator: "CmdOrCtrl+Shift+N", click: () => void createWindow() };
+      case "close-window": return { role: "close", label: "Close Window", accelerator: "CmdOrCtrl+Shift+W" };
+      case "update": return updateMenuItem();
+      case "reload": return { role: "reload", accelerator: "CmdOrCtrl+Alt+R" };
+      case "devtools": return { role: "toggleDevTools" };
+    }
+  };
+  const tpl: MenuItemConstructorOptions[] = LAYOUT.menus.map((m) =>
+    m.title === "Window" && m.items.length === 1 && typeof m.items[0] === "object" && "role" in m.items[0]
+      ? { role: m.items[0].role }
+      : { label: m.title === "App" ? app.name : m.title, submenu: m.items.map(item) },
+  );
   Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
 }
 
