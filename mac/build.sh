@@ -3,6 +3,7 @@
 #   mac/build.sh            Debug build, at mac/build/TeX dojo native.app
 #   mac/build.sh release    Release build
 #   mac/build.sh test       the Swift unit tests
+# VERSION, BUILD and SPARKLE_PUBLIC_KEY in the environment go into the app (the release sets them).
 #   mac/build.sh run        Debug build, then open it
 set -eu
 cd "$(dirname "$0")"
@@ -18,7 +19,8 @@ xcodegen generate --quiet
 action=build
 [ "$what" = test ] && action=test
 xcodebuild -project TeXDojo.xcodeproj -scheme TeXDojo -configuration "$config" \
-  -destination "platform=macOS,arch=arm64" -derivedDataPath build/derived -quiet "$action"
+  -destination "platform=macOS,arch=arm64" -derivedDataPath build/derived -quiet \
+  MARKETING_VERSION="${VERSION:-0.1.0}" CURRENT_PROJECT_VERSION="${BUILD:-1}" SPARKLE_PUBLIC_KEY="${SPARKLE_PUBLIC_KEY:-}" "$action"
 [ "$what" = test ] && exit 0
 ditto "build/derived/Build/Products/$config/TeX dojo native.app" "$app"
 echo "Built mac/$app ($config)"
