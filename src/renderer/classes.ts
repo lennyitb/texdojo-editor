@@ -68,6 +68,8 @@ export function problemSummary(r: SpecimenResult | undefined): string {
   if (r.errors.length) p.push(`${r.errors.length} error${r.errors.length > 1 ? "s" : ""}`);
   if (r.warnings.length) p.push(`${r.warnings.length} warning${r.warnings.length > 1 ? "s" : ""}`);
   if (r.boxes.length) p.push(`${r.boxes.length} bad box${r.boxes.length > 1 ? "es" : ""}`);
+  const sk = r.skipped?.length ?? 0;
+  if (sk) p.push(`${sk} part${sk > 1 ? "s" : ""} skipped`);
   return p.length ? p.join(" · ") : `${r.pages} page${r.pages === 1 ? "" : "s"}, clean`;
 }
 
@@ -97,6 +99,8 @@ export class Workshop {
   readonly bar: HTMLElement;
   readonly api: ClassClient;
   private loadedFor = "";
+  /** built_at of the newest result already followed. */
+  private seen = "";
 
   constructor(private host: WorkshopHost) {
     this.api = classApi(host.td);
@@ -118,6 +122,7 @@ export class Workshop {
       return;
     }
     if (this.loadedFor !== n) {
+      this.seen = "";
       this.specimen = "";
       this.variant = "base";
     }
@@ -127,12 +132,23 @@ export class Workshop {
       this.shelf = shelf;
       this.results = results;
       this.loadedFor = n;
+      // No picker: the preview follows the newest build, whoever ran it (you or Claude).
+      const newest = this.newest();
+      if (newest && newest.built_at > this.seen) {
+        this.seen = newest.built_at;
+        if (!this.building) this.specimen = newest.specimen;
+      }
       if (!this.specimen) this.specimen = info.specimens[0] ?? shelf[0]?.name ?? "two-column-paper";
       if (!info.variants.some((v) => v.name === this.variant)) this.variant = "base";
     } catch (e) {
       this.host.message(`Could not load the class: ${(e as Error).message}`, "error");
     }
     this.render();
+  }
+
+  /** The most recently built specimen in the current variant. */
+  newest(): SpecimenResult | undefined {
+    return this.results.filter((r) => r.variant === this.variant).sort((a, b) => b.built_at.localeCompare(a.built_at))[0];
   }
 
   result(specimen = this.specimen, variant = this.variant): SpecimenResult | undefined {
@@ -163,6 +179,7 @@ export class Workshop {
       for (const r of rs) {
         this.results = this.results.filter((x) => !(x.specimen === r.specimen && x.variant === r.variant));
         this.results.push(r);
+        if (r.built_at > this.seen) this.seen = r.built_at;
       }
       const bad = rs.filter((r) => !r.ok).length;
       const secs = rs.reduce((a, r) => a + r.seconds, 0);
@@ -187,7 +204,7 @@ export class Workshop {
   /** The first problem in the class (or the specimen), opened at its line. */
   jumpToProblem() {
     const r = this.result();
-    const p = [...(r?.errors ?? []), ...(r?.warnings ?? []), ...(r?.boxes ?? [])].find((x) => x.at && /:\d+$/.test(x.at));
+    const p = [...(r?.errors ?? []), ...(r?.skipped ?? []), ...(r?.warnings ?? []), ...(r?.boxes ?? [])].find((x) => x.at && /:\d+$/.test(x.at));
     if (!p) return this.host.message(r ? "No problem with a line in this class" : "Not built yet");
     const [, file, line] = p.at!.match(/^(.*):(\d+)$/)!;
     const n = this.name ?? "";
@@ -205,14 +222,10 @@ export class Workshop {
     this.bar.hidden = !on;
     document.body.classList.toggle("class-doc", on);
     if (!on || !info) return void this.bar.replaceChildren();
-    const specSel = h("select", { title: "Specimen (:Specimen name)", onchange: (e: Event) => this.pick((e.target as HTMLSelectElement).value) }) as HTMLSelectElement;
-    const names = [...new Set([...info.specimens, ...this.shelf.map((s) => s.name)])];
-    if (this.specimen && !names.includes(this.specimen)) names.unshift(this.specimen);
-    for (const s of names) {
-      const sh = this.shelf.find((x) => x.name === s);
-      specSel.append(h("option", { value: s, text: sh ? sh.title : s, title: sh?.description ?? "" }));
-    }
-    specSel.value = this.specimen;
+    // Which specimen shows is up to whoever builds (you with :Specimen, or Claude), so
+    // it is a label, not a picker.
+    const sh = this.shelf.find((x) => x.name === this.specimen);
+    const specName = h("span", { class: "spec-name", title: sh ? `${sh.description}${sh.source === "class" ? " (written for this class)" : ""}\n:Specimen name shows another` : ":Specimen name shows another", text: sh?.title ?? this.specimen });
     const varSel = h("select", { title: "Variant (:Variant name)", onchange: (e: Event) => this.pick(undefined, (e.target as HTMLSelectElement).value) }) as HTMLSelectElement;
     for (const v of info.variants) varSel.append(h("option", { value: v.name, text: v.kind === "options" ? `${v.name} (options)` : v.kind === "patch" ? `${v.name} (patch)` : "base" }));
     varSel.value = this.variant;
@@ -229,7 +242,7 @@ export class Workshop {
       : h("button", { class: "chip gh-chip none", title: "Make a private GitHub repo for this class (:GitHub)", onclick: () => void this.github("") }, "GitHub…");
     const kids: (HTMLElement | null)[] = [
       h("span", { class: "spec-label", text: "SPECIMEN" }),
-      specSel,
+      specName,
       varSel,
       h("button", { class: "btn small", title: "Build this specimen (:Specimens builds them all)", onclick: () => void this.build() }, this.building ? "Building…" : "Build"),
       badge,
