@@ -16,6 +16,7 @@ import type { TarEntry } from "./tar.js";
 import { scan, Volumes } from "./volumes.js";
 import { Updates } from "./updates.js";
 import { DocWatch } from "./watch.js";
+import { applyCorners } from "./corners.js";
 
 let api: Api | null = null;
 let connection: Connection = { url: "", connected: false };
@@ -715,6 +716,7 @@ async function createWindow() {
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#0e0f12" : "#e9e8e3",
     webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true },
   });
+  applyCorners(win);
   // Pinch zooms the PDF preview (see pdf.ts), never the whole window.
   win.webContents.setVisualZoomLevelLimits(1, 1);
   // The renderer blocks unload while files are unsaved; ask instead of silently refusing.

@@ -114,6 +114,8 @@ jobs:
           echo "APP=$app" >> "$GITHUB_ENV"
           codesign -dv --verbose=2 "$app" 2>&1 | grep -E 'Authority|TeamIdentifier|Signature|flags' || true
           codesign --verify --deep --strict --verbose=2 "$app"
+          # the window corners addon (native/corners.mm) must ship outside the asar
+          test -f "$app/Contents/Resources/app.asar.unpacked/dist/native/corners.node"
 
       - name: Check the update files
         run: |

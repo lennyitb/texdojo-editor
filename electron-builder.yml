@@ -15,6 +15,9 @@ files:
 # symlinks), with a round trip to Apple's timestamp server each: about 2 minutes of every
 # release. With English only, signing takes seconds.
 electronLanguages: [en]
+# The window corners addon (native/corners.mm) is loaded with dlopen, which needs a real file.
+asarUnpack:
+  - dist/native/**
 mac:
   # The .dmg is for installing by hand; the .zip is what auto updates download.
   target:
