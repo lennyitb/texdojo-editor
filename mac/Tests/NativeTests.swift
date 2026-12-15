@@ -171,3 +171,12 @@ struct LoginTests {
         #expect(Leader(prefix: "x", pane: "source").entries(table).isEmpty)
     }
 }
+
+struct UpdateTests {
+    @Test func testBuildsStayOnTheTestChannel() {
+        #expect(Updates.channels(version: "0.3.0", chosen: nil) == [])
+        #expect(Updates.channels(version: "0.3.0-beta.1", chosen: nil) == ["test"])
+        #expect(Updates.channels(version: "0.3.0", chosen: "test") == ["test"])
+        #expect(Updates.channels(version: "0.3.0-beta.1", chosen: "stable") == [])
+    }
+}
