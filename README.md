@@ -20,3 +20,4 @@ It signs in with the CLI's login (`texdojo login`), or asks for a server and tok
 
 - [Using the editor](docs/usage.md): every key and command, autosave, Claude chats, comments
 - [Development](docs/development.md): releases, signing, tests
+- [The native macOS app](docs/native.md): building it, how it fits together, what it does so far

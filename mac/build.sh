@@ -9,6 +9,9 @@ cd "$(dirname "$0")"
 command -v xcodegen >/dev/null || { echo "xcodegen is missing: brew install xcodegen" >&2; exit 1; }
 what="${1:-debug}"
 config=Debug
+app="build/TeX dojo native.app"
+# a failed build must not leave the last one to be run by mistake
+[ "$what" = test ] || rm -rf "$app"
 [ "$what" = release ] && config=Release
 (cd .. && node scripts/build-mac.mjs)
 xcodegen generate --quiet
@@ -17,8 +20,6 @@ action=build
 xcodebuild -project TeXDojo.xcodeproj -scheme TeXDojo -configuration "$config" \
   -destination "platform=macOS,arch=arm64" -derivedDataPath build/derived -quiet "$action"
 [ "$what" = test ] && exit 0
-app="build/TeX dojo native.app"
-rm -rf "$app"
 ditto "build/derived/Build/Products/$config/TeX dojo native.app" "$app"
 echo "Built mac/$app ($config)"
 [ "$what" = run ] && open "$app"

@@ -90,4 +90,8 @@ import AppKit
         }
         return .terminateLater
     }
+
+    #if DEBUG
+    func applicationWillTerminate(_ note: Notification) { Gate.willTerminate() }
+    #endif
 }

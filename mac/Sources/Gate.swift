@@ -1,11 +1,13 @@
 // The stage 1 gate, in debug builds only: drives the real window with real key events.
 //   mac/gate.sh <document>
 // It opens the document, types a marker line with vim, saves with :w, checks the keys that
-// belong to the menus, then undoes the marker and saves again, so the text ends as it was.
+// belong to the menus, then undoes everything and quits with ⌘Q, which must save the undo, so
+// the text ends as it was.  mac/gate.sh --look <document> only opens it and switches tabs.
 
 #if DEBUG
 import AppKit
 import Carbon
+import Synchronization
 import WebKit
 
 @MainActor enum Gate {
@@ -14,16 +16,46 @@ import WebKit
         guard let document = env["TEXDOJO_GATE"], !document.isEmpty else { return false }
         let window = app.openWindow()
         Task {
-            var ok = false
+            let shots = env["TEXDOJO_GATE_OUT"].flatMap { $0.isEmpty ? nil : $0 }
             do {
-                try await run(window, app, document, shots: env["TEXDOJO_GATE_OUT"])
-                ok = true
-            } catch { print("FAIL \(error)") }
-            print(ok ? "GATE PASSED" : "GATE FAILED")
-            fflush(stdout)
-            exit(ok ? 0 : 1)
+                if env["TEXDOJO_GATE_LOOK"] == "1" {
+                    try await look(window, document, shots: shots)
+                    finish(true)
+                } else {
+                    try await run(window, app, document, shots: shots) // ends in willTerminate
+                }
+            } catch {
+                print("FAIL \(error)")
+                finish(false)
+            }
         }
         return true
+    }
+
+    private static func finish(_ ok: Bool) -> Never {
+        print(ok ? "GATE PASSED" : "GATE FAILED")
+        fflush(stdout)
+        exit(ok ? 0 : 1)
+    }
+
+    /// Set once ⌘Q is pressed: the document, its file and the text the server must have now.
+    private static var expected: (document: String, path: String, text: String)?
+
+    /// The app is about to go: whatever ⌘Q saved is on the server by now.
+    static func willTerminate() {
+        guard let expected else { return }
+        let done = DispatchSemaphore(value: 0)
+        let problem = Mutex<String?>("the server did not answer")
+        Task.detached {
+            let found: String?
+            do { found = try await serverText(expected.document, expected.path) == expected.text ? nil : "⌘Q quit without saving" } catch { found = error.localizedDescription }
+            problem.withLock { $0 = found }
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + 20)
+        let result = problem.withLock { $0 }
+        if let result { print("FAIL \(result)") } else { pass("⌘Q saved the last edits, then quit; the text is as it was") }
+        finish(result == nil)
     }
 
     struct Failure: Error, CustomStringConvertible { var description: String }
@@ -62,30 +94,60 @@ import WebKit
         try await until(":w saves", 30) { model.page.commit != start && !model.page.tabs.contains(where: \.dirty) && !model.page.saving }
         let saved = model.page.commit
         pass(":w saved \(saved)")
-        try await serverHas(document, model.page.current!, containing: marker, true)
+        guard try await serverText(document, model.page.current!).contains(marker) else { throw Failure(description: "the server lacks the marker") }
         pass("a fresh download from the server has the marker")
         if let shots { try await snapshot(w, to: shots + "/saved.png") }
 
-        type(w, "u")
-        try await until("u takes the marker out") { try await text(w) == original }
+        type(w, "jx") // from the empty line to the marker, and a character off it
         command(w, "s")
         try await until("⌘S saves", 30) { model.page.commit != saved && !model.page.tabs.contains(where: \.dirty) && !model.page.saving }
-        try await serverHas(document, model.page.current!, containing: marker, false)
-        pass("undone and saved with ⌘S as \(model.page.commit); the text is as it was")
+        pass("⌘S saved \(model.page.commit)")
+
+        type(w, "uu")
+        try await until("u takes both edits out") { try await text(w) == original && model.page.tabs.contains(where: \.dirty) }
+        expected = (document, model.page.current!, original)
+        command(w, "q")
+        try await Task.sleep(for: .seconds(40))
+        throw Failure(description: "⌘Q did not quit: \(model.message)")
     }
 
-    private static func pass(_ what: String) { print("ok   \(what)") }
+    /// Opens a document and its other files, and changes nothing.
+    private static func look(_ w: DocumentWindow, _ document: String, shots: String?) async throws {
+        let model = w.model
+        w.showDocuments()
+        try await Task.sleep(for: .seconds(2))
+        guard let sheet = w.window?.attachedSheet, !model.page.tabs.contains(where: \.dirty) else { throw Failure(description: "no documents sheet") }
+        w.window?.endSheet(sheet)
+        w.openDocument(document)
+        try await until("the document opens", 30) { model.page.doc != nil && model.page.current != nil }
+        let first = model.page.current!
+        pass("opened \(model.page.doc!.slug): \(model.page.files.count) text files")
+        if let other = model.page.files.first(where: { $0 != first }) {
+            w.bridge.emit("open-file", ["path": other])
+            try await until("a second tab") { model.page.tabs.count == 2 && model.page.current == other }
+            try await until("the app is in front") { NSApp.isActive && w.window?.isKeyWindow == true }
+            w.focusEditor()
+            type(w, "gt")
+            try await until("gt changes tabs") { model.page.current == first }
+            pass("two tabs, \(first) and \(other); gt switches")
+            if let shots { try await snapshot(w, to: shots + "/tabs.png") }
+            command(w, "w")
+            try await until("⌘W closes a tab") { model.page.tabs.map(\.path) == [other] }
+            pass("⌘W closes the tab, not the window")
+        }
+    }
+
+    private nonisolated static func pass(_ what: String) { print("ok   \(what)") }
 
     private static func text(_ w: DocumentWindow) async throws -> String {
         let lines = try await w.bridge.webView.callAsyncJavaScript("return texdojo._text()", arguments: [:], in: nil, contentWorld: .page)
         return lines as? String ?? ""
     }
 
-    private static func serverHas(_ document: String, _ path: String, containing marker: String, _ expected: Bool) async throws {
+    private nonisolated static func serverText(_ document: String, _ path: String) async throws -> String {
         guard let login = Login.find() else { throw Failure(description: "no login") }
         let (_, entries) = try await API(login).archive(document)
-        let text = entries.first { $0.path == path }.map { String(decoding: $0.data, as: UTF8.self) } ?? ""
-        guard text.contains(marker) == expected else { throw Failure(description: "the server's \(path) \(expected ? "lacks" : "still has") the marker") }
+        return entries.first { $0.path == path }.map { String(decoding: $0.data, as: UTF8.self) } ?? ""
     }
 
     private static func until(_ what: String, _ seconds: Double = 5, _ done: () async throws -> Bool) async throws {
