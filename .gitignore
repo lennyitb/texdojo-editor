@@ -3,3 +3,7 @@ dist/
 out/
 *.log
 .DS_Store
+mac/Web/
+mac/build/
+mac/TeXDojo.xcodeproj/
+mac/Info.plist

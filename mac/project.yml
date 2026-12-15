@@ -1,0 +1,64 @@
+# XcodeGen spec for the native macOS app; the .xcodeproj is generated (mac/build.sh) and not kept in git.
+name: TeXDojo
+options:
+  bundleIdPrefix: zone.lenny
+  deploymentTarget: { macOS: "26.0" }
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ARCHS: arm64
+    # Local builds are ad-hoc signed. Developer ID signing comes with the release workflow (stage 2).
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  TeXDojo:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources
+      # made by scripts/build-mac.mjs
+      - path: Web
+        type: folder
+        buildPhase: resources
+      - path: ../docs/layout.json
+        buildPhase: resources
+      - path: ../build/icon.icns
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_NAME: TeX dojo native
+        PRODUCT_MODULE_NAME: TeXDojo
+        PRODUCT_BUNDLE_IDENTIFIER: zone.lenny.texdojo.native
+        ENABLE_HARDENED_RUNTIME: YES
+    info:
+      path: Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleIconFile: icon
+        LSApplicationCategoryType: public.app-category.productivity
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSHumanReadableCopyright: Copyright © 2026 Lenny Phelan
+        NSPrincipalClass: NSApplication
+        # a local server on plain http; everything else stays https
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
+  TeXDojoTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests]
+    dependencies: [{ target: TeXDojo }]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        # the app's file name has spaces and differs from its target's
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/TeX dojo native.app/Contents/MacOS/TeX dojo native
+        BUNDLE_LOADER: $(TEST_HOST)
+schemes:
+  TeXDojo:
+    build: { targets: { TeXDojo: all } }
+    run: { config: Debug }
+    test: { config: Debug, targets: [TeXDojoTests] }
