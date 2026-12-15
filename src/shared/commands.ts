@@ -1,8 +1,8 @@
 // Every app command in one table: its long label (searched with > in the palette), its ex
-// names (:Export zip), its key after ␣ (the leader), its ⌘ key and where it sits in the
-// menu. The renderer installs the vim actions and the : commands from it, the main process
-// builds the menu from it, and the key table in docs/usage.md is generated from it
-// (`npm run keys`), so none of them drift. Handlers live in the renderer, by id.
+// names (:Export zip), its key after ␣ (the leader) and its ⌘ key. The renderer installs the
+// vim actions and the : commands from it, the key table in docs/usage.md is generated from it
+// (`npm run keys`), and layout.ts places commands in the menus and bars, so none of them
+// drift. Handlers live in the renderer, by id.
 
 /** Where a ␣ key works: the source editor, the PDF, the sidebar and chat box, or an empty document. */
 export type Pane = "source" | "pdf" | "agent" | "empty";
@@ -32,58 +32,55 @@ export interface CommandDef {
   accel?: string;
   /** The menu item's name (Title Case), for commands that have one. */
   title?: string;
-  /** The menu it sits in, in table order; sep puts a separator above it. */
-  menu?: "File" | "View" | "Go";
-  sep?: boolean;
   /** Left out of the > palette and the key table (vim spellings that duplicate another command). */
   hidden?: boolean;
 }
 
 export const COMMANDS: CommandDef[] = [
   // panes
-  { id: "focus-editor", title: "Editor", label: "Go to the editor (from the PDF with text selected: that text, in visual mode)", group: "Panes", ex: ["Editor"], leader: "e", accel: "CmdOrCtrl+E", menu: "Go" },
-  { id: "focus-pdf", title: "PDF", label: "Go to the PDF", group: "Panes", ex: ["Pdf", "PDF"], leader: "p", menu: "Go" },
-  { id: "focus-chat", title: "Claude Chat", label: "Go to the Claude chat", group: "Panes", ex: ["Chat"], accel: "CmdOrCtrl+K", menu: "Go" },
-  { id: "normal-mode", title: "Normal Mode", label: "Normal mode (leave insert mode)", group: "Panes", accel: "CmdOrCtrl+N", menu: "Go" },
-  { id: "claude", short: "Claude", title: "Claude Sidebar", label: "Claude sidebar: open and move into it, or close it", group: "Panes", ex: ["Claude"], leader: "c", menu: "View" },
-  { id: "comments", short: "Comments", title: "Comments Sidebar", label: "Comments sidebar: open and move into it, or close it", group: "Panes", ex: ["Comments"], leader: "C", menu: "View" },
-  { id: "sidebar", title: "Toggle Sidebar", label: "Show or hide the sidebar", group: "Panes", ex: ["Sidebar"], accel: "CmdOrCtrl+B", menu: "View" },
+  { id: "focus-editor", title: "Editor", label: "Go to the editor (from the PDF with text selected: that text, in visual mode)", group: "Panes", ex: ["Editor"], leader: "e", accel: "CmdOrCtrl+E" },
+  { id: "focus-pdf", title: "PDF", label: "Go to the PDF", group: "Panes", ex: ["Pdf", "PDF"], leader: "p" },
+  { id: "focus-chat", title: "Claude Chat", label: "Go to the Claude chat", group: "Panes", ex: ["Chat"], accel: "CmdOrCtrl+K" },
+  { id: "normal-mode", title: "Normal Mode", label: "Normal mode (leave insert mode)", group: "Panes", accel: "CmdOrCtrl+N" },
+  { id: "claude", short: "Claude", title: "Claude Sidebar", label: "Claude sidebar: open and move into it, or close it", group: "Panes", ex: ["Claude"], leader: "c" },
+  { id: "comments", short: "Comments", title: "Comments Sidebar", label: "Comments sidebar: open and move into it, or close it", group: "Panes", ex: ["Comments"], leader: "C" },
+  { id: "sidebar", title: "Toggle Sidebar", label: "Show or hide the sidebar", group: "Panes", ex: ["Sidebar"], accel: "CmdOrCtrl+B" },
 
   // documents
-  { id: "home", short: "Welcome screen", title: "Home", label: "Welcome screen", group: "Documents", ex: ["Home", "Welcome"], leader: "w", accel: "CmdOrCtrl+Shift+H", menu: "File", sep: true },
-  { id: "documents", short: "All documents", title: "All Documents", label: "All documents", group: "Documents", ex: ["Docs", "Documents"], leader: "d", accel: "CmdOrCtrl+O", menu: "File" },
-  { id: "new-document", title: "New Document…", label: "New document", group: "Documents", ex: ["New"], menu: "File" },
-  { id: "new-snippets", title: "New Snippet Document…", label: "New snippet document (equations and figures, each its own small page)", group: "Documents", ex: ["NewSnippets"], menu: "File" },
-  { id: "classes", title: "Document Classes…", label: "Document classes: the explorer of your classes (thumbnails or a list)", group: "Classes", ex: ["Classes"], args: "thumbs | list", menu: "File" },
-  { id: "new-from-folder", title: "New Document from Folder…", label: "New document from a local folder", group: "Documents", ex: ["NewFromFolder"], menu: "File" },
-  { id: "rename-document", title: "Rename Document…", label: "Rename the document (its name and short name)", group: "Documents", ex: ["Rename"], menu: "File" },
-  { id: "export-pdf", title: "Export PDF…", label: "Export the PDF", group: "Documents", ex: ["Export"], args: "pdf | zip | folder", accel: "CmdOrCtrl+Shift+E", menu: "File", sep: true },
-  { id: "print", title: "Print…", label: "Print the PDF", group: "Documents", ex: ["Print", "hardcopy", "ha"], leader: "P", accel: "CmdOrCtrl+Alt+P", menu: "File" },
-  { id: "export-zip", title: "Export Source as Zip…", label: "Export the source as a zip", group: "Documents", ex: ["ExportZip"], menu: "File" },
-  { id: "export-folder", title: "Export Source to Folder…", label: "Export the source to a folder", group: "Documents", ex: ["ExportFolder"], menu: "File" },
-  { id: "close", title: "Close Tab", label: "Close the tab; with one tab left, go to the welcome screen; there, close the window (⌘⇧W closes it at once)", group: "Files", accel: "CmdOrCtrl+W", menu: "File", sep: true },
+  { id: "home", short: "Welcome screen", title: "Home", label: "Welcome screen", group: "Documents", ex: ["Home", "Welcome"], leader: "w", accel: "CmdOrCtrl+Shift+H" },
+  { id: "documents", short: "All documents", title: "All Documents", label: "All documents", group: "Documents", ex: ["Docs", "Documents"], leader: "d", accel: "CmdOrCtrl+O" },
+  { id: "new-document", title: "New Document…", label: "New document", group: "Documents", ex: ["New"] },
+  { id: "new-snippets", title: "New Snippet Document…", label: "New snippet document (equations and figures, each its own small page)", group: "Documents", ex: ["NewSnippets"] },
+  { id: "classes", title: "Document Classes…", label: "Document classes: the explorer of your classes (thumbnails or a list)", group: "Classes", ex: ["Classes"], args: "thumbs | list" },
+  { id: "new-from-folder", title: "New Document from Folder…", label: "New document from a local folder", group: "Documents", ex: ["NewFromFolder"] },
+  { id: "rename-document", title: "Rename Document…", label: "Rename the document (its name and short name)", group: "Documents", ex: ["Rename"] },
+  { id: "export-pdf", title: "Export PDF…", label: "Export the PDF", group: "Documents", ex: ["Export"], args: "pdf | zip | folder", accel: "CmdOrCtrl+Shift+E" },
+  { id: "print", title: "Print…", label: "Print the PDF", group: "Documents", ex: ["Print", "hardcopy", "ha"], leader: "P", accel: "CmdOrCtrl+Alt+P" },
+  { id: "export-zip", title: "Export Source as Zip…", label: "Export the source as a zip", group: "Documents", ex: ["ExportZip"] },
+  { id: "export-folder", title: "Export Source to Folder…", label: "Export the source to a folder", group: "Documents", ex: ["ExportFolder"] },
+  { id: "close", title: "Close Tab", label: "Close the tab; with one tab left, go to the welcome screen; there, close the window (⌘⇧W closes it at once)", group: "Files", accel: "CmdOrCtrl+W" },
   { id: "close-tab", label: "Close the file's tab (! drops unsaved edits)", group: "Files", ex: ["q", "quit", "clo", "close", "bd", "bdelete"] },
   { id: "next-tab", label: "Next tab (in the editor or the preview; {count}gt goes to tab count)", group: "Files", ex: ["tabn", "tabnext"], keys: ["gt"] },
   { id: "prev-tab", label: "Previous tab (in the editor or the preview)", group: "Files", ex: ["tabp", "tabprevious", "tabN"], keys: ["gT"] },
 
   // build
-  { id: "save-build", short: "Save and build", title: "Save and Build", label: "Save to the server and build", group: "Build", ex: ["w", "write", "up", "update", "wa", "wall", "x", "wq"], leader: "b", accel: "CmdOrCtrl+S", menu: "File", sep: true },
+  { id: "save-build", short: "Save and build", title: "Save and Build", label: "Save to the server and build", group: "Build", ex: ["w", "write", "up", "update", "wa", "wall", "x", "wq"], leader: "b", accel: "CmdOrCtrl+S" },
   { id: "build", label: "Build without saving", group: "Build", ex: ["Build", "make"] },
-  { id: "pull", short: "Reload from server", title: "Reload from Server", label: "Reload the files and PDF from the server (unsaved edits are merged in)", group: "Build", ex: ["Reload", "Pull", "pull"], leader: "r", accel: "CmdOrCtrl+Shift+R", menu: "File" },
+  { id: "pull", short: "Reload from server", title: "Reload from Server", label: "Reload the files and PDF from the server (unsaved edits are merged in)", group: "Build", ex: ["Reload", "Pull", "pull"], leader: "r", accel: "CmdOrCtrl+Shift+R" },
   { id: "edit", label: "Open a file, or pull with no name", group: "Build", ex: ["e", "edit"], args: "file", hidden: true },
-  { id: "forward-sync", short: "Highlight in PDF", title: "Highlight in PDF", label: "Highlight the cursor's word in the PDF", group: "Build", ex: ["Highlight"], leader: "j", panes: ["source", "pdf", "agent"], accel: "CmdOrCtrl+J", menu: "Go" },
-  { id: "pdf-back", title: "Back in PDF", label: "Back to where the last followed PDF link was clicked", group: "Build", ex: ["Back"], leader: "[", panes: ["pdf"], menu: "Go" },
-  { id: "pdf-forward", title: "Forward in PDF", label: "Forward again after going back in the PDF", group: "Build", ex: ["Forward"], leader: "]", panes: ["pdf"], menu: "Go" },
-  { id: "latch", short: "Scroll latching", title: "Toggle Scroll Latching", label: "Scroll latching on or off", group: "Build", ex: ["Latch"], leader: "L", menu: "View" },
-  { id: "log", title: "Build Log", label: "Build log", group: "Build", ex: ["Log"], leader: "l", accel: "CmdOrCtrl+L", menu: "View" },
-  { id: "follow-claude", short: "Follow Claude", title: "Follow Claude", label: "Follow Claude: the preview shows Claude's builds and scrolls to the page it looks at (on or off)", group: "Build", ex: ["FollowClaude"], leader: "F", menu: "View" },
-  { id: "claude-page", short: "Claude's page", title: "Go to Claude's Page", label: "Go to the page Claude last looked at", group: "Build", ex: ["ClaudePage"], leader: "g", menu: "Go" },
-  { id: "history", title: "History", label: "History", group: "Build", ex: ["History"], leader: "h", menu: "View" },
+  { id: "forward-sync", short: "Highlight in PDF", title: "Highlight in PDF", label: "Highlight the cursor's word in the PDF", group: "Build", ex: ["Highlight"], leader: "j", panes: ["source", "pdf", "agent"], accel: "CmdOrCtrl+J" },
+  { id: "pdf-back", title: "Back in PDF", label: "Back to where the last followed PDF link was clicked", group: "Build", ex: ["Back"], leader: "[", panes: ["pdf"] },
+  { id: "pdf-forward", title: "Forward in PDF", label: "Forward again after going back in the PDF", group: "Build", ex: ["Forward"], leader: "]", panes: ["pdf"] },
+  { id: "latch", short: "Scroll latching", title: "Toggle Scroll Latching", label: "Scroll latching on or off", group: "Build", ex: ["Latch"], leader: "L" },
+  { id: "log", title: "Build Log", label: "Build log", group: "Build", ex: ["Log"], leader: "l", accel: "CmdOrCtrl+L" },
+  { id: "follow-claude", short: "Follow Claude", title: "Follow Claude", label: "Follow Claude: the preview shows Claude's builds and scrolls to the page it looks at (on or off)", group: "Build", ex: ["FollowClaude"], leader: "F" },
+  { id: "claude-page", short: "Claude's page", title: "Go to Claude's Page", label: "Go to the page Claude last looked at", group: "Build", ex: ["ClaudePage"], leader: "g" },
+  { id: "history", title: "History", label: "History", group: "Build", ex: ["History"], leader: "h" },
 
   // problems
-  { id: "problems", title: "Problems", label: "Problems list", group: "Problems", ex: ["Problems", "copen"], leader: "q", menu: "View" },
-  { id: "next-problem", title: "Next Problem", label: "Next problem", group: "Problems", ex: ["cn", "cnext"], keys: ["]q"], menu: "Go", sep: true },
-  { id: "prev-problem", title: "Previous Problem", label: "Previous problem", group: "Problems", ex: ["cp", "cprevious"], keys: ["[q"], menu: "Go" },
+  { id: "problems", title: "Problems", label: "Problems list", group: "Problems", ex: ["Problems", "copen"], leader: "q" },
+  { id: "next-problem", title: "Next Problem", label: "Next problem", group: "Problems", ex: ["cn", "cnext"], keys: ["]q"] },
+  { id: "prev-problem", title: "Previous Problem", label: "Previous problem", group: "Problems", ex: ["cp", "cprevious"], keys: ["[q"] },
 
   // Claude
   { id: "new-chat", short: "New chat", label: "New Claude chat", group: "Claude", ex: ["NewChat"], leader: "n" },
@@ -98,15 +95,15 @@ export const COMMANDS: CommandDef[] = [
   { id: "conflict-both", label: "Conflict under the cursor: keep both, yours first", group: "Files", ex: ["Both"], panes: ["source"] },
 
   // files
-  { id: "files", short: "Open file", title: "Open File…", label: "Open a file (palette)", group: "Files", ex: ["Files"], leader: "f", accel: "CmdOrCtrl+P", menu: "Go", sep: true },
-  { id: "palette-commands", short: "Search commands", title: "Commands…", label: "Search commands (palette)", group: "Files", ex: ["Commands"], leader: ":", accel: "CmdOrCtrl+Shift+P", menu: "Go" },
-  { id: "palette-outline", title: "Go to Section…", label: "Go to a section, figure, table or label (palette)", group: "Files", ex: ["Goto"], accel: "CmdOrCtrl+R", menu: "Go" },
-  { id: "palette-ex", title: "Ex Command…", label: "Ex command line", group: "Files", accel: "CmdOrCtrl+;", menu: "Go" },
-  { id: "outline", short: "Outline and files", title: "Outline", label: "Outline and files panel (Tab switches between them)", group: "Files", ex: ["Outline"], args: "[files | outline]", leader: "o", menu: "View" },
+  { id: "files", short: "Open file", title: "Open File…", label: "Open a file (palette)", group: "Files", ex: ["Files"], leader: "f", accel: "CmdOrCtrl+P" },
+  { id: "palette-commands", short: "Search commands", title: "Commands…", label: "Search commands (palette)", group: "Files", ex: ["Commands"], leader: ":", accel: "CmdOrCtrl+Shift+P" },
+  { id: "palette-outline", title: "Go to Section…", label: "Go to a section, figure, table or label (palette)", group: "Files", ex: ["Goto"], accel: "CmdOrCtrl+R" },
+  { id: "palette-ex", title: "Ex Command…", label: "Ex command line", group: "Files", accel: "CmdOrCtrl+;" },
+  { id: "outline", short: "Outline and files", title: "Outline", label: "Outline and files panel (Tab switches between them)", group: "Files", ex: ["Outline"], args: "[files | outline]", leader: "o" },
   { id: "unwrap", label: "Join hard-wrapped prose lines in the file (:'<,'>Unwrap for a range or the selection; the PDF stays the same)", group: "Files", ex: ["Unwrap"], panes: ["source"] },
-  { id: "find", title: "Find and Replace", label: "Find and replace", group: "Files", ex: ["Find"], accel: "CmdOrCtrl+F", menu: "File" },
-  { id: "add-files", title: "Add Files…", label: "Add files to the document", group: "Files", ex: ["AddFiles"], menu: "File" },
-  { id: "attach", short: "Attach a folder", title: "Attach Folder Read-Only…", label: "Attach a folder read-only", group: "Files", ex: ["Attach"], leader: "v", accel: "CmdOrCtrl+Shift+O", menu: "File" },
+  { id: "find", title: "Find and Replace", label: "Find and replace", group: "Files", ex: ["Find"], accel: "CmdOrCtrl+F" },
+  { id: "add-files", title: "Add Files…", label: "Add files to the document", group: "Files", ex: ["AddFiles"] },
+  { id: "attach", short: "Attach a folder", title: "Attach Folder Read-Only…", label: "Attach a folder read-only", group: "Files", ex: ["Attach"], leader: "v", accel: "CmdOrCtrl+Shift+O" },
 
   // comments
   { id: "comment", short: "Comment", label: "Comment on the line or selection", group: "Comments", ex: ["Comment"], args: "text", leader: "m", panes: ["source"], visual: true },
@@ -136,7 +133,7 @@ export const COMMANDS: CommandDef[] = [
   { id: "prev-snippet", label: "Previous snippet", group: "Snippets", ex: ["PrevSnippet"] },
 
   // document classes (class documents: NAME.cls tried out on specimens)
-  { id: "new-class", title: "New Document Class…", label: "New document class", group: "Classes", ex: ["NewClass"], args: "[name]", menu: "File" },
+  { id: "new-class", title: "New Document Class…", label: "New document class", group: "Classes", ex: ["NewClass"], args: "[name]" },
   { id: "link-class", label: "Import a class from a GitHub repo and keep it in sync", group: "Classes", ex: ["LinkClass"], args: "owner/repo | url" },
   { id: "specimen", label: "Show a specimen of the class in the preview (add: put it in the class's list)", group: "Classes", ex: ["Specimen"], args: "[name] | add name" },
   { id: "build-specimens", label: "Build all the class's specimens (all: in every variant)", group: "Classes", ex: ["Specimens"], args: "[all]" },
@@ -150,10 +147,10 @@ export const COMMANDS: CommandDef[] = [
   { id: "class-usage", label: "Which documents use this class, at which commit", group: "Classes", ex: ["ClassUsage"] },
 
   // view
-  { id: "theme", short: "Light / dark theme", title: "Toggle Light/Dark Theme", label: "Switch between the light and dark theme", group: "View", ex: ["Theme"], args: "light | dark | system", leader: "t", accel: "CmdOrCtrl+Shift+T", menu: "View", sep: true },
+  { id: "theme", short: "Light / dark theme", title: "Toggle Light/Dark Theme", label: "Switch between the light and dark theme", group: "View", ex: ["Theme"], args: "light | dark | system", leader: "t", accel: "CmdOrCtrl+Shift+T" },
   { id: "check-updates", label: "Check for updates", group: "View", ex: ["Update", "CheckUpdates"] },
   { id: "restart-update", label: "Restart to install the downloaded update", group: "View", ex: ["Restart"] },
-  { id: "settings", label: "Settings", group: "View", ex: ["Settings", "Prefs"], leader: ",", accel: "CmdOrCtrl+," },
+  { id: "settings", short: "Settings", title: "Settings…", label: "Settings", group: "View", ex: ["Settings", "Prefs"], leader: ",", accel: "CmdOrCtrl+," },
 ];
 
 export const byId = new Map(COMMANDS.map((c) => [c.id, c]));

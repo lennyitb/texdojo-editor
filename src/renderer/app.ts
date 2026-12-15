@@ -1,6 +1,7 @@
 // The app shell: documents from the server, the source and PDF panes, the build drawer,
 // the Claude panel, palettes and the status line.
 
+import "./chrome-init.js";
 import type { Board, Bridge, BuildBy, NewBoard, SnippetInfo, DocEvent, DocumentInfo, OpenedDocument, Prefs, Session, StreamEvent, ThemePref, UpdateState, Version, Volume } from "../shared/types.js";
 import { byEx, byLeader, COMMANDS, keysOf, type Pane } from "../shared/commands.js";
 import { SourceEditor } from "./editor.js";

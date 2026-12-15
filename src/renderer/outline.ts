@@ -4,6 +4,8 @@
 // gt / gT switch tabs; Esc closes it.
 
 import type { Volume } from "../shared/types.js";
+import { LAYOUT, type BarItem } from "../shared/layout.js";
+import { barElement } from "./chrome.js";
 
 export interface OutlineEntry {
   kind: "sec" | "fig" | "tab" | "eq" | "label";
@@ -181,8 +183,21 @@ export class OutlinePanel {
     this.fileFilter = h("input", { class: "ol-filter", placeholder: "/ filter files", spellcheck: "false", "aria-label": "Filter the files" }) as HTMLInputElement;
     this.list = h("div", { class: "ol-list", tabindex: "0" }) as HTMLDivElement;
     this.filesEl = h("div", { class: "ol-list ol-files-list", tabindex: "0" }) as HTMLDivElement;
-    const tab = (t: PanelTab, label: string) => h("button", { class: "ol-tab", role: "tab", onclick: () => this.switchTo(t), text: label }) as HTMLButtonElement;
-    this.tabBtns = { outline: tab("outline", "Outline"), files: tab("files", "Files") };
+    // the tabs and the buttons under the files come from LAYOUT.sidebar (src/shared/layout.ts)
+    const [outlineTab, filesTab] = LAYOUT.sidebar.tabs;
+    const [addItem, attachItem] = LAYOUT.sidebar.filesFooter;
+    const tab = (t: PanelTab, item: BarItem) => {
+      const b = barElement(item) as HTMLButtonElement;
+      b.setAttribute("role", "tab");
+      b.onclick = () => this.switchTo(t);
+      return b;
+    };
+    const button = (item: BarItem, run: () => void) => {
+      const b = barElement(item) as HTMLButtonElement;
+      b.onclick = run;
+      return b;
+    };
+    this.tabBtns = { outline: tab("outline", outlineTab), files: tab("files", filesTab) };
     this.outlineBody = h("div", { class: "ol-body" }, h("div", { class: "ol-filter-wrap" }, this.filter), this.list) as HTMLDivElement;
     this.filesBody = h(
       "div",
@@ -192,8 +207,8 @@ export class OutlinePanel {
       h(
         "div",
         { class: "ol-files-foot" },
-        h("button", { class: "btn small", title: "Add files to the document (a), or drop them on the window", onclick: () => this.host.addFiles(), text: "Add files…" }),
-        h("button", { class: "btn small", title: "Attach a local folder read-only, at /volumes/<name> (v)", onclick: () => this.host.attachVolume(), text: "Attach folder…" }),
+        button(addItem, () => this.host.addFiles()),
+        button(attachItem, () => this.host.attachVolume()),
       ),
     ) as HTMLDivElement;
     this.el = h(

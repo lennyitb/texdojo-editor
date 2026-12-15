@@ -10,26 +10,13 @@
 <div id="app">
   <header id="titlebar">
     <div class="traffic-space"></div>
-    <button id="brand-btn" class="brand" title="Home (␣ w, ⌘⇧H)">TeX dojo</button>
-    <button id="doc-btn" class="title-doc" title="Documents (␣ d, ⌘O)"><span id="doc-title">No document</span><span class="chev">⌄</span></button>
-    <span id="class-badge" class="class-badge mono" title="A document class: edit the .cls, try it on specimens in the preview" hidden></span>
-    <span id="commit" class="chip mono" hidden></span>
-    <span id="class-chips" class="class-chips"></span>
-    <span id="dirty" class="dirty" hidden>edited</span>
-    <div class="grow drag"></div>
-    <span id="build-status" class="build-status"><span class="dot"></span><span class="txt">Not built</span></span>
-    <button id="theme-btn" class="btn" title="Theme (␣ t)">Terminal</button>
-    <button id="comments-btn" class="btn" title="Comments (␣ C)">Comments</button>
-    <button id="claude-btn" class="btn" title="Claude (␣ c)"><span class="dot"></span>Claude</button>
+    <!-- the rest of the title bar comes from LAYOUT.toolbar (src/shared/layout.ts) -->
   </header>
   <main id="main">
     <section id="center">
       <div id="panes">
         <section id="source-pane" class="pane">
-          <div class="pane-head">
-            <div id="file-tabs" class="file-tabs" role="tablist" aria-label="Open files"></div>
-            <div class="grow"></div>
-          </div>
+          <div class="pane-head"></div>
           <div id="editors"></div>
           <div id="empty-source" class="empty">
             <div class="empty-inner">
@@ -47,32 +34,14 @@
         </section>
         <div id="split" class="split" title="Drag to resize"></div>
         <section id="pdf-pane" class="pane">
-          <div class="pane-head">
-            <div id="preview-tabs" class="file-tabs" role="tablist" aria-label="Preview"></div>
-            <span id="pdf-info" class="muted"></span>
-            <span id="agent-pill" class="agent-pill" hidden></span>
-            <div class="grow"></div>
-            <span id="pdf-tools" class="pdf-tools">
-              <button id="zoom-out" class="btn small" title="Zoom out (-)">−</button>
-              <button id="zoom-fit" class="btn small" title="Fit width (0)">Fit</button>
-              <button id="zoom-in" class="btn small" title="Zoom in (+)">+</button>
-              <button id="latch-btn" class="btn small" title="Scroll latching (␣L)">Latched to source</button>
-              <button id="export-pdf-btn" class="btn small" title="Export the PDF (⇧⌘E, :Export). Print is in the File menu (␣ P, ⌥⌘P, :Print)">Export PDF</button>
-              <button id="build-btn" class="btn small" title="Save and build (␣ b, ⌘S)">Build</button>
-            </span>
-          </div>
+          <div class="pane-head"></div>
           <div id="pdf-host"></div>
           <div id="pdf-note" class="pdf-note muted"></div>
           <div id="log-view" class="log-view" tabindex="0" hidden><pre class="log" id="log-pre"></pre></div>
         </section>
       </div>
       <section id="drawer" class="closed">
-        <div class="drawer-tabs">
-          <button data-tab="problems" class="tab">Problems <span id="problem-count"></span></button>
-          <button data-tab="history" class="tab">History</button>
-          <button data-tab="review" class="tab" id="review-tab" hidden>Review</button>
-          <span id="drawer-hint" class="muted drawer-hint"></span>
-        </div>
+        <div class="drawer-tabs"></div>
         <div id="drawer-body"></div>
       </section>
     </section>
@@ -95,14 +64,7 @@
       </div>
     </aside>
   </main>
-  <footer id="status">
-    <span id="mode" class="mode">NORMAL</span>
-    <span id="status-file" class="mono"></span>
-    <span id="status-pos" class="mono muted"></span>
-    <span id="showcmd" class="mono muted"></span>
-    <span class="status-flex"><span id="cmdline" class="mono cmdline"></span><span id="message" class="mono"></span></span>
-    <span id="status-latch" class="mono muted"></span>
-  </footer>
+  <footer id="status"></footer>
 </div>
 <div id="overlay" hidden>
   <div id="palette">

@@ -1,0 +1,780 @@
+{
+  "commands": {
+    "add-files": {
+      "title": "Add Files…",
+      "label": "Add files to the document",
+      "leader": null,
+      "key": null,
+      "accel": null
+    },
+    "attach": {
+      "title": "Attach Folder Read-Only…",
+      "label": "Attach a folder read-only",
+      "leader": "v",
+      "key": "⌘⇧O",
+      "accel": "CmdOrCtrl+Shift+O"
+    },
+    "classes": {
+      "title": "Document Classes…",
+      "label": "Document classes: the explorer of your classes (thumbnails or a list)",
+      "leader": null,
+      "key": null,
+      "accel": null
+    },
+    "claude": {
+      "title": "Claude Sidebar",
+      "label": "Claude sidebar: open and move into it, or close it",
+      "leader": "c",
+      "key": null,
+      "accel": null
+    },
+    "claude-page": {
+      "title": "Go to Claude's Page",
+      "label": "Go to the page Claude last looked at",
+      "leader": "g",
+      "key": null,
+      "accel": null
+    },
+    "close": {
+      "title": "Close Tab",
+      "label": "Close the tab; with one tab left, go to the welcome screen; there, close the window (⌘⇧W closes it at once)",
+      "leader": null,
+      "key": "⌘W",
+      "accel": "CmdOrCtrl+W"
+    },
+    "comments": {
+      "title": "Comments Sidebar",
+      "label": "Comments sidebar: open and move into it, or close it",
+      "leader": "C",
+      "key": null,
+      "accel": null
+    },
+    "documents": {
+      "title": "All Documents",
+      "label": "All documents",
+      "leader": "d",
+      "key": "⌘O",
+      "accel": "CmdOrCtrl+O"
+    },
+    "export-folder": {
+      "title": "Export Source to Folder…",
+      "label": "Export the source to a folder",
+      "leader": null,
+      "key": null,
+      "accel": null
+    },
+    "export-pdf": {
+      "title": "Export PDF…",
+      "label": "Export the PDF",
+      "leader": null,
+      "key": "⌘⇧E",
+      "accel": "CmdOrCtrl+Shift+E"
+    },
+    "export-zip": {
+      "title": "Export Source as Zip…",
+      "label": "Export the source as a zip",
+      "leader": null,
+      "key": null,
+      "accel": null
+    },
+    "files": {
+      "title": "Open File…",
+      "label": "Open a file (palette)",
+      "leader": "f",
+      "key": "⌘P",
+      "accel": "CmdOrCtrl+P"
+    },
+    "find": {
+      "title": "Find and Replace",
+      "label": "Find and replace",
+      "leader": null,
+      "key": "⌘F",
+      "accel": "CmdOrCtrl+F"
+    },
+    "focus-chat": {
+      "title": "Claude Chat",
+      "label": "Go to the Claude chat",
+      "leader": null,
+      "key": "⌘K",
+      "accel": "CmdOrCtrl+K"
+    },
+    "focus-editor": {
+      "title": "Editor",
+      "label": "Go to the editor (from the PDF with text selected: that text, in visual mode)",
+      "leader": "e",
+      "key": "⌘E",
+      "accel": "CmdOrCtrl+E"
+    },
+    "focus-pdf": {
+      "title": "PDF",
+      "label": "Go to the PDF",
+      "leader": "p",
+      "key": null,
+      "accel": null
+    },
+    "follow-claude": {
+      "title": "Follow Claude",
+      "label": "Follow Claude: the preview shows Claude's builds and scrolls to the page it looks at (on or off)",
+      "leader": "F",
+      "key": null,
+      "accel": null
+    },
+    "forward-sync": {
+      "title": "Highlight in PDF",
+      "label": "Highlight the cursor's word in the PDF",
+      "leader": "j",
+      "key": "⌘J",
+      "accel": "CmdOrCtrl+J"
+    },
+    "history": {
+      "title": "History",
+      "label": "History",
+      "leader": "h",
+      "key": null,
+      "accel": null
+    },
+    "home": {
+      "title": "Home",
+      "label": "Welcome screen",
+      "leader": "w",
+      "key": "⌘⇧H",
+      "accel": "CmdOrCtrl+Shift+H"
+    },
+    "latch": {
+      "title": "Toggle Scroll Latching",
+      "label": "Scroll latching on or off",
+      "leader": "L",
+      "key": null,
+      "accel": null
+    },
+    "log": {
+      "title": "Build Log",
+      "label": "Build log",
+      "leader": "l",
+      "key": "⌘L",
+      "accel": "CmdOrCtrl+L"
+    },
+    "new-class": {
+      "title": "New Document Class…",
+      "label": "New document class",
+      "leader": null,
+      "key": null,
+      "accel": null
+    },
+    "new-document": {
+      "title": "New Document…",
+      "label": "New document",
+      "leader": null,
+      "key": null,
+      "accel": null
+    },
+    "new-from-folder": {
+      "title": "New Document from Folder…",
+      "label": "New document from a local folder",
+      "leader": null,
+      "key": null,
+      "accel": null
+    },
+    "new-snippets": {
+      "title": "New Snippet Document…",
+      "label": "New snippet document (equations and figures, each its own small page)",
+      "leader": null,
+      "key": null,
+      "accel": null
+    },
+    "next-problem": {
+      "title": "Next Problem",
+      "label": "Next problem",
+      "leader": null,
+      "key": null,
+      "accel": null
+    },
+    "normal-mode": {
+      "title": "Normal Mode",
+      "label": "Normal mode (leave insert mode)",
+      "leader": null,
+      "key": "⌘N",
+      "accel": "CmdOrCtrl+N"
+    },
+    "outline": {
+      "title": "Outline",
+      "label": "Outline and files panel (Tab switches between them)",
+      "leader": "o",
+      "key": null,
+      "accel": null
+    },
+    "palette-commands": {
+      "title": "Commands…",
+      "label": "Search commands (palette)",
+      "leader": ":",
+      "key": "⌘⇧P",
+      "accel": "CmdOrCtrl+Shift+P"
+    },
+    "palette-ex": {
+      "title": "Ex Command…",
+      "label": "Ex command line",
+      "leader": null,
+      "key": "⌘;",
+      "accel": "CmdOrCtrl+;"
+    },
+    "palette-outline": {
+      "title": "Go to Section…",
+      "label": "Go to a section, figure, table or label (palette)",
+      "leader": null,
+      "key": "⌘R",
+      "accel": "CmdOrCtrl+R"
+    },
+    "pdf-back": {
+      "title": "Back in PDF",
+      "label": "Back to where the last followed PDF link was clicked",
+      "leader": "[",
+      "key": null,
+      "accel": null
+    },
+    "pdf-forward": {
+      "title": "Forward in PDF",
+      "label": "Forward again after going back in the PDF",
+      "leader": "]",
+      "key": null,
+      "accel": null
+    },
+    "prev-problem": {
+      "title": "Previous Problem",
+      "label": "Previous problem",
+      "leader": null,
+      "key": null,
+      "accel": null
+    },
+    "print": {
+      "title": "Print…",
+      "label": "Print the PDF",
+      "leader": "P",
+      "key": "⌘⌥P",
+      "accel": "CmdOrCtrl+Alt+P"
+    },
+    "problems": {
+      "title": "Problems",
+      "label": "Problems list",
+      "leader": "q",
+      "key": null,
+      "accel": null
+    },
+    "pull": {
+      "title": "Reload from Server",
+      "label": "Reload the files and PDF from the server (unsaved edits are merged in)",
+      "leader": "r",
+      "key": "⌘⇧R",
+      "accel": "CmdOrCtrl+Shift+R"
+    },
+    "rename-document": {
+      "title": "Rename Document…",
+      "label": "Rename the document (its name and short name)",
+      "leader": null,
+      "key": null,
+      "accel": null
+    },
+    "save-build": {
+      "title": "Save and Build",
+      "label": "Save to the server and build",
+      "leader": "b",
+      "key": "⌘S",
+      "accel": "CmdOrCtrl+S"
+    },
+    "settings": {
+      "title": "Settings…",
+      "label": "Settings",
+      "leader": ",",
+      "key": "⌘,",
+      "accel": "CmdOrCtrl+,"
+    },
+    "sidebar": {
+      "title": "Toggle Sidebar",
+      "label": "Show or hide the sidebar",
+      "leader": null,
+      "key": "⌘B",
+      "accel": "CmdOrCtrl+B"
+    },
+    "theme": {
+      "title": "Toggle Light/Dark Theme",
+      "label": "Switch between the light and dark theme",
+      "leader": "t",
+      "key": "⌘⇧T",
+      "accel": "CmdOrCtrl+Shift+T"
+    }
+  },
+  "tooltips": {
+    "brand-btn": "Home (␣ w, ⌘⇧H)",
+    "doc-btn": "Documents (␣ d, ⌘O)",
+    "class-badge": "A document class: edit the .cls, try it on specimens in the preview",
+    "commit": "",
+    "class-chips": "",
+    "dirty": "",
+    "toolbar-space": "",
+    "build-status": "",
+    "theme-btn": "Theme (␣ t, ⌘⇧T)",
+    "comments-btn": "Comments (␣ C)",
+    "claude-btn": "Claude (␣ c)",
+    "file-tabs": "Open files",
+    "source-space": "",
+    "preview-tabs": "Preview",
+    "pdf-info": "",
+    "agent-pill": "",
+    "pdf-space": "",
+    "zoom-out": "Zoom out (-)",
+    "zoom-fit": "Fit width (0)",
+    "zoom-in": "Zoom in (+)",
+    "latch-btn": "Scroll latching (␣ L)",
+    "export-pdf-btn": "Export the PDF (⌘⇧E)",
+    "build-btn": "Save and Build (␣ b, ⌘S)",
+    "outline-tab": "Outline (␣ o)",
+    "files-tab": "Files",
+    "add-files": "Add files to the document, or drop them on the window (a)",
+    "attach-folder": "Attach a local folder read-only, at /volumes/<name> (v, ␣ v, ⌘⇧O)",
+    "problems-tab": "Problems (␣ q)",
+    "history-tab": "History (␣ h)",
+    "review-tab": "Review",
+    "drawer-hint": "",
+    "mode": "",
+    "status-file": "",
+    "status-pos": "",
+    "showcmd": "",
+    "status-space": "",
+    "cmdline": "",
+    "message": "",
+    "status-latch": ""
+  },
+  "menus": [
+    {
+      "title": "App",
+      "items": [
+        {
+          "role": "about"
+        },
+        {
+          "special": "update"
+        },
+        "-",
+        "settings",
+        "-",
+        {
+          "role": "services"
+        },
+        "-",
+        {
+          "role": "hide"
+        },
+        {
+          "role": "hideOthers"
+        },
+        {
+          "role": "unhide"
+        },
+        "-",
+        {
+          "role": "quit"
+        }
+      ]
+    },
+    {
+      "title": "File",
+      "items": [
+        {
+          "special": "new-window"
+        },
+        "-",
+        "home",
+        "documents",
+        "new-document",
+        "new-snippets",
+        "classes",
+        "new-from-folder",
+        "rename-document",
+        "-",
+        "export-pdf",
+        "print",
+        "export-zip",
+        "export-folder",
+        "-",
+        "close",
+        "-",
+        "save-build",
+        "pull",
+        "find",
+        "add-files",
+        "attach",
+        "new-class",
+        "-",
+        {
+          "special": "close-window"
+        }
+      ]
+    },
+    {
+      "title": "Edit",
+      "items": [
+        {
+          "role": "cut"
+        },
+        {
+          "role": "copy"
+        },
+        {
+          "role": "paste"
+        },
+        {
+          "role": "selectAll"
+        }
+      ]
+    },
+    {
+      "title": "View",
+      "items": [
+        "claude",
+        "comments",
+        "sidebar",
+        "latch",
+        "log",
+        "follow-claude",
+        "history",
+        "problems",
+        "outline",
+        "-",
+        "theme",
+        "-",
+        {
+          "special": "reload"
+        },
+        {
+          "special": "devtools"
+        },
+        {
+          "role": "togglefullscreen"
+        }
+      ]
+    },
+    {
+      "title": "Go",
+      "items": [
+        "focus-editor",
+        "focus-pdf",
+        "focus-chat",
+        "normal-mode",
+        "forward-sync",
+        "pdf-back",
+        "pdf-forward",
+        "claude-page",
+        "-",
+        "next-problem",
+        "prev-problem",
+        "-",
+        "files",
+        "palette-commands",
+        "palette-outline",
+        "palette-ex"
+      ]
+    },
+    {
+      "title": "Window",
+      "items": [
+        {
+          "role": "windowMenu"
+        }
+      ]
+    }
+  ],
+  "toolbar": [
+    {
+      "id": "brand-btn",
+      "kind": "button",
+      "command": "home",
+      "label": "TeX dojo",
+      "symbol": "house",
+      "class": "brand"
+    },
+    {
+      "id": "doc-btn",
+      "kind": "title",
+      "command": "documents",
+      "label": "No document",
+      "tip": "Documents",
+      "symbol": "doc.text",
+      "class": "title-doc"
+    },
+    {
+      "id": "class-badge",
+      "kind": "status",
+      "tip": "A document class: edit the .cls, try it on specimens in the preview",
+      "hidden": true,
+      "class": "class-badge mono"
+    },
+    {
+      "id": "commit",
+      "kind": "status",
+      "hidden": true,
+      "class": "chip mono"
+    },
+    {
+      "id": "class-chips",
+      "kind": "status",
+      "class": "class-chips"
+    },
+    {
+      "id": "dirty",
+      "kind": "status",
+      "label": "edited",
+      "hidden": true,
+      "class": "dirty"
+    },
+    {
+      "id": "toolbar-space",
+      "kind": "flex",
+      "class": "grow drag"
+    },
+    {
+      "id": "build-status",
+      "kind": "status",
+      "label": "Not built",
+      "dot": true,
+      "symbol": "circle.fill",
+      "class": "build-status"
+    },
+    {
+      "id": "theme-btn",
+      "kind": "button",
+      "command": "theme",
+      "label": "Dark",
+      "tip": "Theme",
+      "symbol": "circle.lefthalf.filled",
+      "class": "btn"
+    },
+    {
+      "id": "comments-btn",
+      "kind": "button",
+      "command": "comments",
+      "label": "Comments",
+      "tip": "Comments",
+      "symbol": "text.bubble",
+      "class": "btn"
+    },
+    {
+      "id": "claude-btn",
+      "kind": "button",
+      "command": "claude",
+      "label": "Claude",
+      "tip": "Claude",
+      "dot": true,
+      "symbol": "sparkles",
+      "class": "btn"
+    }
+  ],
+  "sourceBar": [
+    {
+      "id": "file-tabs",
+      "kind": "tabs",
+      "tip": "Open files",
+      "class": "file-tabs"
+    },
+    {
+      "id": "source-space",
+      "kind": "flex",
+      "class": "grow"
+    }
+  ],
+  "pdfBar": [
+    {
+      "id": "preview-tabs",
+      "kind": "tabs",
+      "tip": "Preview",
+      "class": "file-tabs"
+    },
+    {
+      "id": "pdf-info",
+      "kind": "status",
+      "class": "muted"
+    },
+    {
+      "id": "agent-pill",
+      "kind": "status",
+      "hidden": true,
+      "class": "agent-pill"
+    },
+    {
+      "id": "pdf-space",
+      "kind": "flex",
+      "class": "grow"
+    }
+  ],
+  "pdfTools": [
+    {
+      "id": "zoom-out",
+      "kind": "button",
+      "label": "−",
+      "tip": "Zoom out",
+      "key": "-",
+      "symbol": "minus.magnifyingglass",
+      "class": "btn small"
+    },
+    {
+      "id": "zoom-fit",
+      "kind": "button",
+      "label": "Fit",
+      "tip": "Fit width",
+      "key": "0",
+      "symbol": "arrow.left.and.right",
+      "class": "btn small"
+    },
+    {
+      "id": "zoom-in",
+      "kind": "button",
+      "label": "+",
+      "tip": "Zoom in",
+      "key": "+",
+      "symbol": "plus.magnifyingglass",
+      "class": "btn small"
+    },
+    {
+      "id": "latch-btn",
+      "kind": "button",
+      "command": "latch",
+      "label": "Latched to source",
+      "tip": "Scroll latching",
+      "symbol": "link",
+      "class": "btn small"
+    },
+    {
+      "id": "export-pdf-btn",
+      "kind": "button",
+      "command": "export-pdf",
+      "label": "Export PDF",
+      "tip": "Export the PDF",
+      "symbol": "square.and.arrow.up",
+      "class": "btn small"
+    },
+    {
+      "id": "build-btn",
+      "kind": "button",
+      "command": "save-build",
+      "label": "Build",
+      "symbol": "hammer",
+      "class": "btn small"
+    }
+  ],
+  "sidebar": {
+    "tabs": [
+      {
+        "id": "outline-tab",
+        "kind": "button",
+        "command": "outline",
+        "label": "Outline",
+        "symbol": "list.bullet.indent",
+        "class": "ol-tab"
+      },
+      {
+        "id": "files-tab",
+        "kind": "button",
+        "label": "Files",
+        "symbol": "folder",
+        "class": "ol-tab"
+      }
+    ],
+    "filesFooter": [
+      {
+        "id": "add-files",
+        "kind": "button",
+        "command": "add-files",
+        "label": "Add files…",
+        "tip": "Add files to the document, or drop them on the window",
+        "key": "a",
+        "symbol": "doc.badge.plus",
+        "class": "btn small"
+      },
+      {
+        "id": "attach-folder",
+        "kind": "button",
+        "command": "attach",
+        "label": "Attach folder…",
+        "tip": "Attach a local folder read-only, at /volumes/<name>",
+        "key": "v",
+        "symbol": "externaldrive.badge.plus",
+        "class": "btn small"
+      }
+    ]
+  },
+  "drawer": [
+    {
+      "id": "problems-tab",
+      "kind": "button",
+      "command": "problems",
+      "label": "Problems",
+      "count": "problem-count",
+      "symbol": "exclamationmark.triangle",
+      "class": "tab"
+    },
+    {
+      "id": "history-tab",
+      "kind": "button",
+      "command": "history",
+      "label": "History",
+      "symbol": "clock.arrow.circlepath",
+      "class": "tab"
+    },
+    {
+      "id": "review-tab",
+      "kind": "button",
+      "label": "Review",
+      "hidden": true,
+      "symbol": "checkmark.circle",
+      "class": "tab"
+    },
+    {
+      "id": "drawer-hint",
+      "kind": "status",
+      "class": "muted drawer-hint"
+    }
+  ],
+  "statusBar": [
+    {
+      "id": "mode",
+      "kind": "status",
+      "label": "NORMAL",
+      "class": "mode"
+    },
+    {
+      "id": "status-file",
+      "kind": "status",
+      "class": "mono"
+    },
+    {
+      "id": "status-pos",
+      "kind": "status",
+      "class": "mono muted"
+    },
+    {
+      "id": "showcmd",
+      "kind": "status",
+      "class": "mono muted"
+    },
+    {
+      "id": "status-space",
+      "kind": "flex",
+      "class": "status-flex",
+      "items": [
+        {
+          "id": "cmdline",
+          "kind": "status",
+          "class": "mono cmdline"
+        },
+        {
+          "id": "message",
+          "kind": "status",
+          "class": "mono"
+        }
+      ]
+    },
+    {
+      "id": "status-latch",
+      "kind": "status",
+      "class": "mono muted"
+    }
+  ]
+}
