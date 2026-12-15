@@ -32,7 +32,6 @@ import Sparkle
 
     func runGate() {
         guard let updater = controller?.updater else { return print("FAIL no update key in this build") }
-        updater.automaticallyDownloadsUpdates = true
         updater.checkForUpdatesInBackground()
     }
     nonisolated func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock: @escaping () -> Void) -> Bool {

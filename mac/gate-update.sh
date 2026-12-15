@@ -20,7 +20,7 @@ VERSION=0.0.1 BUILD=1 ./build.sh
 ditto "build/TeX dojo native.app" "$dir/app/TeX dojo native.app"
 python3 -I -m http.server "$port" --bind 127.0.0.1 --directory "$dir/feed" >/dev/null 2>&1 & server=$!
 sleep 1
-open -n -W --stdout "$dir/out" --stderr "$dir/out" --env TEXDOJO_FEED="http://localhost:$port/appcast.xml" "$dir/app/TeX dojo native.app"
+open -n -W --stdout "$dir/out" --stderr "$dir/out" --env TEXDOJO_FEED="http://localhost:$port/appcast.xml" "$dir/app/TeX dojo native.app" --args -SUAutomaticallyUpdate YES
 cat "$dir/out"
 for i in 1 2 3 4 5 6 7 8 9 10; do
   now="$(defaults read "$dir/app/TeX dojo native.app/Contents/Info" CFBundleShortVersionString 2>/dev/null || true)"
