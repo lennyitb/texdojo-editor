@@ -3,11 +3,15 @@
 # takes the edits out again and quits with ⌘Q. It makes three commits on the document, so use
 # a scratch one. The app comes to the front while it runs: menu keys need the active app.
 #   mac/gate.sh <document> [folder for screenshots]
+#   mac/gate.sh --build <document> [folder]    edit, build, PDF, SyncTeX, ␣ keys; five commits
+#   mac/gate.sh --scroll <document>            how smoothly its PDF scrolls; saves nothing
 #   mac/gate.sh --look <document> [folder]     opens it and switches tabs; saves nothing
 set -eu
 cd "$(dirname "$0")"
 look=0
 [ "${1:-}" = --look ] && { look=1; shift; }
+[ "${1:-}" = --build ] && { look=build; shift; }
+[ "${1:-}" = --scroll ] && { look=scroll; shift; }
 out="$(mktemp -t texdojo-gate)"
 trap 'rm -f "$out"' EXIT
 open -n -W --stdout "$out" --stderr "$out" --env TEXDOJO_GATE="${1:?which document}" \

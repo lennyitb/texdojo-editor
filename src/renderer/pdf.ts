@@ -101,6 +101,12 @@ interface PageView {
   linksLoaded: boolean;
 }
 
+/**
+ * The native macOS app's engine. Its software canvases, pdf.js's default, are copied to the GPU
+ * as they scroll into view and stutter; and it reports a pinch as gesture events.
+ */
+const WEBKIT = typeof window !== "undefined" && "GestureEvent" in window;
+
 const MIN_SCALE = 0.4;
 const MAX_SCALE = 4;
 /** Snippet documents start at this zoom: fit-to-width would blow a one-line equation up to the pane. */
@@ -159,6 +165,17 @@ export class PdfPane {
     const mark = () => (this.inputAt = performance.now());
     // A trackpad pinch arrives as wheel events with ctrlKey set; those zoom, they don't scroll.
     this.scroller.addEventListener("wheel", (e) => (e.ctrlKey ? this.onPinch(e) : mark()), { passive: false });
+    if (WEBKIT) {
+      let last = 1;
+      const pinch = (e: Event) => {
+        e.preventDefault();
+        const g = e as MouseEvent & { scale: number };
+        if (e.type === "gesturestart") last = 1;
+        if (this.doc && g.scale > 0) this.zoomAt(g.scale / last, g.clientX, g.clientY);
+        last = g.scale || last;
+      };
+      for (const t of ["gesturestart", "gesturechange", "gestureend"]) this.scroller.addEventListener(t, pinch, { passive: false });
+    }
     this.scroller.addEventListener("pointerdown", mark);
     this.scroller.addEventListener("keydown", mark);
     // Mouse back and forward buttons walk the link history.
@@ -202,7 +219,7 @@ export class PdfPane {
     } else if (!snippets && this.snippets) this.fitWidth = true;
     this.snippets = snippets;
     const keep = this.position();
-    const task = pdfjs.getDocument({ data: pdf });
+    const task = pdfjs.getDocument({ data: pdf, enableHWA: WEBKIT });
     const doc = await task.promise;
     const views: PageView[] = [];
     for (let n = 1; n <= doc.numPages; n++) {

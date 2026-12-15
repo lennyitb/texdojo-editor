@@ -4,12 +4,12 @@
 // The Electron app does not load this file; opening, saving and reloading follow app.ts.
 
 import { SourceEditor } from "../renderer/editor.js";
-import { relPath } from "../renderer/log.js";
+import { parseLog, relPath, type Diagnostic } from "../renderer/log.js";
 import { byEx, byId, COMMANDS } from "../shared/commands.js";
 import { firstConflict, merge3 } from "../shared/merge.js";
 import type { DocumentInfo, OpenedDocument } from "../shared/types.js";
 import type { VimEngine } from "../vim/engine.js";
-import { installBridge, on, type PageState } from "./bridge.js";
+import { followSystemTheme, installBridge, on, type PageState } from "./bridge.js";
 
 const { td, tell } = installBridge();
 
@@ -34,6 +34,9 @@ let clipboard = "";
 let savesRunning = 0;
 /** Saves and reloads run one at a time. */
 let queue: Promise<unknown> = Promise.resolve();
+
+let problems: Diagnostic[] = [];
+let remoteHead: string | null = null;
 
 const message = (text: string, kind: "info" | "error" = "info") => tell({ type: "message", text, kind });
 const errorText = (e: unknown) => String((e as Error)?.message ?? e);
@@ -62,7 +65,7 @@ function modeName(v: VimEngine): string {
 function pageState(): PageState {
   const v = current?.editor.vim;
   return {
-    doc: doc && { id: doc.id, slug: doc.slug, title: doc.title },
+    doc: doc && { id: doc.id, slug: doc.slug, title: doc.title, main: doc.main },
     commit,
     tabs: [...files.values()].map((f) => ({ path: f.path, dirty: f.dirty })),
     current: current?.path ?? null,
@@ -72,6 +75,8 @@ function pageState(): PageState {
     col: v ? v.cursor.ch + 1 : 0,
     showcmd: v?.showcmd ?? "",
     cmdline: v?.cmdline ? v.cmdline.prefix + v.cmdline.text : "",
+    leader: v && !v.cmdline && v.showcmd.startsWith(" ") ? v.showcmd.slice(1) : null,
+    visual: !!v?.mode.startsWith("visual"),
     saving: savesRunning > 0,
   };
 }
@@ -89,6 +94,8 @@ async function openDocument(id: string) {
   for (const f of files.values()) drop(f);
   files.clear();
   current = null;
+  problems = [];
+  remoteHead = null;
   take(o);
   const main = texts[o.doc.main] !== undefined ? o.doc.main : (Object.keys(texts).find((p) => p.endsWith(".tex")) ?? Object.keys(texts).find((p) => !p.startsWith(".texdojo/")));
   if (main) openFile(main);
@@ -121,7 +128,29 @@ function openFile(name: string) {
   current = f;
   f.editor.focus();
   f.editor.render("center");
+  tellSource(f);
   report();
+}
+
+let sourceTimer: ReturnType<typeof setTimeout> | undefined;
+/** Gives the PDF page the file's text, so word checks and line maps follow unsaved edits. */
+function tellSource(f: OpenFile) {
+  clearTimeout(sourceTimer);
+  tell({ type: "source", path: f.path, text: f.editor.text });
+}
+
+/** Scrolls the user made here drive the latched PDF; those the PDF made must not echo back. */
+let scrollFrame = 0;
+function onScroll(f: OpenFile) {
+  if (f !== current || !f.editor.userDriven()) return;
+  cancelAnimationFrame(scrollFrame);
+  scrollFrame = requestAnimationFrame(() => {
+    const v = f.editor.view;
+    const top = v.scrollDOM.scrollTop + v.scrollDOM.clientHeight * 0.3 - v.documentPadding.top;
+    const block = v.lineBlockAtHeight(top);
+    const frac = block.height ? Math.min(0.99, Math.max(0, (top - block.top) / block.height)) : 0;
+    tell({ type: "source-scroll", file: f.path, line: v.state.doc.lineAt(block.from).number + frac });
+  });
 }
 
 function makeFile(path: string, text: string): OpenFile {
@@ -135,7 +164,12 @@ function makeFile(path: string, text: string): OpenFile {
     onState: report,
     onCursor: report,
     onChange: () => {
-      if (f) f.dirty = isDirty(f);
+      const changed = f;
+      if (changed) {
+        changed.dirty = isDirty(changed);
+        clearTimeout(sourceTimer);
+        sourceTimer = setTimeout(() => changed === current && tellSource(changed), 300);
+      }
       report();
     },
     openSearch: (forward) => (current ? search(current.editor.vim, forward) : false),
@@ -156,8 +190,11 @@ function makeFile(path: string, text: string): OpenFile {
       e.stopImmediatePropagation();
       editor.vim.feed(kind === "copy" ? '"+y' : '"+d');
     }, true);
-  f = { path, saved: text, editor, el, dirty: false };
-  return f;
+  const made: OpenFile = { path, saved: text, editor, el, dirty: false };
+  f = made;
+  editor.view.scrollDOM.addEventListener("scroll", () => onScroll(made));
+  showProblems(made);
+  return made;
 }
 
 /** "/" and "?" on the status line; the search form comes with the native search panel. */
@@ -197,6 +234,29 @@ function stepTab(by: number, to?: number) {
   if (list[i]) openFile(list[i]);
 }
 
+// ------------------------------------------------------------------ problems
+
+function showProblems(f: OpenFile) {
+  f.editor.diagnostics = problems.filter((d) => d.file === f.path && d.line).map((d) => ({ line: d.line! - 1, kind: d.kind, text: d.text }));
+  f.editor.decorate();
+}
+
+function goTo(file: string, line: number, col: number | null) {
+  openFile(file);
+  const f = current;
+  if (f?.path === relPath(file)) f.editor.goto(line - 1, col ?? f.editor.vim.doc.firstNonBlank(line - 1), true);
+}
+
+function stepProblem(dir: 1 | -1) {
+  const list = problems.filter((d) => d.file && d.line).sort((a, b) => (a.file === b.file ? a.line! - b.line! : a.file! < b.file! ? -1 : 1));
+  if (!list.length) return message("No problems with a line");
+  const at = current ? current.editor.vim.cursor.line + 1 : 0;
+  const here = list.filter((d) => d.file === current?.path);
+  const d = (dir > 0 ? here.find((x) => x.line! > at) : here.filter((x) => x.line! < at).at(-1)) ?? list.at(dir > 0 ? 0 : -1)!;
+  goTo(d.file!, d.line!, null);
+  message(`${d.kind}: ${d.text}`, d.kind === "error" ? "error" : "info");
+}
+
 // ------------------------------------------------------------------ saving and reloading
 
 function enqueue<T>(fn: () => Promise<T>): Promise<T> {
@@ -208,6 +268,10 @@ function enqueue<T>(fn: () => Promise<T>): Promise<T> {
 /** Saves every changed file as one commit. False when something is still unsaved. */
 const save = () => enqueue(saveNow);
 const pull = (quiet = false) => enqueue(() => pullNow(quiet));
+
+async function saveAndBuild() {
+  if (await save()) tell({ type: "command", id: "build", args: "" });
+}
 
 async function saveNow(): Promise<boolean> {
   if (!doc) return true;
@@ -253,7 +317,8 @@ async function saveNow(): Promise<boolean> {
   }
 }
 
-async function pullNow(quiet: boolean): Promise<void> {
+/** `who` is set when the change feed asked for it: that pull names who changed the document. */
+async function pullNow(quiet: boolean, who?: string): Promise<void> {
   if (!doc) return;
   const id = doc.id;
   const was = commit;
@@ -265,6 +330,7 @@ async function pullNow(quiet: boolean): Promise<void> {
   }
   if (doc?.id !== id) return;
   take(o);
+  tell({ type: "pulled" });
   const conflicted: OpenFile[] = [];
   for (const f of files.values()) {
     const theirs = texts[f.path];
@@ -275,11 +341,14 @@ async function pullNow(quiet: boolean): Promise<void> {
     f.dirty = isDirty(f);
     if (m.conflicts) conflicted.push(f);
   }
+  if (current) tellSource(current);
   report();
   if (conflicted.length) {
     openFile(conflicted[0].path);
     conflicted[0].editor.goto(firstConflict(conflicted[0].editor.text), 0, true);
     message(`Both sides changed the same lines in ${conflicted.map((f) => f.path).join(", ")}: both versions are kept between <<<<<<< and >>>>>>> markers`, "error");
+  } else if (who) {
+    if (commit !== was) message(`${who} changed the document: reloaded ${commit.slice(0, 7)}${[...files.values()].some(isDirty) ? ", your unsaved edits merged in" : ""}`);
   } else if (!quiet) message(commit === was ? `Up to date at ${commit.slice(0, 7)}` : `Reloaded ${commit.slice(0, 7)}`);
 }
 
@@ -287,7 +356,15 @@ async function pullNow(quiet: boolean): Promise<void> {
 
 /** The commands this page runs. Every other one goes to native, which says so if it has none. */
 const RUN: Record<string, (args: string, bang: boolean) => void> = {
-  "save-build": () => void save(),
+  "save-build": () => void saveAndBuild(),
+  "forward-sync": () => {
+    if (!current) return;
+    const c = current.editor.vim.cursor;
+    tellSource(current);
+    tell({ type: "forward-sync", file: current.path, line: c.line + 1, col: c.ch });
+  },
+  "next-problem": () => stepProblem(1),
+  "prev-problem": () => stepProblem(-1),
   pull: () => void pull(),
   edit: (args) => (args ? openFile(args) : void pull()),
   files: (args) => (args ? openFile(args) : tell({ type: "command", id: "files", args })),
@@ -330,6 +407,8 @@ function installKeys(v: VimEngine) {
       }, { modes: ["n", "v"] });
     for (const k of c.keys ?? []) v.defineAction(k, () => runCommand(c.id));
   }
+  v.defineAction("<C-w>l", () => runCommand("focus-pdf"));
+  v.defineAction("<C-w>w", () => runCommand("focus-pdf"));
   v.defineAction("gt", (_e, c) => stepTab(1, c.hasCount ? c.count : undefined));
   v.defineAction("gT", (_e, c) => stepTab(-(c.hasCount ? c.count : 1)));
 }
@@ -344,6 +423,31 @@ on("command", ({ id, args }) => {
 });
 on("focus", () => current?.editor.focus());
 on("clipboard", ({ text }) => (clipboard = text));
+let pullTimer: ReturnType<typeof setTimeout> | undefined;
+on("remote-head", ({ commit: head, who }) => {
+  remoteHead = head;
+  if (head === commit) return;
+  clearTimeout(pullTimer);
+  // after a short wait, since edits come in bursts; a save running now may be what moved it
+  pullTimer = setTimeout(() => void enqueue(async () => {
+    if (remoteHead && remoteHead !== commit) await pullNow(false, who ?? "The server");
+  }), 400);
+});
+on("build-log", ({ log }) => {
+  problems = parseLog(log);
+  for (const f of files.values()) showProblems(f);
+  tell({ type: "problems", problems });
+});
+on("goto", ({ file, line, col }) => goTo(file, line, col));
+on("select-source", (t) => {
+  openFile(t.file);
+  if (current?.path !== t.file) return;
+  current.editor.selectVisual({ line: t.from.line - 1, ch: t.from.col }, { line: t.to.line - 1, ch: t.to.col }, t.mode);
+  if (t.note) message(t.note);
+});
+on("latch-scroll", ({ file, line }) => {
+  if (current?.path === file) current.editor.glideToLine(line, 0.3);
+});
 
 /** For Swift, which awaits the answer: saves everything and names what could not be saved. */
 async function saveAll(): Promise<string[]> {
@@ -353,10 +457,7 @@ async function saveAll(): Promise<string[]> {
 /** `_text` is for mac/Sources/Gate.swift, which checks what typing did. */
 Object.assign((window as unknown as { texdojo: object }).texdojo, { _saveAll: saveAll, _text: () => current?.editor.text ?? "" });
 
-const dark = window.matchMedia("(prefers-color-scheme: dark)");
-const applyTheme = () => (document.body.dataset.theme = dark.matches ? "terminal" : "paper");
-dark.addEventListener("change", applyTheme);
-applyTheme();
+followSystemTheme();
 
 tell({ type: "ready" });
 report();

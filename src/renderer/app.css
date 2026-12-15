@@ -199,7 +199,7 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 .pdf-click { position: absolute; width: 12px; height: 12px; border-radius: 6px; border: 2px solid var(--cmt); animation: ping .7s ease-out forwards; }
 @keyframes ping { to { transform: scale(2.4); opacity: 0; } }
 .pdf-note { position: absolute; bottom: 8px; left: 0; right: 0; text-align: center; font-size: 12px; pointer-events: none; }
-#pdf-pane.focused .pdf-scroll { box-shadow: inset 0 0 0 1px var(--accent); }
+#pdf-pane.focused .pdf-scroll, .native-pdf .pdf-scroll:focus { box-shadow: inset 0 0 0 1px var(--accent); }
 
 /* drawer */
 #drawer { flex: none; border-top: 1px solid var(--line); background: var(--panel2); display: flex; flex-direction: column; height: 220px; }

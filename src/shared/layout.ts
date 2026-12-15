@@ -6,7 +6,7 @@
 // come from there. The Claude chat pane is left out on purpose: the native app gives it its
 // own feel. See docs/layout.md.
 
-import { accelLabel, byId, type CommandDef } from "./commands.js";
+import { accelLabel, byId, COMMANDS, GROUPS, JUMP_KEYS, shortLabel, WITH_SELECTION, type CommandDef } from "./commands.js";
 
 /** Standard items both apps already know: Electron roles and their AppKit actions (docs/layout.md). */
 export type Role =
@@ -17,9 +17,9 @@ export type Role =
 /**
  * One menu item: a command id, "-" for a separator, a standard role, or an item the app
  * makes itself: "new-window", "close-window", "update" (Check for Updates… / Restart to
- * Update, which changes with the update state), "reload" and "devtools" (Electron only).
+ * Update, which changes with the update state), "reload" and "devtools" (Electron only), "sign-in" (native only).
  */
-export type MenuEntry = string | { role: Role } | { special: "new-window" | "close-window" | "update" | "reload" | "devtools" };
+export type MenuEntry = string | { role: Role } | { special: "new-window" | "close-window" | "update" | "reload" | "devtools" | "sign-in" };
 
 export interface Menu {
   /** "App" is the menu named after the app. */
@@ -77,7 +77,7 @@ export interface Layout {
 
 export const LAYOUT: Layout = {
   menus: [
-    { title: "App", items: [{ role: "about" }, { special: "update" }, "-", "settings", "-", { role: "services" }, "-", { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, "-", { role: "quit" }] },
+    { title: "App", items: [{ role: "about" }, { special: "update" }, "-", "settings", { special: "sign-in" }, "-", { role: "services" }, "-", { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, "-", { role: "quit" }] },
     {
       title: "File",
       items: [
@@ -219,5 +219,18 @@ export function layoutJson(): string {
     }),
   );
   const tips = Object.fromEntries(allBarItems().map((i) => [i.id, tooltip(i)]));
-  return JSON.stringify({ commands, tooltips: tips, ...LAYOUT }, null, 2) + "\n";
+  return JSON.stringify({ commands, tooltips: tips, ...LAYOUT, leader: leaderTable() }, null, 2) + "\n";
+}
+
+/** Every ␣ key with its overlay label, in table order: the native overlay and its panes' keys. */
+function leaderTable() {
+  const keys = COMMANDS.filter((c) => c.leader && !c.hidden).map((c) => ({
+    id: c.id,
+    key: c.leader,
+    label: shortLabel(c),
+    group: c.group,
+    panes: c.panes ?? null,
+    selection: !!c.visual || WITH_SELECTION.has(c.id),
+  }));
+  return { groups: GROUPS, keys, jumps: JUMP_KEYS.map(([key, label]) => ({ key, label })) };
 }

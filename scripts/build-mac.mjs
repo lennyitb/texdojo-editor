@@ -15,5 +15,17 @@ await build({
   target: "safari26",
   logLevel: "info",
 });
+// a module, since pdf.ts finds its worker through import.meta.url
+await build({
+  entryPoints: { pdf: "src/web/pdf-entry.ts" },
+  outdir: out,
+  bundle: true,
+  platform: "browser",
+  format: "esm",
+  target: "safari26",
+  logLevel: "info",
+});
+copyFileSync("src/web/pdf.html", `${out}/pdf.html`);
+copyFileSync("node_modules/pdfjs-dist/build/pdf.worker.min.mjs", `${out}/pdf.worker.min.mjs`);
 copyFileSync("src/web/editor.html", `${out}/editor.html`);
 copyFileSync("src/renderer/app.css", `${out}/app.css`);

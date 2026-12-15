@@ -696,6 +696,7 @@ function menu() {
       case "update": return updateMenuItem();
       case "reload": return { role: "reload", accelerator: "CmdOrCtrl+Alt+R" };
       case "devtools": return { role: "toggleDevTools" };
+      case "sign-in": return { label: "Server Login…", visible: false }; // native only; here `texdojo login` does it
     }
   };
   const tpl: MenuItemConstructorOptions[] = LAYOUT.menus.map((m) =>

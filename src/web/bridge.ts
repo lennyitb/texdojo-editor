@@ -3,6 +3,8 @@
 // ipcRenderer. Swift answers with JSON text, and its errors reject the promise. The other way,
 // Swift calls texdojo._emit(channel, payload).
 
+import type { SourceSelection } from "../renderer/pdf.js";
+import type { Diagnostic } from "../renderer/log.js";
 import type { Bridge } from "../shared/types.js";
 
 /**
@@ -25,6 +27,60 @@ export interface NativeEvents {
   focus: null;
   /** The system clipboard's text, sent whenever it may have changed (vim reads it synchronously). */
   clipboard: { text: string };
+  /** Main moved on the server (another Claude, an MCP edit, the CLI). */
+  "remote-head": { commit: string; who: string | null };
+  /** The latest build's TeX log: its problems go back to native and onto the lines. */
+  "build-log": { log: string };
+  /** Put the cursor there (1-based line, 0-based column or null), opening the file. */
+  goto: { file: string; line: number; col: number | null };
+  /** Select this range in visual mode. */
+  "select-source": SourceSelection;
+  /** The PDF was scrolled while latched: show this line, if the file is on screen. */
+  "latch-scroll": { file: string; line: number };
+}
+
+/** What native sends the PDF page (pdf-entry.ts). */
+export interface PdfEvents {
+  /** Show the build at texdojo://app/<base>/: pdf, synctex, sources and snippets. */
+  "show-build": { base: string; synctex: boolean; snippets: boolean; main: string };
+  clear: null;
+  /** The source file on screen, which scroll latching follows. */
+  "latch-file": { path: string | null };
+  /** A file's text as it is in the editor now. */
+  source: { path: string; text: string };
+  /** Forward search: highlight the word at this place in the source. */
+  "forward-sync": { file: string; line: number; col: number };
+  /** The source was scrolled: show the same place (a fractional line). */
+  follow: { file: string; line: number };
+  /** A command id from commands.ts, or a pane action from layout.ts (zoom-in, zoom-fit…). */
+  command: { id: string };
+  latch: { on: boolean };
+  /** Claude started a build: following picks up again after your own scrolling. */
+  "claude-build": null;
+  /** The page Claude looked at; `go` scrolls there too. */
+  "claude-page": { page: number; label: string; go: boolean };
+  focus: null;
+}
+
+/** What the PDF page tells native. */
+export type PdfMessage =
+  | { type: "ready" }
+  | { type: "pdf-state"; state: PdfState }
+  | { type: "message"; text: string; kind: "info" | "error" }
+  | { type: "clipboard"; text: string }
+  | { type: "command"; id: string; args: string }
+  | { type: "goto"; file: string; line: number; col: number | null; approximate: boolean }
+  | { type: "select-source"; selection: SourceSelection }
+  | { type: "latch-scroll"; file: string; line: number }
+  | { type: "menu"; text: string };
+
+export interface PdfState {
+  page: number;
+  pages: number;
+  scale: number;
+  fit: boolean;
+  /** ␣ is pending: the native overlay may show. */
+  leader: boolean;
 }
 
 /** What the page tells native, one way, for the chrome around the web view. */
@@ -34,11 +90,19 @@ export type PageMessage =
   | { type: "message"; text: string; kind: "info" | "error" }
   | { type: "clipboard"; text: string }
   /** A command the page does not run itself (documents, home, theme…). */
-  | { type: "command"; id: string; args: string };
+  | { type: "command"; id: string; args: string }
+  /** The files now match the server's newest commit: its build may be newer too. */
+  | { type: "pulled" }
+  /** The open file's text, after a pause in typing (the PDF page matches words against it). */
+  | { type: "source"; path: string; text: string }
+  /** ␣j: show this place in the PDF. */
+  | { type: "forward-sync"; file: string; line: number; col: number }
+  | { type: "source-scroll"; file: string; line: number }
+  | { type: "problems"; problems: Diagnostic[] };
 
 /** Everything the native tab bar, status bar and title show. */
 export interface PageState {
-  doc: { id: string; slug: string; title: string } | null;
+  doc: { id: string; slug: string; title: string; main: string } | null;
   commit: string;
   tabs: { path: string; dirty: boolean }[];
   current: string | null;
@@ -49,6 +113,9 @@ export interface PageState {
   col: number;
   showcmd: string;
   cmdline: string;
+  /** What was typed after a pending ␣ ("" right after it), or null: the native overlay shows it. */
+  leader: string | null;
+  visual: boolean;
   saving: boolean;
 }
 
@@ -73,8 +140,11 @@ export function makeBridge(post: (m: { method: string; args: unknown[] }) => Pro
 type Listener = (payload: never) => void;
 const listeners = new Map<string, Set<Listener>>();
 
-export function on<K extends keyof NativeEvents>(channel: K, fn: (payload: NativeEvents[K]) => void) {
-  (listeners.get(channel) ?? listeners.set(channel, new Set()).get(channel)!).add(fn as Listener);
+export const on = <K extends keyof NativeEvents>(channel: K, fn: (payload: NativeEvents[K]) => void) => listen(channel, fn as Listener);
+export const onPdf = <K extends keyof PdfEvents>(channel: K, fn: (payload: PdfEvents[K]) => void) => listen(channel, fn as Listener);
+
+function listen(channel: string, fn: Listener) {
+  (listeners.get(channel) ?? listeners.set(channel, new Set()).get(channel)!).add(fn);
 }
 
 function emit(channel: string, payload: unknown) {
@@ -90,4 +160,20 @@ export function installBridge(): { td: NativeBridge; tell: (m: PageMessage) => v
   const td = makeBridge((m) => calls.postMessage(m));
   (window as unknown as { texdojo: unknown }).texdojo = { ...td, _emit: emit };
   return { td, tell: (m) => void page.postMessage(m) };
+}
+
+/** The PDF page only listens and tells; it has no calls. */
+export function installPdfBridge(): (m: PdfMessage) => void {
+  const page = (window as NativeWindow).webkit?.messageHandlers?.texdojoPage;
+  if (!page) throw new Error("This page runs inside the native TeX dojo app");
+  (window as unknown as { texdojo: unknown }).texdojo = { _emit: emit };
+  return (m) => void page.postMessage(m);
+}
+
+/** The app's appearance, which native sets, decides between the two themes. */
+export function followSystemTheme() {
+  const dark = window.matchMedia("(prefers-color-scheme: dark)");
+  const apply = () => (document.body.dataset.theme = dark.matches ? "terminal" : "paper");
+  dark.addEventListener("change", apply);
+  apply();
 }
