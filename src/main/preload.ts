@@ -72,6 +72,7 @@ const bridge: Bridge = {
   buildBoard: inv("buildBoard") as Bridge["buildBoard"],
   boardOutputs: inv("boardOutputs") as Bridge["boardOutputs"],
   promote: inv("promote") as Bridge["promote"],
+  unwrap: inv("unwrap") as Bridge["unwrap"],
   print: inv("print") as Bridge["print"],
   pickFolder: inv("pickFolder") as Bridge["pickFolder"],
   createFromFolder: inv("createFromFolder") as Bridge["createFromFolder"],

@@ -74,6 +74,7 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | ⌘R | `:Goto` | Go to a section, figure, table or label (palette) |
 | ⌘; |  | Ex command line |
 | `␣o` | `:Outline [files \| outline]` | Outline and files panel (Tab switches between them) |
+|  | `:Unwrap` | Join hard-wrapped prose lines in the file (:'<,'>Unwrap for a range or the selection; the PDF stays the same) |
 | ⌘F | `:Find` | Find and replace |
 |  | `:AddFiles` | Add files to the document |
 | `␣v`, ⌘⇧O | `:Attach` | Attach a folder read-only |

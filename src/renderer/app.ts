@@ -1850,6 +1850,7 @@ const RUN: Record<string, (args: string, from: { visual?: boolean; bang?: boolea
   "review-resolution": () => void chats.reviewResolution(),
   "undo-resolution": () => void chats.undoResolution(),
   "resolve-with-claude": () => void resolveWithClaude(),
+  unwrap: (_a, from) => void unwrapLines(from.visual ? visualLines() : null),
   "conflict-ours": () => pickConflict("ours"),
   "conflict-theirs": () => pickConflict("theirs"),
   "conflict-both": () => pickConflict("both"),
@@ -2094,6 +2095,37 @@ function runCommand(id: string, args = "", from: { visual?: boolean; bang?: bool
   }
 }
 
+/** The source editor's visual selection as 0-based lines; it ends the selection. */
+function visualLines(): [number, number] | null {
+  const v = S.current?.editor.vim;
+  if (!v || !v.mode.startsWith("visual")) return null;
+  const r: [number, number] = [Math.min(v.anchor.line, v.cursor.line), Math.max(v.anchor.line, v.cursor.line)];
+  v.feed("<Esc>");
+  return r;
+}
+
+/**
+ * :Unwrap: joins hard-wrapped prose lines in the file, or in lines range[0]..range[1]
+ * (0-based), the server's way (the automatic unwrap of Claude's lines, applied to yours),
+ * so the PDF doesn't change. The result goes into the buffer as one undoable change.
+ */
+async function unwrapLines(range: [number, number] | null) {
+  const f = S.current;
+  if (!f || !S.doc || home.visible) return message("Open a file first");
+  if (!f.path.endsWith(".tex")) return message("Unwrap works on .tex files", "error");
+  const sent = f.editor.text;
+  let r: { text: string; joined: number };
+  try {
+    r = range ? await td.unwrap(S.doc.id, f.path, sent, range[0] + 1, range[1] + 1) : await td.unwrap(S.doc.id, f.path, sent);
+  } catch (e) {
+    return message(`Unwrap failed: ${(e as Error).message}`, "error");
+  }
+  if (!r.joined) return message(range ? "Nothing to unwrap in those lines" : "Nothing to unwrap");
+  if (S.current !== f || f.editor.text !== sent) return message("The file changed while unwrapping: run :Unwrap again", "error");
+  f.editor.replaceAll(r.text);
+  message(`Joined ${r.joined} line break${r.joined === 1 ? "" : "s"} (u undoes)`);
+}
+
 /** ⌘N: normal mode in whichever vim box has focus. */
 function normalMode() {
   const v = S.focus === "agent" ? chatBox.vim : S.current?.editor.vim;
@@ -2163,6 +2195,8 @@ function renderSelectionChip() {
 function installLeaderKeys(f: OpenFile) {
   const e = f.editor.vim;
   installCommandKeys(e, "source");
+  // :Unwrap takes a range (:'<,'>Unwrap, :%Unwrap, :10,20Unwrap); the table's entry has none
+  e.defineEx("Unwrap", (_e, range) => void unwrapLines(range));
   const act = (keys: string, fn: () => void) => e.defineAction(keys, () => fn());
   act("<C-w>l", () => setFocus("pdf"));
   act("<C-w><C-l>", () => setFocus("pdf"));

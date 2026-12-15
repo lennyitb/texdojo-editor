@@ -550,6 +550,7 @@ function setupIpc() {
   });
   handle("boardOutputs", boardOutputs);
   handle("promote", (id: string, name: string, snippet: string, force?: boolean) => need().promote(id, name, snippet, force));
+  handle("unwrap", (id: string, path: string, text: string, from?: number, to?: number) => need().unwrap(id, path, text, from, to));
   handle("versions", (id: string) => need().versions(id));
   handle("diff", (id: string, from: string, to: string) => need().diff(id, from, to));
   handle("sessions", (id: string) => need().sessions(id));
