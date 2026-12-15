@@ -41,7 +41,7 @@ export interface CommandDef {
 
 export const COMMANDS: CommandDef[] = [
   // panes
-  { id: "focus-editor", title: "Editor", label: "Go to the editor", group: "Panes", ex: ["Editor"], leader: "e", accel: "CmdOrCtrl+E", menu: "Go" },
+  { id: "focus-editor", title: "Editor", label: "Go to the editor (from the PDF with text selected: that text, in visual mode)", group: "Panes", ex: ["Editor"], leader: "e", accel: "CmdOrCtrl+E", menu: "Go" },
   { id: "focus-pdf", title: "PDF", label: "Go to the PDF", group: "Panes", ex: ["Pdf", "PDF"], leader: "p", menu: "Go" },
   { id: "focus-chat", title: "Claude Chat", label: "Go to the Claude chat", group: "Panes", ex: ["Chat"], accel: "CmdOrCtrl+K", menu: "Go" },
   { id: "normal-mode", title: "Normal Mode", label: "Normal mode (leave insert mode)", group: "Panes", accel: "CmdOrCtrl+N", menu: "Go" },

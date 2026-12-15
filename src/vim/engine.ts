@@ -944,6 +944,19 @@ export class VimEngine {
     this.mode = mode;
   }
 
+  /**
+   * Starts a visual selection from outside the keyboard (a selection in the PDF): anchor to
+   * cursor, both inclusive. gv brings it back later, as for one made with v.
+   */
+  selectVisual(anchor: Pos, cursor: Pos, mode: "visual" | "visual-line" = "visual") {
+    if (this.mode.startsWith("visual")) this.exitVisual();
+    this.anchor = this.doc.clip(anchor);
+    this.cursor = this.doc.clip(cursor);
+    this.curswant = this.cursor.ch;
+    this.mode = mode;
+    this.saveVisual();
+  }
+
   exitVisual() {
     this.saveVisual();
     this.mode = "normal";

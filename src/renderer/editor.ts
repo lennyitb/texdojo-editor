@@ -385,6 +385,14 @@ export class SourceEditor implements VimHost {
     if (flash) setTimeout(() => this.decorate(), 950);
   }
 
+  /** Selects a range in visual mode (from a selection in the PDF) and scrolls it into view. */
+  selectVisual(from: Pos, to: Pos, mode: "visual" | "visual-line") {
+    if (this.vim.mode !== "normal") this.vim.feed("<Esc>");
+    this.vim.jumps.push({ ...this.vim.cursor });
+    this.vim.selectVisual(from, to, mode);
+    this.render("center");
+  }
+
   // ------------------------------------------------------------------ input
 
   private mapTimer: ReturnType<typeof setTimeout> | null = null;

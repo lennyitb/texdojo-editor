@@ -63,6 +63,7 @@ const bridge: Bridge = {
   exportDoc: inv("exportDoc") as Bridge["exportDoc"],
   exportSnippet: inv("exportSnippet") as Bridge["exportSnippet"],
   copyImage: inv("copyImage") as Bridge["copyImage"],
+  previewMenu: inv("previewMenu") as Bridge["previewMenu"],
   appendToDocument: inv("appendToDocument") as Bridge["appendToDocument"],
   boards: inv("boards") as Bridge["boards"],
   classApi: inv("classApi") as Bridge["classApi"],

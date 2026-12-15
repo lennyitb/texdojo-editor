@@ -173,6 +173,21 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 .pdf-snip-label.current { color: var(--ink); font-weight: 600; }
 .pdf-snip-note { align-self: center; max-width: min(560px, 90%); font: 12px/1.4 system-ui, sans-serif; color: var(--mute); }
 .kind-badge { margin-left: 6px; padding: 0 5px; border-radius: 3px; font-size: 10px; letter-spacing: .02em; vertical-align: 1px; border: 1px solid var(--line); color: var(--mute); }
+/* Selectable text over each page: pdf.js TextLayer spans, transparent, sized by --total-scale-factor */
+.pdf-page { --total-scale-factor: 1; --scale-round-x: 1px; --scale-round-y: 1px; }
+.pdf-page .textLayer { position: absolute; left: 0; top: 0; text-align: initial; overflow: clip; opacity: 1; line-height: 1; letter-spacing: normal; word-spacing: normal; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; caret-color: transparent; z-index: 0; color-scheme: only light;
+  --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
+.pdf-page .textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; user-select: text; }
+.pdf-page .textLayer > :not(.markedContent), .pdf-page .textLayer .markedContent span:not(.markedContent) { z-index: 1; --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height)); --scale-x: 1; --rotate: 0deg; transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
+.pdf-page .textLayer .markedContent { display: contents; }
+.pdf-page .textLayer ::selection { background: color-mix(in srgb, var(--accent, #2c3fd1) 28%, transparent); color: transparent; }
+.pdf-page .textLayer br::selection { background: transparent; }
+.pdf-page .textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; user-select: none; }
+.pdf-page .textLayer.selecting .endOfContent { top: 0; }
+.pdf-page .textLayer[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.pdf-page .textLayer[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.pdf-page .textLayer[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+.pdf-scroll, .pdf-page canvas, .pdf-snip-head, .pdf-board-bar { user-select: none; }
 .pdf-overlay { position: absolute; inset: 0; pointer-events: none; }
 .pdf-links { position: absolute; inset: 0; pointer-events: none; }
 .pdf-link { position: absolute; pointer-events: auto; cursor: pointer; border-radius: 2px; }

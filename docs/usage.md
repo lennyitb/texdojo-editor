@@ -23,7 +23,7 @@ and the chat box's normal mode, except where a command only makes sense in the e
 <!-- keys:start -->
 | Keys | Ex command | Does |
 | --- | --- | --- |
-| `␣e`, ⌘E | `:Editor` | Go to the editor |
+| `␣e`, ⌘E | `:Editor` | Go to the editor (from the PDF with text selected: that text, in visual mode) |
 | `␣p` | `:Pdf` `:PDF` | Go to the PDF |
 | ⌘K | `:Chat` | Go to the Claude chat |
 | ⌘N |  | Normal mode (leave insert mode) |
@@ -134,7 +134,10 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | ⌥← ⌥→, ⌘← ⌘→, ⌘↑ ⌘↓, ⌥↑ ⌥↓ | macOS moves (word, line, document, paragraph) in every mode; with ⇧ they select in visual mode |
 | ⌥⌫ ⌘⌫, ⌥⌦ ⌘⌦ | Delete a word, or to the line start or end, back or forward |
 | Mouse drag | Visual selection; double click a word, triple click a line, shift click extends |
-| double-click or ⌘-click in the PDF | Jump to the source word |
+| double-click or ⌘-click in the PDF | Jump to the source word. A double click held down (or dragged) selects words instead |
+| select text in the PDF | Drag, double click and hold, triple click. ⌘C or `y` copies it as clean text (lines joined, hyphenation undone, ligatures expanded); Esc clears it |
+| ⌘-click the PDF selection, or `␣e` | The editor, with the same source range selected in visual mode (`gv` brings it back later). The status line says when a range is approximate (an end in math, a table or a picture) |
+| right-click in the PDF | Look Up, Copy, Copy as LaTeX Source, Show in Editor, Ask Claude About This, Search with Google, Speech |
 | click a link in the PDF | Follow it: `\ref`, `\cite` and contents entries jump within the PDF, `\url` and `\href` open in the browser. Back with `␣[`, `⌃o`, `⌘[` or the mouse's back button; forward with `␣]`, `⌃i`, `⌘]`. ⌘-click a link to jump to its source instead |
 | ⏎, ⇧⏎ in the chat box | Send; new line. The box is vim: it opens in insert mode, Esc gives normal mode, a second Esc goes back to the source |
 | ⌘. (or ⌃C while Claude works) | Stop Claude's current turn. Escape never does |

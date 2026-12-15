@@ -9,6 +9,7 @@ import type { SnippetBuild, SnippetInfo } from "../shared/types.js";
 import { fromView, rectFromView, rectToView, toView } from "./pagebox.js";
 import { actionPage, destPoint, JumpList, pageLinks, type LinkAnnotation, type LinkTarget } from "./links.js";
 import { contextAt, locateWord, refineWithWords, runsToWords, sourceContextAt, type PdfWord, type TextRun } from "../synctex/words.js";
+import { agreement, copyText, endColumn, endContext, wordAtCaret, type SelRun } from "../synctex/selection.js";
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("./pdf.worker.min.mjs", import.meta.url).toString();
 
@@ -20,15 +21,44 @@ export interface ReverseTarget {
   approximate: boolean;
 }
 
+/** A range of the source picked from a selection in the PDF (lines 1-based, columns 0-based). */
+export interface SourceSelection {
+  file: string;
+  from: { line: number; col: number };
+  /** Inclusive, as vim's visual mode holds it. */
+  to: { line: number; col: number };
+  mode: "visual" | "visual-line";
+  approximate: boolean;
+  /** Why it is approximate, for the status line. */
+  note: string;
+}
+
+/** A right-click in the preview: what is selected there, and where. */
+export interface PdfContextMenu {
+  /** The selection as it would be copied ("" when nothing is selected). */
+  text: string;
+  /** The click, for a jump to the source when nothing is selected. */
+  at: MouseEvent;
+}
+
+/** A double click that comes up within this many ms jumps to the source; held longer, it selects. */
+export const DOUBLE_CLICK_HOLD_MS = 250;
+
 export interface PdfCallbacks {
   /** Source text of a file as it is now, for word checks. */
   sourceOf(file: string): string | null;
   onReverse(t: ReverseTarget): void;
+  /** ⌘-click on a selection (or ␣e with one): show this range in the editor, in visual mode. */
+  onSelectSource?(t: SourceSelection): void;
+  /** Right-click on the pages. */
+  onContextMenu?(m: PdfContextMenu): void;
   /** PDF scrolled by the user while latched: the source should follow. */
   onLatchScroll(file: string, line: number): void;
   onStatus(): void;
   /** A button on a snippet board: on a variant's page (sn), or on the board bar (sn null). */
   onSnippetAction?(action: SnippetAction, sn: SnippetInfo | null, arg?: string): void;
+  /** Writes text to the system clipboard (y on a selection). */
+  clipboardWrite?(text: string): void;
 }
 
 /** What the buttons over a board's pages and on its bar do. */
@@ -63,6 +93,9 @@ interface PageView {
   rot: number;
   rendered: number; // scale it was rendered at, 0 when not
   words: PdfWord[] | null;
+  /** Selectable text (pdf.js TextLayer), above the canvas and below the links. */
+  text: HTMLDivElement;
+  textLoaded: boolean;
   /** Clickable link boxes, above the canvas. */
   links: HTMLDivElement;
   linksLoaded: boolean;
@@ -136,8 +169,17 @@ export class PdfPane {
         else this.forward();
       }
     });
-    this.scroller.addEventListener("dblclick", (e) => this.onClick(e));
-    this.scroller.addEventListener("click", (e) => (e.metaKey || e.ctrlKey) && this.onClick(e));
+    // Text selection: a double click that comes straight back up jumps to the source as it
+    // always has; one held down (or dragged) keeps the word selected, as in any Mac app.
+    this.scroller.addEventListener("mousedown", (e) => this.onDown(e), true);
+    this.scroller.addEventListener("mouseup", (e) => this.onUp(e));
+    this.scroller.addEventListener("click", (e) => (e.metaKey || e.ctrlKey) && this.onCmdClick(e));
+    this.scroller.addEventListener("dragstart", (e) => this.cmdOnSelection && e.preventDefault());
+    this.scroller.addEventListener("contextmenu", (e) => this.onContextMenu(e));
+    window.addEventListener("mouseup", () => {
+      for (const l of this.pagesEl.querySelectorAll(".textLayer.selecting")) l.classList.remove("selecting");
+    });
+    this.scroller.addEventListener("copy", (e) => this.onCopy(e));
     this.scroller.addEventListener("keydown", (e) => this.onKey(e));
     new ResizeObserver(() => this.fitWidth && this.doc && this.relayout()).observe(this.scroller);
   }
@@ -170,7 +212,7 @@ export class PdfPane {
       const ph = y1 - y0;
       const rot = (((p.rotate ?? 0) % 360) + 360) % 360;
       const turned = rot === 90 || rot === 270;
-      views.push({ n, div: null as unknown as HTMLDivElement, canvas: null, overlay: null as unknown as HTMLDivElement, width: turned ? ph : pw, height: turned ? pw : ph, pw, ph, rot, rendered: 0, words: null, links: null as unknown as HTMLDivElement, linksLoaded: false });
+      views.push({ n, div: null as unknown as HTMLDivElement, canvas: null, overlay: null as unknown as HTMLDivElement, width: turned ? ph : pw, height: turned ? pw : ph, pw, ph, rot, rendered: 0, words: null, text: null as unknown as HTMLDivElement, textLoaded: false, links: null as unknown as HTMLDivElement, linksLoaded: false });
     }
     const scale = this.fitWidth ? this.fitScale(views) : this.scale;
     // draw the pages that will be visible before swapping
@@ -412,6 +454,11 @@ export class PdfPane {
     d.dataset.page = String(v.n);
     d.style.width = `${v.width * this.scale}px`;
     d.style.height = `${v.height * this.scale}px`;
+    d.style.setProperty("--total-scale-factor", String(this.scale));
+    const t = document.createElement("div");
+    t.className = "textLayer";
+    d.appendChild(t);
+    v.text = t;
     const l = document.createElement("div");
     l.className = "pdf-links";
     d.appendChild(l);
@@ -464,6 +511,7 @@ export class PdfPane {
     v.canvas = c;
     v.rendered = scale;
     if (!v.linksLoaded) this.loadLinks(v);
+    if (!v.textLoaded) this.loadText(v);
   }
 
   private queue(n: number) {
@@ -497,6 +545,7 @@ export class PdfPane {
     for (const v of this.pages) {
       v.div.style.width = `${v.width * this.scale}px`;
       v.div.style.height = `${v.height * this.scale}px`;
+      v.div.style.setProperty("--total-scale-factor", String(this.scale));
       if (v.canvas) {
         v.canvas.style.width = v.div.style.width;
         v.canvas.style.height = v.div.style.height;
@@ -823,6 +872,331 @@ export class PdfPane {
     setTimeout(() => d.remove(), 700);
   }
 
+  /** Reverse search at a mouse position, as a ⌘-click does (the menu's Show in Editor). */
+  reverseAt(e: MouseEvent) {
+    void this.onClick(e);
+  }
+
+  // ------------------------------------------------------------------ text selection
+
+  /** Draws a page's selectable text: transparent spans over the glyphs, scaled by CSS on zoom. */
+  private async loadText(v: PageView) {
+    const doc = this.doc;
+    if (!doc) return;
+    v.textLoaded = true;
+    try {
+      const page = await doc.getPage(v.n);
+      if (this.doc !== doc) return;
+      const layer = new pdfjs.TextLayer({ textContentSource: page.streamTextContent(), container: v.text, viewport: page.getViewport({ scale: 1 }) });
+      await layer.render();
+      if (this.doc !== doc) return;
+      // pdf.js's trick for smooth drags: while selecting, this covers the page so a drag over
+      // a gap between lines doesn't jump to the end of the page
+      const end = document.createElement("div");
+      end.className = "endOfContent";
+      v.text.appendChild(end);
+    } catch {
+      v.textLoaded = false;
+    }
+  }
+
+  /** The selection, when it lies in the pages. */
+  private selRange(): Range | null {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+    const r = sel.getRangeAt(0);
+    return this.pagesEl.contains(r.commonAncestorContainer) ? r : null;
+  }
+
+  hasSelection(): boolean {
+    const r = this.selRange();
+    return !!r && !!r.toString().trim();
+  }
+
+  clearSelection() {
+    if (this.selRange()) window.getSelection()?.removeAllRanges();
+  }
+
+  /** The selected pieces of text with their boxes on the page as shown, in points. */
+  private selectedRuns(r: Range): SelRun[] {
+    const out: SelRun[] = [];
+    for (const v of this.pages) {
+      if (!v.textLoaded || !r.intersectsNode(v.div)) continue;
+      const pr = v.div.getBoundingClientRect();
+      const s = this.scale;
+      for (const sp of v.text.querySelectorAll<HTMLElement>("span:not(.markedContent)")) {
+        const node = sp.firstChild;
+        if (!node || node.nodeType !== Node.TEXT_NODE || !r.intersectsNode(node)) continue;
+        const str = node.textContent ?? "";
+        const a = node === r.startContainer ? r.startOffset : 0;
+        const b = node === r.endContainer ? r.endOffset : str.length;
+        if (b <= a || !str.length) continue;
+        const br = sp.getBoundingClientRect();
+        out.push({
+          text: str.slice(a, b),
+          page: v.n,
+          x: (br.left - pr.left + (br.width * a) / str.length) / s,
+          y: (br.top - pr.top) / s,
+          w: (br.width * (b - a)) / str.length / s,
+          h: br.height / s,
+        });
+      }
+    }
+    return out;
+  }
+
+  /** The selection as text to paste ("" when nothing is selected here). */
+  selectedText(): string {
+    const r = this.selRange();
+    return r ? copyText(this.selectedRuns(r), (a, b) => this.hyphenInSource(a, b)) : "";
+  }
+
+  /** Whether "a-b" is written with its hyphen in the source, so a line-end hyphen stays. */
+  private hyphenInSource(a: string, b: string): boolean {
+    const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(`(^|[^\\p{L}])${esc(a)}-${esc(b)}`, "iu");
+    for (const t of this.builtText.values()) if (re.test(t)) return true;
+    return false;
+  }
+
+  private onCopy(e: ClipboardEvent) {
+    const t = this.selectedText();
+    if (!t || !e.clipboardData) return;
+    e.clipboardData.setData("text/plain", t);
+    e.preventDefault();
+  }
+
+  /** Copies the selection (y, and the menu's Copy). */
+  copySelection(): boolean {
+    const t = this.selectedText();
+    if (!t) return false;
+    this.cb.clipboardWrite?.(t);
+    const n = t.split(/\s+/).filter(Boolean).length;
+    this.message = `Copied ${n} word${n === 1 ? "" : "s"}`;
+    this.cb.onStatus();
+    return true;
+  }
+
+  private dbl: { t: number; x: number; y: number } | null = null;
+  /** A ⌘-mousedown landed on the selection: the click that follows sends it to the editor. */
+  private cmdOnSelection = false;
+
+  private onDown(e: MouseEvent) {
+    if (e.button !== 0) return;
+    this.cmdOnSelection = false;
+    if ((e.metaKey || e.ctrlKey) && this.inSelection(e.clientX, e.clientY)) {
+      // keep the selection: no collapse, no drag
+      this.cmdOnSelection = true;
+      e.preventDefault();
+      this.scroller.focus({ preventScroll: true });
+      return;
+    }
+    ((e.target as HTMLElement).closest?.(".textLayer") as HTMLElement | null)?.classList.add("selecting");
+    this.dbl = e.detail === 2 ? { t: performance.now(), x: e.clientX, y: e.clientY } : null;
+  }
+
+  private onUp(e: MouseEvent) {
+    const d = this.dbl;
+    this.dbl = null;
+    if (!d || e.button !== 0 || e.detail !== 2) return;
+    if ((e.target as HTMLElement).closest(".pdf-link, button, select, .pdf-snip-head, .pdf-board-bar")) return;
+    // held, or dragged by words: a selection, not a jump
+    if (performance.now() - d.t >= DOUBLE_CLICK_HOLD_MS || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return;
+    window.getSelection()?.removeAllRanges();
+    void this.onClick(e);
+  }
+
+  private onCmdClick(e: MouseEvent) {
+    if (this.cmdOnSelection) {
+      this.cmdOnSelection = false;
+      e.preventDefault();
+      void this.sendSelection();
+      return;
+    }
+    this.clearSelection();
+    void this.onClick(e);
+  }
+
+  private inSelection(x: number, y: number): boolean {
+    const r = this.selRange();
+    if (!r) return false;
+    for (const q of r.getClientRects()) if (x >= q.left - 1 && x <= q.right + 1 && y >= q.top - 1 && y <= q.bottom + 1) return true;
+    return false;
+  }
+
+  private onContextMenu(e: MouseEvent) {
+    if (!(e.target as HTMLElement).closest(".pdf-page")) return;
+    e.preventDefault();
+    this.cb.onContextMenu?.({ text: this.selectedText(), at: e });
+  }
+
+  /**
+   * Where a selection end sits, from its text node: one character's box beside the caret,
+   * turned into page points as shown.
+   */
+  private caretAt(node: Node, offset: number, side: "start" | "end"): { v: PageView; x: number; y: number; inWord: number; word: string } | null {
+    let text: Text | null = null;
+    let off = offset;
+    if (node.nodeType === Node.TEXT_NODE) text = node as Text;
+    else {
+      // between elements: the first text after the start, or the last before the end
+      const walk = document.createTreeWalker(this.pagesEl, NodeFilter.SHOW_TEXT);
+      const kid = side === "start" ? node.childNodes[offset] : node.childNodes[offset - 1];
+      if (side === "start") {
+        walk.currentNode = kid ?? node;
+        text = (kid && kid.nodeType === Node.TEXT_NODE ? kid : walk.nextNode()) as Text | null;
+        off = 0;
+      } else {
+        walk.currentNode = kid ?? node;
+        if (kid) {
+          let last: Node | null = null;
+          const inner = document.createTreeWalker(kid, NodeFilter.SHOW_TEXT);
+          for (let n = inner.nextNode(); n; n = inner.nextNode()) last = n;
+          text = (last ?? (kid.nodeType === Node.TEXT_NODE ? kid : walk.previousNode())) as Text | null;
+        } else text = walk.previousNode() as Text | null;
+        off = text?.length ?? 0;
+      }
+    }
+    if (!text || !text.length) return null;
+    off = Math.max(0, Math.min(text.length, off));
+    // a selection that starts on a space starts at the word after it (and an end, before it)
+    if (side === "start") while (off < text.length - 1 && /\s/.test(text.data[off])) off++;
+    else while (off > 1 && /\s/.test(text.data[off - 1])) off--;
+    // the character after the caret (its left edge) or the one before it (its right edge)
+    const after = side === "start" ? off < text.length : off === 0;
+    const r = document.createRange();
+    if (after) {
+      r.setStart(text, off);
+      r.setEnd(text, off + 1);
+    } else {
+      r.setStart(text, off - 1);
+      r.setEnd(text, off);
+    }
+    const q = r.getBoundingClientRect();
+    if (!q.height) return null;
+    // the middle of that character finds the word; the text itself says how far into it the
+    // caret is (glyph widths vary too much to tell from where it sits)
+    let inWord = 0;
+    const str = text.data;
+    while (off - inWord > 0 && /\S/.test(str[off - inWord - 1])) inWord++;
+    // the whole word the caret's character belongs to
+    const c = after ? off : off - 1;
+    let a = c;
+    let b = c + 1;
+    while (a > 0 && /\S/.test(str[a - 1])) a--;
+    while (b < str.length && /\S/.test(str[b])) b++;
+    const word = /\S/.test(str[c] ?? "") ? str.slice(a, b) : "";
+    const at = this.pointAt((q.left + q.right) / 2, q.top + q.height / 2);
+    return at ? { v: at.v, x: at.x, y: at.y, inWord, word } : null;
+  }
+
+  /** One end of a selection in the source: exact when its word was found there. */
+  private async selectionEnd(p: { v: PageView; x: number; y: number; inWord: number; word: string }, side: "start" | "end") {
+    if (!this.st) return null;
+    const words = await this.wordsOf(p.v.n);
+    const boxes = words.map((w) => rectToView(p.v, w));
+    const at = wordAtCaret(words, boxes, p.x, p.y, side);
+    if (!at) return null;
+    // Word boxes are spread by character count, so near a word's edge the box can belong to
+    // its neighbour: when the text says otherwise, take the nearest word with that text.
+    if (p.word && words[at.idx].text !== p.word) {
+      for (let d = 1; d <= 3; d++) {
+        const k = [at.idx - d, at.idx + d].find((i) => words[i]?.text === p.word);
+        if (k !== undefined) {
+          at.idx = k;
+          break;
+        }
+      }
+    }
+    // a start mid-word, or an end anywhere in a word: the count from the text is exact
+    if (p.inWord > 0 || side === "start") at.offset = Math.min(p.inWord, words[at.idx].text.length);
+    const w = words[at.idx];
+    const hit = reverse(this.st, p.v.n, w.x + w.w / 2, w.y + w.h / 2);
+    if (!hit) return null;
+    const src = this.cb.sourceOf(hit.file);
+    const line = this.fromBuilt(hit.file, hit.line);
+    if (src == null) return { file: hit.file, line, col: null as number | null, lines: [] as string[] };
+    const lines = src.split("\n");
+    // a word hyphenated at a line end is one word in the source: measure the offset in it whole
+    let whole = w.text;
+    let offset = at.offset;
+    const prev = words[at.idx - 1];
+    const next = words[at.idx + 1];
+    const split = (x: string, y: string) => /\p{L}-$/u.test(x) && /^\p{Ll}/u.test(y);
+    if (prev && split(prev.text, w.text)) {
+      whole = prev.text.slice(0, -1) + w.text;
+      offset += prev.text.length - 1;
+    } else if (next && split(w.text, next.text)) {
+      whole = w.text.slice(0, -1) + next.text;
+      offset = Math.min(offset, w.text.length - 1);
+    }
+    const m = refineWithWords(lines, line, endContext(words, at.idx));
+    if (m && m.confident) return { file: hit.file, line: m.line, col: endColumn(lines, m, whole, offset, side) as number | null, lines };
+    return { file: hit.file, line, col: null as number | null, lines };
+  }
+
+  /** The source range of the selection, for visual mode; null when it can't be placed. */
+  async selectionToSource(): Promise<SourceSelection | null> {
+    const r = this.selRange();
+    if (!r || !this.st) return null;
+    const text = r.toString();
+    const ps = this.caretAt(r.startContainer, r.startOffset, "start");
+    const pe = this.caretAt(r.endContainer, r.endOffset, "end");
+    let a = ps ? await this.selectionEnd(ps, "start") : null;
+    let b = pe ? await this.selectionEnd(pe, "end") : null;
+    if (!a && !b) return null;
+    a ??= { ...b!, col: null };
+    b ??= { ...a, col: null };
+    let note = "";
+    if (b.file !== a.file) {
+      note = `The selection runs out of ${a.file}: selected only its part there`;
+      b = { ...a, col: null };
+    }
+    const lines = a.lines;
+    const len = (l: number) => (lines[l - 1] ?? "").length;
+    const swapped = b.line < a.line || (b.line === a.line && a.col != null && b.col != null && b.col <= a.col);
+    if (swapped) [a, b] = [{ ...b, col: null }, { ...a, col: null }];
+    let mode: SourceSelection["mode"] = "visual";
+    let from: { line: number; col: number };
+    let toEx: { line: number; col: number };
+    let approximate = true;
+    if (a.col != null && b.col != null) {
+      from = { line: a.line, col: a.col };
+      toEx = { line: b.line, col: b.col };
+      approximate = agreement(lines, from, toEx, text) < 0.7;
+      if (approximate && !note) note = "Approximate: the source between the ends doesn't match the selection well";
+    } else if (a.col != null || b.col != null) {
+      from = a.col != null ? { line: a.line, col: a.col } : { line: a.line, col: (lines[a.line - 1] ?? "").search(/\S|$/) };
+      toEx = b.col != null ? { line: b.line, col: b.col } : { line: b.line, col: len(b.line) };
+      note ||= "Approximate: one end couldn't be matched word for word (math, a table, a picture)";
+    } else {
+      mode = "visual-line";
+      from = { line: a.line, col: 0 };
+      toEx = { line: b.line, col: 0 };
+      note ||= "Approximate: no words to match at either end of the selection";
+    }
+    // vim holds the last selected character, not the one after it
+    let to = toEx;
+    if (mode === "visual") {
+      if (toEx.col > 0) to = { line: toEx.line, col: toEx.col - 1 };
+      else if (toEx.line > from.line) to = { line: toEx.line - 1, col: Math.max(0, len(toEx.line - 1) - 1) };
+      if (to.line < from.line || (to.line === from.line && to.col < from.col)) to = { ...from };
+    }
+    return { file: a.file, from, to, mode, approximate: approximate || !!note, note };
+  }
+
+  /** ⌘-click on the selection, or ␣e with one: the range in the editor, in visual mode. */
+  async sendSelection(): Promise<boolean> {
+    const t = await this.selectionToSource();
+    if (!t) {
+      this.message = this.st ? "Couldn't place the selection in the source" : "No SyncTeX in this build";
+      this.cb.onStatus();
+      return false;
+    }
+    this.cb.onSelectSource?.(t);
+    return true;
+  }
+
   // ------------------------------------------------------------------ links
 
   /** Places a link jumped from, for ⌃o / ␣[ (back) and ⌃i / ␣] (forward). */
@@ -966,7 +1340,9 @@ export class PdfPane {
     const page = () => this.pages[this.position().page - 1]?.div.offsetHeight ?? s.clientHeight;
     const by = (dy: number) => s.scrollBy({ top: dy });
     let handled = true;
-    if (this.pending === "g" && k === "g") s.scrollTop = 0;
+    if (k === "y" && !this.pending && this.hasSelection()) this.copySelection();
+    else if (k === "Escape" && this.hasSelection()) this.clearSelection();
+    else if (this.pending === "g" && k === "g") s.scrollTop = 0;
     else if (this.pending === "g" && (k === "t" || k === "T")) this.onTab?.(k === "t" ? 1 : -1);
     else if (k === "o" && e.ctrlKey) this.back();
     else if ((k === "i" || k === "Tab") && e.ctrlKey) this.forward();
