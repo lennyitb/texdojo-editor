@@ -103,6 +103,7 @@ export const COMMANDS: CommandDef[] = [
   { id: "palette-outline", title: "Go to Section…", label: "Go to a section, figure, table or label (palette)", group: "Files", ex: ["Goto"], accel: "CmdOrCtrl+R", menu: "Go" },
   { id: "palette-ex", title: "Ex Command…", label: "Ex command line", group: "Files", accel: "CmdOrCtrl+;", menu: "Go" },
   { id: "outline", short: "Outline and files", title: "Outline", label: "Outline and files panel (Tab switches between them)", group: "Files", ex: ["Outline"], args: "[files | outline]", leader: "o", menu: "View" },
+  { id: "unwrap", label: "Join hard-wrapped prose lines in the file (:'<,'>Unwrap for a range or the selection; the PDF stays the same)", group: "Files", ex: ["Unwrap"], panes: ["source"] },
   { id: "find", title: "Find and Replace", label: "Find and replace", group: "Files", ex: ["Find"], accel: "CmdOrCtrl+F", menu: "File" },
   { id: "add-files", title: "Add Files…", label: "Add files to the document", group: "Files", ex: ["AddFiles"], menu: "File" },
   { id: "attach", short: "Attach a folder", title: "Attach Folder Read-Only…", label: "Attach a folder read-only", group: "Files", ex: ["Attach"], leader: "v", accel: "CmdOrCtrl+Shift+O", menu: "File" },

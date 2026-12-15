@@ -2,7 +2,7 @@
 // never leaves this process.
 
 import { gunzipSync, gzipSync } from "node:zlib";
-import type { AcceptMode, AgentRun, Board, BoardCreated, NewBoard, PromoteResult, SnippetBuild, DocEvent, DocumentInfo, RunEvent, RunTurn, SaveResult, Session, StartRun, StreamEvent, Version, Volume } from "../shared/types.js";
+import type { AcceptMode, AgentRun, Board, BoardCreated, NewBoard, PromoteResult, SnippetBuild, DocEvent, DocumentInfo, RunEvent, RunTurn, SaveResult, Session, UnwrapResult, StartRun, StreamEvent, Version, Volume } from "../shared/types.js";
 import { readTar, writeTar, type TarEntry } from "./tar.js";
 
 export class ApiError extends Error {
@@ -210,6 +210,10 @@ export class Api {
 
   promote(id: string, name: string, snippet: string, force = false) {
     return this.post<PromoteResult>(`/documents/${enc(id)}/boards/${enc(name)}/promote`, { snippet, force });
+  }
+
+  unwrap(id: string, path: string, text: string, from?: number, to?: number) {
+    return this.post<UnwrapResult>(`/documents/${enc(id)}/unwrap`, { path, text, from, to });
   }
 
   versions(id: string, limit = 50) {

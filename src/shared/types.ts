@@ -105,6 +105,12 @@ export interface PromoteResult {
   message: string;
 }
 
+/** POST /documents/{id}/unwrap: the joined text and how many line breaks went. */
+export interface UnwrapResult {
+  text: string;
+  joined: number;
+}
+
 export interface Version {
   commit: string;
   parents: string[];
@@ -414,6 +420,8 @@ export interface Bridge {
   /** A board's last kept build: its PDF, SyncTeX and snippets (all null when it has none). */
   boardOutputs(id: string, name: string): Promise<BuildOutputs>;
   promote(id: string, name: string, snippet: string, force?: boolean): Promise<PromoteResult>;
+  /** Joins hard-wrapped prose lines of a .tex file's text (lines from..to, 1-based; all when left out). Saves nothing. */
+  unwrap(id: string, path: string, text: string, from?: number, to?: number): Promise<UnwrapResult>;
   /** Opens the system print dialog for pages drawn by the renderer; false if cancelled. */
   print(title: string, pages: PrintPage[]): Promise<boolean>;
   /** Starts dragging document files out of the window (call from dragstart). */
