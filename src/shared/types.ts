@@ -373,6 +373,8 @@ export interface SpecimenResult {
   errors: SpecimenProblem[];
   warnings: SpecimenProblem[];
   boxes: SpecimenProblem[];
+  /** Parts of the specimen left out because they failed in this class (older servers: missing). */
+  skipped?: SpecimenProblem[];
   built_at: string;
 }
 

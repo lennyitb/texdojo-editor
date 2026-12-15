@@ -683,6 +683,7 @@ body.construction .specimen-bar { background: linear-gradient(var(--hazard-soft)
 .spec-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .spec-row select { font: inherit; font-size: 12px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 5px; padding: 1px 4px; max-width: 170px; }
 .spec-label { font: 600 10px "IBM Plex Mono", monospace; letter-spacing: .12em; padding: 1px 6px; border-radius: 3px; background: var(--hazard); color: var(--hazard-ink); }
+.spec-name { font-weight: 600; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 22em; cursor: default; }
 .spec-problems.bad { color: var(--err); border-color: color-mix(in srgb, var(--err) 50%, var(--line)); }
 .spec-problems.warn { color: var(--warn); }
 .spec-problems.ok { color: var(--ok); }
