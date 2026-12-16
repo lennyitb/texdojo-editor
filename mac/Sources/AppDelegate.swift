@@ -91,6 +91,10 @@ import UserNotifications
 
     @objc func runMenuCommand(_ item: NSMenuItem) {
         guard let id = item.representedObject as? String else { return }
+        // ⌘W in About or Settings closes that window, not a tab of the document behind it
+        if id == "close", let key = NSApp.keyWindow, !windows.contains(where: { $0.window === key }), key.sheetParent == nil, key.styleMask.contains(.closable) {
+            return key.performClose(nil)
+        }
         if front == nil { openWindow() }
         front?.run(id)
     }
