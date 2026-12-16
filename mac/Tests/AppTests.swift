@@ -45,6 +45,25 @@ struct SidebarTests {
     @Test func filterFindsWholePaths() {
         #expect(Sidebar.tree(files, binary: [], main: "main.tex", opened: [], filter: "two").map(\.name) == ["chapters/deep/two.tex"])
     }
+
+    /// A click opens a row once, whether List reports it as a selection, a tap, or both.
+    @MainActor @Test func aClickOpensOnce() {
+        let model = WindowModel()
+        model.outline = [OutlineEntry(kind: "sec", num: "1", label: "One", depth: 0, file: "main.tex", line: 4),
+                         OutlineEntry(kind: "sec", num: "2", label: "Two", depth: 0, file: "main.tex", line: 9)]
+        let sidebar = Sidebar(model: model, volumes: Volumes())
+        var went: [Int] = []
+        sidebar.go = { went.append($1) }
+        sidebar.clicked("1")
+        sidebar.tapped(sidebar.rows[1])
+        #expect(went == [10])
+        #expect(sidebar.selection == "1")
+        // the row already selected: only the tap comes
+        sidebar.tapped(sidebar.rows[1])
+        #expect(went == [10, 10])
+        sidebar.tapped(sidebar.rows[0])
+        #expect(went == [10, 10, 5])
+    }
 }
 
 struct LocalFileTests {
