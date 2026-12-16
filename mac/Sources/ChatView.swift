@@ -437,14 +437,18 @@ private struct Composer: View {
                     ModeBadge(mode: model.chatBox.mode, text: model.chatBox.cmdline.isEmpty ? nil : model.chatBox.cmdline)
                         .lineLimit(1)
                         .layoutPriority(1)
-                    Menu("Effort: \(Self.name(chats.options.effort))") {
-                        Picker("Effort", selection: Binding { chats.options.effort } set: { v in Task { await chats.set(effort: v) } }) {
-                            ForEach(Layout.shared.chat.efforts, id: \.self) { Text(Self.name($0)).tag($0) }
-                        }
+                    // both in one menu, as sections: one click picks either
+                    Menu("\(models.first { $0.id == chats.options.model }?.label ?? chats.options.model) · \(Self.name(chats.options.effort))") {
                         Picker("Model", selection: Binding { chats.options.model } set: { v in Task { await chats.set(model: v) } }) {
                             ForEach(models, id: \.id) { Text($0.label).tag($0.id) }
                         }
+                        .pickerStyle(.inline)
+                        Picker("Effort", selection: Binding { chats.options.effort } set: { v in Task { await chats.set(effort: v) } }) {
+                            ForEach(Layout.shared.chat.efforts, id: \.self) { Text(Self.name($0)).tag($0) }
+                        }
+                        .pickerStyle(.inline)
                     }
+                    .help("Model and effort for this chat")
                     .fixedSize()
                     Button(chats.options.auto ? "Accept edits" : "Manual") { Task { await chats.toggleAccept() } }
                         .help(chats.options.auto ? "Each turn merges into main (␣a for manual)" : "Turns wait on the chat's branch (␣a to accept edits)")
