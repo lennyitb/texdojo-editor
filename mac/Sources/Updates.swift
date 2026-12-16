@@ -56,6 +56,9 @@ import Sparkle
 
     #if DEBUG
     nonisolated func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
+        // only mac/gate-update.sh's run ends here; elsewhere (a Debug build, the unit tests'
+        // host app on CI, which has the update key now) a failed check is no reason to quit
+        guard ProcessInfo.processInfo.environment["TEXDOJO_FEED"] != nil else { return }
         print("FAIL \(error.localizedDescription)")
         fflush(stdout)
         exit(1)
