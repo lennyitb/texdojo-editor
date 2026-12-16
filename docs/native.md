@@ -9,7 +9,7 @@ mac/build.sh test       # Swift unit tests
 mac/build.sh release
 ```
 
-It signs in with, in this order, `TEXDOJO_URL` and `TEXDOJO_TOKEN`, the login typed into Server Login… (kept in the Keychain), or the CLI's (`texdojo login`). Builds are ad-hoc signed and named "TeX dojo native", so they sit beside the Electron app.
+It signs in with, in this order, `TEXDOJO_URL` and `TEXDOJO_TOKEN`, the login typed into Server Login… (kept in the Keychain), or the CLI's (`texdojo login`). Local builds are ad-hoc signed and named "TeX dojo native", so they sit beside the Electron app.
 
 ## How it fits together
 
@@ -31,6 +31,14 @@ It signs in with, in this order, `TEXDOJO_URL` and `TEXDOJO_TOKEN`, the login ty
 - A build's PDF, SyncTeX and sources go to the PDF page from memory at `texdojo://app/build/<n>/…`, not over the bridge. They are served whole: they are already in memory, and PDF.js is given all the bytes.
 - ␣ in a page is read by that page (the vim engine, or `pdf-entry.ts`), which reports what is pending; in a native list or the log, `LeaderKeys` reads it. The overlay and all three use the `leader` table in `docs/layout.json`.
 - Edits reach the server on `:w`, ⌘S, closing the window or ⌘Q. There is no autosave yet.
+
+## Updates and releases
+
+`.github/workflows/native-release.yml` builds, tests, signs and notarizes the app on pull requests that touch it, and on `v*` tags adds `TeX-dojo-native-<version>.zip` to the release that `release.yml` makes for the Electron app. It then writes `native/appcast.xml` in `lennyitb/texdojo-homepage`, whose `main` is texdojo.lenny.zone. A tag publishes nothing native until the owner has run `mac/setup-updates.sh` once, which makes the update key and the homepage key and stores both as repository secrets.
+
+- Sparkle checks daily and from Check for Updates…. Updates are signed with the update key, and the app's copy of the public half is worked out from the secret at build time. Local builds have none and never check.
+- The feed holds the newest full release and the newest test build. Tags with a suffix (`v0.3.0-beta.1`) are test builds: they reach installs that are test builds, or that ran `defaults write zone.lenny.texdojo.native updateChannel test`.
+- `mac/gate-update.sh` updates one local build to the next with a throwaway key and a local feed.
 
 ## The gates
 
