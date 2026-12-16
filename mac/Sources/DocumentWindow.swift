@@ -161,7 +161,7 @@ final class KeyWindow: NSWindow {
         let tabs = NSHostingView(rootView: FileTabBar(model: model, select: { [weak self] in self?.bridge.send("open-file", ["path": $0]) }, close: { [weak self] in self?.bridge.send("close-file", ["path": $0]) }, drag: { [weak self] in self?.dragOut($0) ?? NSItemProvider() }))
         let bar = NSHostingView(rootView: PreviewBar(model: model, workshop: preview.workshop) { [weak self] in self?.runTool($0) })
         let pills = NSHostingView(rootView: PreviewPills(model: model, claude: { [weak self] in self?.show($0) }, closeVersion: { [weak self] in self?.preview.closeVersion() }))
-        let cover = NSHostingView(rootView: PreviewCover(model: model, history: history) { [weak self] in self?.open($0, focus: $1) })
+        let cover = NSHostingView(rootView: PreviewCover(model: model, history: history, workshop: preview.workshop) { [weak self] in self?.open($0, focus: $1) })
         let status = NSHostingView(rootView: StatusBar(model: model) { [weak self] in self?.run("class-update", $0) })
         let start = KeyHost(rootView: HomeView(home: home, model: model))
         let overlay = NSHostingView(rootView: LeaderOverlay(model: model))

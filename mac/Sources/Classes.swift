@@ -243,7 +243,11 @@ extension Server {
         let args = args.trimmingCharacters(in: .whitespaces)
         guard ["specimen", "build-specimens", "class-variant", "compare", "class-problem", "class-github", "class-release", "class-usage", "promote", "variants"].contains(id) else { return false }
         guard name != nil else { say("Open a class document first (:Classes)", error: true); return true }
-        guard let info else { say("Loading the class…"); return true }
+        guard let info else {
+            if id == "specimen" { model.tab = .specimen } // it shows once the class is here
+            say("Loading the class…")
+            return true
+        }
         switch id {
         case "specimen":
             if !args.isEmpty, !shelf.contains(where: { $0.name == args }), !info.specimens.contains(args) { say("\(args) isn't on the shelf: trying it as a document") }

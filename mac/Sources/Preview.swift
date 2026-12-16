@@ -637,6 +637,7 @@ private struct ClaudeLine: View {
 struct PreviewCover: View {
     let model: WindowModel
     let history: History
+    let workshop: Workshop
     let open: (Problem, _ focus: Bool) -> Void
     @State private var selection: Int?
 
@@ -662,7 +663,12 @@ struct PreviewCover: View {
             case .history: HistoryList(history: history)
             case .pdf, .figure, .specimen:
                 if !model.hasPDF {
-                    ContentUnavailableView(model.build == .running || model.tab != .pdf ? "Building…" : "No PDF yet", systemImage: "doc.richtext", description: Text(model.build == .running || model.tab != .pdf ? "" : "⌘S saves and builds"))
+                    if model.tab == .specimen, !workshop.isBuilding, let r = workshop.result(), !r.ok {
+                        ContentUnavailableView("This specimen didn't build", systemImage: "xmark.octagon", description: Text(r.errors.prefix(3).map { [$0.at, $0.message].compactMap(\.self).joined(separator: ": ") }.joined(separator: "\n")))
+                    } else {
+                        let isBuilding = model.build == .running || model.tab != .pdf
+                        ContentUnavailableView(isBuilding ? "Building…" : "No PDF yet", systemImage: "doc.richtext", description: Text(isBuilding ? "" : "⌘S saves and builds"))
+                    }
                 }
             }
         }

@@ -157,13 +157,13 @@ private struct DocumentSidebar: View {
                 }
             }
             if sidebar.tab == .files {
-                HStack {
+                HStack(spacing: 14) {
                     ForEach(Layout.shared.sidebar.filesFooter, id: \.id) { item in
                         Button { if let c = item.command { sidebar.run(c) } } label: { Label(item.label ?? "", systemImage: item.symbol ?? "plus") }.help(Layout.shared.tooltips[item.id] ?? "")
                     }
                     Spacer()
                 }
-                .buttonStyle(.borderless).font(.callout).padding(.horizontal, 12).padding(.bottom, 10)
+                .labelStyle(.iconOnly).buttonStyle(.borderless).imageScale(.large).padding(.horizontal, 12).padding(.bottom, 10)
             }
         }
         .padding(.top, 4)

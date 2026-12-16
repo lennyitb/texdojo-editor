@@ -1,6 +1,6 @@
 # The native macOS app
 
-`mac/` is an AppKit app for macOS 26 that replaces Electron's window, not its editor: the source editor and vim engine run in one web view, the PDF pages in a second, and everything around them is native. Electron stays and ships alongside it. It opens, edits, saves and builds documents, shows the PDF, log and problems, follows changes made elsewhere, and has the Claude chat. Comments, history, the outline, snippet boards and classes come later, and their menu items are disabled until then.
+`mac/` is an AppKit app for macOS 26 that replaces Electron's window, not its editor: the source editor and vim engine run in one web view, the PDF pages in a second, and everything around them is native. Electron stays and ships alongside it. It does what the Electron app does: every command in `src/shared/commands.ts` works in it.
 
 ```
 brew install xcodegen
@@ -26,7 +26,13 @@ It signs in with, in this order, `TEXDOJO_URL` and `TEXDOJO_TOKEN`, the login ty
 | Replies as markdown, turns as diffs | `mac/Sources/Markdown.swift`, `Diff.swift` |
 | ␣ keys outside the pages, and the overlay | `mac/Sources/Leader.swift` |
 | Menus and toolbar, from `docs/layout.json` | `mac/Sources/Layout.swift` |
-| One window per document; tabs, status line, lists | `mac/Sources/DocumentWindow.swift`, `Views.swift` |
+| One window per document, its panes, tabs and status line | `mac/Sources/DocumentWindow.swift`, `Views.swift` |
+| What each command does, files in and out, notifications | `mac/Sources/Commands.swift`, `Files.swift` |
+| The home screen, its forms, the server's document calls | `mac/Sources/Home.swift`, `Forms.swift`, `Documents.swift` |
+| The sidebar, the palette, comments, history | `mac/Sources/Sidebar.swift`, `Palette.swift`, `Comments.swift`, `History.swift` |
+| Classes and specimens; attached folders | `mac/Sources/Classes.swift`, `Volumes.swift` |
+| Settings | `mac/Sources/Prefs.swift` |
+| Autosave, comment threads and snippet boards, shared with Electron | `src/renderer/autosave.ts`, `comments.ts`, `snippets.ts` |
 
 - The page calls `window.texdojo` with the Electron preload's names and shapes (`connection`, `listDocuments`, `open`, `pull`, `save`). Swift calls `texdojo._emit(channel, payload)`. The token never reaches the page.
 - ⌘ keys belong to the menus. Shifted letters must be upper case in a key equivalent, or ⌘N also runs ⌘⇧N.
@@ -35,7 +41,10 @@ It signs in with, in this order, `TEXDOJO_URL` and `TEXDOJO_TOKEN`, the login ty
 - ␣ in a page is read by that page (the vim engine, or `pdf-entry.ts`), which reports what is pending; in a native list or the log, `LeaderKeys` reads it. The overlay and all three use the `leader` table in `docs/layout.json`.
 - `Chat.apply` is a port of `applyEvent` in `src/renderer/chat.ts`: change both, and their tests. A run's events stop when it ends, so turns merged or undone later come from `/agent/runs/<id>/turns`.
 - The chat is a split view inspector whose divider runs the window's full height, with its own part of the toolbar. ␣c goes to it, or closes it when you are in it; ⌘B opens and closes it.
-- Edits reach the server on `:w`, ⌘S, closing the window or ⌘Q. There is no autosave yet.
+- Edits reach the server a second after a pause, when the window loses the keys, and on `:w`, ⌘S, closing or ⌘Q. Only `:w` and ⌘S build.
+- A new command needs an entry in `commands.ts`, `npm run layout`, and its id in one of the sets at the top of `Commands.swift` with the code beside it; a Swift test fails for one that has none.
+- The palette is a panel of its own, so it takes the keys while the window stays the main one. vim's `:` line shows in the same panel without taking them: it is still the editor's.
+- The comment threads belong to the editor page, where they move with the text. Servers before the `.texdojo/comments.json` fix refuse them; both apps then save the text without them and say so.
 
 ## Updates and releases
 
@@ -52,6 +61,7 @@ They drive a debug build with real key events, so it comes to the front while th
 - `mac/gate.sh --build <document>`: types a line, ⌘S builds it, checks the PDF shows it, SyncTeX both ways, the ␣ overlay in both panes, pinch events, a failing build and its problem, and an edit by another client.
 - `mac/gate.sh <document>`: saving with `:w` and ⌘S, the menu keys, and ⌘Q saving the last edits.
 - `mac/gate.sh --chat <document>`: a Claude session with a small model, which spends a little of the server's Claude credential: a turn with a selection, its diff and PDF, Undo Turn, manual mode and Keep, ⌘., and the chat read again.
+- `mac/gate.sh --parity <document>`: the home screen and its keys, autosave, a comment, the palette, the sidebar, history, files dropped and a folder attached, a snippet board, Settings, and a class's specimens (read only).
 - `mac/gate.sh --look <document>`: opens it and switches tabs.
 - `mac/gate.sh --scroll <document>`: scrolls its PDF and counts late frames.
 
@@ -71,4 +81,4 @@ Typing is faster in WebKit. PDF scrolling stuttered because PDF.js draws on soft
 
 WebKit reports a pinch as gesture events, which `pdf.ts` now handles next to Chromium's ctrl+wheel. The gate sends made-up ones; a real trackpad pinch still needs a try.
 
-Input methods do not work in the editor, in either app: it takes text from key presses and refuses the browser's own input (`beforeinput` in `src/renderer/editor.ts`), so composed text such as Japanese is dropped.
+Input methods compose in the editor: while one does, the keys are its own, and the text goes in when it is done (`composition` events in `src/renderer/editor.ts`, both apps).

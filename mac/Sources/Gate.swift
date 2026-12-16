@@ -15,6 +15,7 @@ import WebKit
         let env = ProcessInfo.processInfo.environment
         guard let document = env["TEXDOJO_GATE"], !document.isEmpty else { return false }
         let window = app.openWindow()
+        _ = lastDocument
         Task {
             let shots = env["TEXDOJO_GATE_OUT"].flatMap { $0.isEmpty ? nil : $0 }
             do {
@@ -44,7 +45,12 @@ import WebKit
         return true
     }
 
+    /// What the home screen offers to resume is the user's own.
+    private static let lastDocument = Prefs.lastDocument
+
     private static func finish(_ ok: Bool) -> Never {
+        Prefs.lastDocument = lastDocument
+        UserDefaults.standard.synchronize()
         print(ok ? "GATE PASSED" : "GATE FAILED")
         fflush(stdout)
         exit(ok ? 0 : 1)

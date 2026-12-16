@@ -39,8 +39,9 @@ import UserNotifications
     func showSettings() { settings?.environment.openSettings() }
 
     private var sentPrefs: NSDictionary = [:]
-    /// The defaults say that something changed, often, and not what.
-    @objc private func prefsChanged() {
+    /// The defaults say that something changed, often, not what, and from any thread.
+    @objc private nonisolated func prefsChanged() { Task { @MainActor in applyPrefs() } }
+    private func applyPrefs() {
         applyTheme()
         let now = Prefs.page as NSDictionary
         guard now != sentPrefs else { return }
