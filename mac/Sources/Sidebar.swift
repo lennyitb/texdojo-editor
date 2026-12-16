@@ -27,6 +27,8 @@ import SwiftUI
     @ObservationIgnored var leave: () -> Void = {}
     @ObservationIgnored var drag: (String) -> NSItemProvider = { _ in NSItemProvider() }
     @ObservationIgnored private var pressed = ""
+    /// The row a click just opened by selecting it, so the same click's tap doesn't open it again.
+    @ObservationIgnored private var openedByClick: (id: String, at: Date)?
 
     init(model: WindowModel, volumes: Volumes) { (self.model, self.volumes) = (model, volumes) }
 
@@ -71,6 +73,21 @@ import SwiftUI
         case .folder, .volume: toggle(row.id)
         case .file(let isBinary): if !isBinary { openFile(row.id) }
         }
+    }
+    /// A click chose a row. List sets its selection on the press, every time; a tap gesture on a
+    /// row only fires when List lets it, which it often doesn't, so the selection opens the row.
+    /// The keys move the selection themselves and never come through here.
+    func clicked(_ id: String?) {
+        selection = id
+        guard let id, let row = rows.first(where: { $0.id == id }) else { return }
+        openedByClick = (id, .now)
+        open(row)
+    }
+    /// The tap, for a click on the row already selected, which doesn't change the selection.
+    func tapped(_ row: Row) {
+        if let o = openedByClick, o.id == row.id, Date.now.timeIntervalSince(o.at) < 1 { openedByClick = nil; return }
+        selection = row.id
+        open(row)
     }
     func toggle(_ id: String) { if opened.remove(id) == nil { opened.insert(id) } }
 
@@ -130,11 +147,11 @@ private struct DocumentSidebar: View {
         VStack(spacing: 8) {
             PillPicker(selection: $sidebar.tab, label: \.rawValue).padding(.horizontal, 10)
             ScrollViewReader { scroller in
-                List(rows, selection: $sidebar.selection) { row in
+                List(rows, selection: Binding(get: { sidebar.selection }, set: { sidebar.clicked($0) })) { row in
                     SidebarRow(row: row, model: model, isOpen: sidebar.opened.contains(row.id), eject: sidebar.eject)
                         .padding(.leading, CGFloat(row.depth) * 12)
                         .contentShape(.rect)
-                        .onTapGesture { sidebar.selection = row.id; sidebar.open(row) }
+                        .simultaneousGesture(TapGesture().onEnded { sidebar.tapped(row) })
                         .modifier(Dragged(file: file(row), provider: sidebar.drag))
                 }
                 .listStyle(.sidebar)
