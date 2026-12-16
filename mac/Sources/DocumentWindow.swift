@@ -285,7 +285,7 @@ final class KeyWindow: NSWindow {
         tellChatBox()
         updateToolbar()
         // the toolbar may make its items only once the window is on screen
-        Task { @MainActor [weak self] in self?.updateToolbar() }
+        Task { @MainActor [weak self] in self?.followPreviewTabs() }
         collapsing = inspector.observe(\.isCollapsed) { [weak self] _, _ in
             Task { @MainActor in
                 self?.updateToolbar()
@@ -906,25 +906,71 @@ final class KeyWindow: NSWindow {
     /// leave its glass behind, and hidden ones still kept the trailing group off the edge.
     private var toolbarNow: [NSToolbarItem.Identifier] {
         let home = showsHome
-        let main: [NSToolbarItem.Identifier] = home ? [] : [.home, .sidebarTrackingSeparator] + Self.toolbarItems.map(\.id).filter { ![.home, .documents].contains($0) }
+        // the preview's views sit over the preview, from the editor's edge, as Finder's view
+        // picker sits in its toolbar
+        let main: [NSToolbarItem.Identifier] = home ? [] : [.home, .sidebarTrackingSeparator, .previewSeparator, .previewTabs] + Self.toolbarItems.map(\.id).filter { ![.home, .documents].contains($0) }
         let chat: [NSToolbarItem.Identifier] = home || inspector.isCollapsed ? [] : [.inspectorTrackingSeparator] + (model.side == .comments ? [.chatTitle] : Self.chatItems)
         return [.toggleSidebar, .space] + (home ? [.sidebarTrackingSeparator] : []) + main + chat
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarNow }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .space, .flexibleSpace, .home, .sidebarTrackingSeparator, .inspectorTrackingSeparator] + Self.toolbarItems.map(\.id) + Self.chatItems
+        [.toggleSidebar, .space, .flexibleSpace, .home, .sidebarTrackingSeparator, .previewSeparator, .previewTabs, .inspectorTrackingSeparator] + Self.toolbarItems.map(\.id) + Self.chatItems
     }
 
     /// Makes the toolbar hold `toolbarNow`: what differs after the shared start goes and comes back.
     func updateToolbar() {
         guard let toolbar = window?.toolbar else { return }
+        // a view more or fewer (Figure, Specimen) makes the picker anew
+        if let at = toolbar.items.firstIndex(where: { $0.itemIdentifier == .previewTabs }), (toolbar.items[at] as? NSToolbarItemGroup)?.subitems.count != model.tabs.count {
+            toolbar.removeItem(at: at)
+            toolbar.insertItem(withItemIdentifier: .previewTabs, at: at)
+        }
         let want = toolbarNow, have = toolbar.items.map(\.itemIdentifier)
         guard want != have else { return }
         var same = 0
         while same < min(want.count, have.count), want[same] == have[same] { same += 1 }
         for i in (same..<have.count).reversed() { toolbar.removeItem(at: i) }
         for (i, id) in want.enumerated().dropFirst(same) { toolbar.insertItem(withItemIdentifier: id, at: i) }
+    }
+
+    /// The preview's views, as Finder's view picker is made: a toolbar item group that selects
+    /// one, its icons in macOS's own glass segmented control. The names are the tooltips.
+    private func previewTabsItem() -> NSToolbarItem {
+        let tabs = model.tabs, warn = !model.problems.isEmpty
+        let group = NSToolbarItemGroup(
+            itemIdentifier: .previewTabs,
+            images: tabs.map { NSImage(systemSymbolName: $0.symbol(warnings: warn), accessibilityDescription: model.label(of: $0))! },
+            selectionMode: .selectOne,
+            labels: tabs.map { model.label(of: $0) },
+            target: self,
+            action: #selector(previewTabPicked(_:))
+        )
+        group.label = "View"
+        group.controlRepresentation = .expanded
+        for (sub, tab) in zip(group.subitems, tabs) { sub.toolTip = model.label(of: tab) }
+        group.selectedIndex = tabs.firstIndex(of: model.tab) ?? 0
+        return group
+    }
+
+    @objc private func previewTabPicked(_ group: NSToolbarItemGroup) {
+        let tabs = model.tabs
+        if tabs.indices.contains(group.selectedIndex) { model.tab = tabs[group.selectedIndex] }
+    }
+
+    /// Keeps the picker on the view shown, its icons and names as they are now.
+    private func followPreviewTabs() {
+        let (tab, tabs, labels, warn) = withObservationTracking {
+            (model.tab, model.tabs, model.tabs.map { model.label(of: $0) }, !model.problems.isEmpty)
+        } onChange: { [weak self] in Task { @MainActor in self?.followPreviewTabs() } }
+        updateToolbar()
+        guard let group = window?.toolbar?.items.first(where: { $0.itemIdentifier == .previewTabs }) as? NSToolbarItemGroup, group.subitems.count == tabs.count else { return }
+        for (i, sub) in group.subitems.enumerated() {
+            sub.toolTip = labels[i]
+            sub.label = labels[i]
+            sub.image = NSImage(systemSymbolName: tabs[i].symbol(warnings: warn), accessibilityDescription: labels[i])
+        }
+        group.selectedIndex = tabs.firstIndex(of: tab) ?? 0
     }
 
     private func chatItem(_ id: NSToolbarItem.Identifier) -> NSToolbarItem {
@@ -949,6 +995,8 @@ final class KeyWindow: NSWindow {
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar: Bool) -> NSToolbarItem? {
         if [.chatTitle, .newChat, .pastChats].contains(id) { return chatItem(id) }
+        if id == .previewSeparator { return NSTrackingSeparatorToolbarItem(identifier: id, splitView: split, dividerIndex: 0) }
+        if id == .previewTabs { return previewTabsItem() }
         guard let spec = Self.toolbarItems.first(where: { $0.id == id })?.item else { return nil }
         let item = NSToolbarItem(itemIdentifier: id)
         let name = Layout.shared.commands[id.rawValue]?.title ?? spec.label ?? id.rawValue
@@ -978,4 +1026,5 @@ extension NSHostingView: SizedByWindow {}
 private extension NSToolbarItem.Identifier {
     static let chatTitle = Self("chat-title"), newChat = Self("new-chat"), pastChats = Self("past-chats")
     static let home = Self("home"), documents = Self("documents")
+    static let previewSeparator = Self("preview-separator"), previewTabs = Self("preview-tabs")
 }

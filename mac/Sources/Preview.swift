@@ -548,19 +548,9 @@ struct PreviewBar: View {
     }
 
     private var tools: some View {
-        @Bindable var model = model
-        return HStack(spacing: 10) {
-            // icons, as Finder's view picker has them; the names are in the tooltips
-            Picker("Preview", selection: $model.tab) {
-                ForEach(model.tabs) { tab in
-                    Image(systemName: tab.symbol(warnings: !model.problems.isEmpty))
-                        .accessibilityLabel(model.label(of: tab))
-                        .help(model.label(of: tab))
-                        .tag(tab)
-                }
-            }
-            // macOS 26's capsule segmented control, not the old rounded rectangle
-            .pickerStyle(.segmented).buttonBorderShape(.capsule).labelsHidden().fixedSize()
+        HStack(spacing: 10) {
+            // the views are picked in the window's toolbar, over this bar (DocumentWindow.previewTabsItem)
+            Text(model.tab.rawValue).fontWeight(.medium).fixedSize()
             if model.tab == .pdf, let board = model.board { Text("Board \(board)").foregroundStyle(.secondary).fixedSize() }
             if model.tab == .figure, let state = model.live?.state, !state.isEmpty { Text(state).foregroundStyle(.secondary).monospacedDigit().fixedSize() }
             if model.tab.isPages, model.hasPDF, model.pdf.pages > 0 {
