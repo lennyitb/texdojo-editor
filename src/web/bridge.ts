@@ -241,6 +241,8 @@ export interface PageState {
   saving: boolean;
   /** Why edits are still here, when that is news: no autosave, a failed save, conflict markers. */
   unsaved: string;
+  /** Something is not on the server yet, the comments included. */
+  dirty: boolean;
 }
 
 /** A vim mode as the status line names it. */

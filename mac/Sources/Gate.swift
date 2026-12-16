@@ -123,7 +123,7 @@ import WebKit
     /// Opens a document and its other files, and changes nothing.
     private static func look(_ w: DocumentWindow, _ document: String, shots: String?) async throws {
         let model = w.model
-        w.showDocuments()
+        w.showHome(.all)
         try await Task.sleep(for: .seconds(2))
         guard let sheet = w.window?.attachedSheet, !model.page.tabs.contains(where: \.dirty) else { throw Failure(description: "no documents sheet") }
         w.window?.endSheet(sheet)

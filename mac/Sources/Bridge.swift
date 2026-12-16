@@ -46,6 +46,7 @@ struct PageState: Decodable, Equatable {
     var saving = false
     /// Why edits are still here, when that is news.
     var unsaved = ""
+    var dirty = false
 }
 
 /// vim's : line and what can follow it.

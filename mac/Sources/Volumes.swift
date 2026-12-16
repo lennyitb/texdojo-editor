@@ -150,14 +150,16 @@ struct FolderStamps: Equatable, Sendable {
         guard let doc, !attached.isEmpty else { return }
         let names = Array(attached.keys)
         attached = [:]
-        let before = Self.leaving
-        Self.leaving = Task {
-            await before?.value
+        Self.leaving += 1
+        Task {
             for name in names { try? await Server.shared.eject(doc, name) }
+            Self.leaving -= 1
         }
     }
-    /// Ejects still on their way, which quitting waits for (briefly).
-    private(set) static var leaving: Task<Void, Never>?
+    /// Windows whose ejects are still on their way.
+    private(set) static var leaving = 0
+    /// Quitting waits for them, but not long: the server ejects by itself after three minutes.
+    static func left() async { for _ in 0..<30 where leaving > 0 { try? await Task.sleep(for: .milliseconds(100)) } }
 
     private static func read(_ root: URL, _ paths: [String]) -> [TarEntry] {
         paths.compactMap { p in (try? Data(contentsOf: root.appending(path: p))).map { TarEntry(path: p, data: $0) } }
@@ -167,14 +169,14 @@ struct FolderStamps: Equatable, Sendable {
 /// Says when something under a folder changed, 0.4 s after it went quiet.
 final class FolderWatch {
     private var stream: FSEventStreamRef?
-    private let changed: @MainActor () -> Void
+    private let changed: @MainActor @Sendable () -> Void
 
-    init(_ root: URL, _ changed: @escaping @MainActor () -> Void) {
+    init(_ root: URL, _ changed: @escaping @MainActor @Sendable () -> Void) {
         self.changed = changed
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
         stream = FSEventStreamCreate(nil, { _, info, _, _, _, _ in
-            let watch = Unmanaged<FolderWatch>.fromOpaque(info!).takeUnretainedValue()
-            MainActor.assumeIsolated { watch.changed() } // the stream runs on the main queue
+            let changed = Unmanaged<FolderWatch>.fromOpaque(info!).takeUnretainedValue().changed
+            MainActor.assumeIsolated { changed() } // the stream runs on the main queue
         }, &context, [root.path] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.4, 0)
         guard let stream else { return }
         FSEventStreamSetDispatchQueue(stream, .main)

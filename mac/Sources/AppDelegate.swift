@@ -1,9 +1,11 @@
 // The app: its windows (one per document), the menu bar, the theme and quitting.
 
 import AppKit
+import SwiftUI
+import UserNotifications
 
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
-    private let updates = Updates()
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, UNUserNotificationCenterDelegate {
+    let updates = Updates()
     private(set) var windows: [DocumentWindow] = []
     /// The document window used last, for menu commands while another window is in front.
     private weak var lastUsed: DocumentWindow?
@@ -13,7 +15,13 @@ import AppKit
     }
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        Prefs.register()
         applyTheme()
+        let scene = NSHostingSceneRepresentation { Settings { SettingsView { [weak self] in self?.showSignIn(nil) } } }
+        NSApp.addSceneRepresentation(scene)
+        settings = scene
+        NotificationCenter.default.addObserver(self, selector: #selector(prefsChanged), name: UserDefaults.didChangeNotification, object: nil)
+        UNUserNotificationCenter.current().delegate = self
         NSApp.mainMenu = MenuBuilder.build(.shared, appName: "TeX dojo")
         NSApp.activate()
         #if DEBUG
@@ -24,7 +32,29 @@ import AppKit
         }
         #endif
         updates.start()
-        openWindow().showDocuments()
+        openWindow().start()
+    }
+
+    private var settings: NSHostingSceneRepresentation<Settings<SettingsView>>?
+    func showSettings() { settings?.environment.openSettings() }
+
+    private var sentPrefs: NSDictionary = [:]
+    /// The defaults say that something changed, often, and not what.
+    @objc private func prefsChanged() {
+        applyTheme()
+        let now = Prefs.page as NSDictionary
+        guard now != sentPrefs else { return }
+        sentPrefs = now
+        for w in windows { w.tellPrefs() }
+    }
+
+    /// A notification was clicked: the window it came from comes forward.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let id = response.notification.request.content.userInfo["document"] as? String
+        await MainActor.run {
+            NSApp.activate()
+            id.flatMap(holder)?.window?.makeKeyAndOrderFront(nil)
+        }
     }
 
     @discardableResult func openWindow() -> DocumentWindow {
@@ -40,7 +70,7 @@ import AppKit
     func holder(of document: String) -> DocumentWindow? { windows.first { $0.documentID == document } }
 
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if windows.isEmpty { openWindow().showDocuments() }
+        if windows.isEmpty { openWindow().start() }
         return true
     }
 
@@ -50,7 +80,7 @@ import AppKit
 
     // ------------------------------------------------------------------ menu
 
-    @objc func newWindow(_ sender: Any?) { openWindow().showDocuments() }
+    @objc func newWindow(_ sender: Any?) { openWindow().start() }
 
     @objc func checkForUpdates(_ sender: Any?) { updates.check() }
     @objc func showSignIn(_ sender: Any?) { (front ?? openWindow()).showSignIn() }
@@ -65,7 +95,7 @@ import AppKit
         if item.action == #selector(checkForUpdates(_:)) { return updates.canCheck }
         guard item.action == #selector(runMenuCommand(_:)) else { return true }
         guard let id = item.representedObject as? String else { return false }
-        guard let front else { return id == "documents" || id == "home" || id == "theme" }
+        guard let front else { return DocumentWindow.anytime.contains(id) }
         return front.canRun(id)
     }
 
@@ -73,10 +103,11 @@ import AppKit
 
     func applyTheme() {
         switch UserDefaults.standard.string(forKey: "theme") {
-        case "light": NSApp.appearance = NSAppearance(named: .aqua)
-        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
-        default: NSApp.appearance = nil
+        case "light": set(.aqua)
+        case "dark": set(.darkAqua)
+        default: set(nil)
         }
+        func set(_ name: NSAppearance.Name?) { if NSApp.appearance?.name != name { NSApp.appearance = name.flatMap(NSAppearance.init) } }
     }
 
     /// `:Theme light`, `:Theme dark`, `:Theme system`, or the other one of light and dark.
@@ -90,12 +121,14 @@ import AppKit
 
     /// ⌘Q saves every window, then quits, in one press. Only a failed save asks anything.
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
-        if windows.allSatisfy({ !$0.mayHaveEdits }) { return .terminateNow }
+        for w in windows { w.volumes.ejectAll() }
+        if windows.allSatisfy({ !$0.mayHaveEdits }), Volumes.leaving == 0 { return .terminateNow }
         Task {
             for w in windows where !(await w.saveBeforeClosing(verb: "Quit")) {
                 app.reply(toApplicationShouldTerminate: false)
                 return
             }
+            await Volumes.left()
             app.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

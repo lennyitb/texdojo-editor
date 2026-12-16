@@ -97,6 +97,7 @@ function pageState(): PageState {
     selection: selection(),
     saving: savesRunning > 0,
     unsaved: unsaved(),
+    dirty: hasUnsaved(),
   };
 }
 

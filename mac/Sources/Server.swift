@@ -223,7 +223,7 @@ actor Server {
     func send(_ path: String, _ body: [String: any Sendable] = [:], method: String = "POST") async throws -> Data {
         try await send(path, json: JSONSerialization.data(withJSONObject: body), method: method)
     }
-    func send(_ path: String, json: Data? = nil, method: String = "POST") async throws -> Data {
+    func send(_ path: String, json: Data?, method: String = "POST") async throws -> Data {
         try await need().request(path, method: method, type: json == nil ? nil : "application/json", body: json).0
     }
     func raw(_ path: String) async throws -> Data { try await need().request(path).0 }

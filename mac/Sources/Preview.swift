@@ -312,7 +312,8 @@ struct ShownVersion: Equatable {
                 }
                 if case .figure = view {
                     if let first = SnippetReport(o?.snippets)?.snippets.flatMap(\.errors).first { say("The figure has errors: \(first.file):\(first.line): \(first.message)", error: true) }
-                    (o?.synctex, o?.snippets) = (nil, nil) // the pages are the figure, not the document
+                    o?.synctex = nil
+                    o?.snippets = nil // the pages are the figure, not the document
                 }
                 guard let o, let pdf = o.pdf else { return missing(view) }
                 display(o, pdf, text, view, main: doc.main)
@@ -417,12 +418,6 @@ struct ShownVersion: Equatable {
         guard let pdf = shown[onPage]?.outputs.pdf, let p = PDFDocument(data: pdf)?.page(at: page - 1) else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects([p.image(scale: 3)])
-    }
-
-    /// The document's own PDF as a file, for a drag out of the window.
-    var dragFile: URL? {
-        guard let doc, let (pdf, name) = onScreen else { return nil }
-        return LocalFiles.dragCopy(name, pdf, of: doc.id)
     }
 
     // ------------------------------------------------------------------ the change feed
@@ -530,11 +525,20 @@ extension PDFPage {
 /// Over the preview: which of its views shows, the page, and the pages' tools.
 struct PreviewBar: View {
     let model: WindowModel
+    let workshop: Workshop
     let tool: (Layout.BarItem) -> Void
 
     var body: some View {
+        VStack(spacing: 0) {
+            tools.frame(height: 34)
+            if model.tab == .specimen { SpecimenBar(workshop: workshop) }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var tools: some View {
         @Bindable var model = model
-        HStack(spacing: 10) {
+        return HStack(spacing: 10) {
             Picker("Preview", selection: $model.tab) {
                 ForEach(model.tabs) { Text(model.label(of: $0)).tag($0) }
             }
