@@ -547,20 +547,24 @@ struct PreviewBar: View {
         }
     }
 
+    /// Too narrow for every tool: the zoom buttons go first (-, 0 and + still zoom).
     private var tools: some View {
-        @Bindable var model = model
-        return HStack(spacing: 10) {
-            // icons, as Finder's view picker has them; the names are in the tooltips
-            Picker("Preview", selection: $model.tab) {
-                ForEach(model.tabs) { tab in
-                    Image(systemName: tab.symbol(warnings: !model.problems.isEmpty))
-                        .accessibilityLabel(model.label(of: tab))
-                        .help(model.label(of: tab))
-                        .tag(tab)
-                }
-            }
-            // macOS 26's capsule segmented control, not the old rounded rectangle
-            .pickerStyle(.segmented).buttonBorderShape(.capsule).labelsHidden().fixedSize()
+        ViewThatFits(in: .horizontal) {
+            row(zoom: true)
+            row(zoom: false)
+        }
+        .buttonStyle(.borderless)
+        .font(.callout)
+        .lineLimit(1)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private func row(zoom: Bool) -> some View {
+        HStack(spacing: 10) {
+            // the views are picked in the window's toolbar, over this bar (DocumentWindow.previewTabsItem)
+            Text(model.tab.rawValue).fontWeight(.medium).fixedSize()
             if model.tab == .pdf, let board = model.board { Text("Board \(board)").foregroundStyle(.secondary).fixedSize() }
             if model.tab == .figure, let state = model.live?.state, !state.isEmpty { Text(state).foregroundStyle(.secondary).monospacedDigit().fixedSize() }
             if model.tab.isPages, model.hasPDF, model.pdf.pages > 0 {
@@ -568,7 +572,7 @@ struct PreviewBar: View {
                 Text(model.pdf.fit ? "Fit" : "\(Int((model.pdf.scale * 75).rounded()))%").foregroundStyle(.secondary).monospacedDigit().fixedSize()
             }
             Spacer(minLength: 0)
-            ForEach(Layout.shared.pdfTools, id: \.id) { item in
+            ForEach(Layout.shared.pdfTools.filter { zoom || !$0.id.hasPrefix("zoom-") }, id: \.id) { item in
                 Button { tool(item) } label: { Image(systemName: item.symbol ?? "circle").frame(width: 18, height: 18) }
                     .help(Layout.shared.tooltips[item.id] ?? "")
                     .accessibilityLabel(item.tip ?? item.label ?? item.id)
@@ -578,12 +582,6 @@ struct PreviewBar: View {
                     .fixedSize()
             }
         }
-        .buttonStyle(.borderless)
-        .font(.callout)
-        .lineLimit(1)
-        .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .bottom) { Divider() }
     }
 }
 
