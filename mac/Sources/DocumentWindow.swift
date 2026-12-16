@@ -188,6 +188,10 @@ final class KeyWindow: NSWindow {
         split.addArrangedSubview(column(tabs, bridge.webView))
         let right = column(bar, preview.pane.webView)
         split.addArrangedSubview(right)
+        // the sidebars and the window take their room from the editor: the pages keep their
+        // size, and what was fitted on screen stays so
+        split.setHoldingPriority(.defaultLow, forSubviewAt: 0)
+        split.setHoldingPriority(.defaultLow + 10, forSubviewAt: 1)
         Self.fill(right, [cover])
         // no wider than what it shows, so the pages beside it keep their clicks
         pills.translatesAutoresizingMaskIntoConstraints = false
@@ -222,7 +226,8 @@ final class KeyWindow: NSWindow {
             send: { [weak self] in self?.chatBox.send("submit") },
             showInPDF: { [weak self] in self?.showInPDF($0, $1) },
             showVersion: { [weak self] commit, label in Task { await self?.preview.show(version: commit, label: label) } },
-            pageOf: { [weak self] in await self?.preview.page(of: $0, line: $1) }
+            pageOf: { [weak self] in await self?.preview.page(of: $0, line: $1) },
+            focusBox: { [weak self] in self?.focusChat() }
         )))
         let notes = KeyHost(rootView: CommentsPane(model: model, act: { [weak self] in self?.bridge.send("comment", $0) }, delete: { [weak self] in self?.delete($0) }, done: { [weak self] in self?.focusEditor() }))
         for v in [pane, notes] as [any SizedByWindow] { v.sizingOptions = [] }
@@ -318,7 +323,7 @@ final class KeyWindow: NSWindow {
     private func showHomeView() {
         let shown = withObservationTracking { home.isShown || model.page.doc == nil } onChange: { [weak self] in Task { @MainActor in self?.showHomeView() } }
         homeView?.isHidden = !shown
-        window?.toolbar?.items.first { $0.itemIdentifier.rawValue == "build-status" }?.isHidden = shown
+        for item in window?.toolbar?.items ?? [] where ["build-status", "home"].contains(item.itemIdentifier.rawValue) { item.isHidden = shown }
         // there is nothing to chat about or comment on there; what was open comes back
         if shown { if !inspector.isCollapsed { (sideWasOpen, inspector.isCollapsed) = (true, true) } } else if sideWasOpen { (sideWasOpen, inspector.isCollapsed) = (false, false) }
         split.isHidden = shown // its web views would show through and take the clicks
@@ -384,11 +389,30 @@ final class KeyWindow: NSWindow {
     /// Opens the inspector on the chat and puts the caret in its box.
     func focusChat() {
         model.side = .claude
-        inspector.isCollapsed = false
+        openInspector(focus: true)
+        focusChatBox()
+    }
+    private func focusChatBox() {
         // the box is off until the server runs Claude, and swallows every key then
         guard chats.isReady else { return _ = window?.makeFirstResponder(inspector.viewController.view) }
         window?.makeFirstResponder(chatBox.webView)
         chatBox.send("focus")
+    }
+
+    /// Slides the inspector out, as the toolbar's sidebar button does. Its views take the keys
+    /// only once they are on screen, so `focus` runs again when it is out.
+    func openInspector(focus: Bool = false) {
+        guard inspector.isCollapsed else { return }
+        let item = inspector
+        NSAnimationContext.runAnimationGroup { _ in
+            item.animator().isCollapsed = false
+        } completionHandler: { [weak self] in
+            Task { @MainActor in if focus { self?.focusInspector() } }
+        }
+    }
+    private func focusInspector() {
+        guard !inspector.isCollapsed else { return }
+        if model.side == .claude { if window?.firstResponder !== chatBox.webView { focusChatBox() } } else if !hasKeys(commentsView) { focusSide() }
     }
 
     func openDocument(_ id: String) {
@@ -850,7 +874,11 @@ final class KeyWindow: NSWindow {
     /// Over the inspector, past the divider's line through the toolbar.
     private static let chatItems: [NSToolbarItem.Identifier] = [.chatTitle, .flexibleSpace, .newChat, .pastChats]
 
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.toggleSidebar, .sidebarTrackingSeparator] + Self.toolbarItems.map(\.id) + [.inspectorTrackingSeparator] + Self.chatItems }
+    /// Home has its own group by the sidebar's button, so an open sidebar takes it in; the
+    /// document's name in the title says what Documents did.
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.toggleSidebar, .space, .home, .sidebarTrackingSeparator] + Self.toolbarItems.map(\.id).filter { ![.home, .documents].contains($0) } + [.inspectorTrackingSeparator] + Self.chatItems
+    }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
 
     private func updateChatItems() {
@@ -891,8 +919,10 @@ final class KeyWindow: NSWindow {
             })
             view.sizingOptions = [.intrinsicContentSize]
             item.view = view
+            item.isHidden = showsHome
             return item
         }
+        item.isHidden = id == .home && showsHome // there already
         item.toolTip = Layout.shared.tooltips[spec.id]
         item.image = NSImage(systemSymbolName: spec.symbol ?? "circle", accessibilityDescription: name)
         item.isBordered = true
@@ -907,4 +937,5 @@ extension NSHostingView: SizedByWindow {}
 
 private extension NSToolbarItem.Identifier {
     static let chatTitle = Self("chat-title"), newChat = Self("new-chat"), pastChats = Self("past-chats")
+    static let home = Self("home"), documents = Self("documents")
 }

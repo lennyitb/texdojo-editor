@@ -190,6 +190,8 @@ extension DocumentWindow {
     func updateTitle() {
         let page = model.page
         window?.title = showsHome ? "TeX dojo" : page.doc?.title ?? "TeX dojo"
+        // the welcome screen says it in large type; the Window menu still has the name
+        window?.titleVisibility = showsHome ? .hidden : .visible
         window?.subtitle = showsHome ? "" : page.doc.map { ([$0.kind == "class" ? "Class \($0.slug)" : $0.slug, String(page.commit.prefix(7)), page.unsaved].filter { !$0.isEmpty }).joined(separator: " · ") } ?? ""
         window?.isDocumentEdited = page.tabs.contains(where: \.dirty)
     }
@@ -227,10 +229,10 @@ extension DocumentWindow {
         }
         if side == .claude { return focusChat() }
         model.side = side
-        inspector.isCollapsed = false
+        openInspector(focus: true)
         focusSide()
     }
-    private func focusSide() {
+    func focusSide() {
         commentsView?.isHidden = false // the observation unhides it only after this
         window?.makeFirstResponder(commentsView)
     }
@@ -256,13 +258,13 @@ extension DocumentWindow {
 
     func askClaude(_ prompt: String) {
         model.side = .claude
-        inspector.isCollapsed = false
+        openInspector()
         Task { await chats.sendAsIs(prompt) }
     }
 
     func compose(_ at: CommentAnchor) {
         model.side = .comments
-        inspector.isCollapsed = false
+        openInspector(focus: true)
         focusSide() // the window gives the keys only to a field in the view that has them
         model.compose = at
     }

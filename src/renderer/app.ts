@@ -3268,7 +3268,7 @@ function wireUi() {
     const panes = $("panes").getBoundingClientRect();
     const move = (ev: MouseEvent) => {
       const w = Math.max(260, Math.min(panes.width - 300, panes.right - ev.clientX));
-      $("pdf-pane").style.width = `${w}px`;
+      $("pdf-pane").style.width = `min(${w}px, calc(100% - 300px))`;
       search.reposition();
     };
     const up = () => {

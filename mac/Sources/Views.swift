@@ -1,5 +1,6 @@
 // The SwiftUI bars around the editor: file tabs and the status line.
 
+import AppKit
 import SwiftUI
 
 struct FileTabBar: View {
@@ -63,7 +64,7 @@ struct StatusBar: View {
     var body: some View {
         HStack(spacing: 12) {
             if !model.page.mode.isEmpty {
-                Text(model.page.mode).fontWeight(.semibold)
+                ModeBadge(mode: model.page.mode)
                 Text("\(model.page.line):\(model.page.col)").foregroundStyle(.secondary)
             }
             if model.page.cmdline.isEmpty {
@@ -84,5 +85,40 @@ struct StatusBar: View {
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .top) { Divider() }
+    }
+}
+
+/// The vim mode in the colors the web app gives it: normal in the accent, insert green,
+/// visual in the comments' orange, replace red.
+struct ModeBadge: View {
+    let mode: String
+    var text: String?
+
+    var body: some View {
+        Text(text ?? mode)
+            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            .foregroundStyle(Self.ink(mode))
+            .padding(.horizontal, 6).padding(.vertical, 1)
+            .background(Self.color(mode), in: .rect(cornerRadius: 4))
+            .accessibilityLabel("Vim mode \(mode)")
+    }
+
+    static func color(_ mode: String) -> Color {
+        switch mode {
+        case "INSERT": adaptive(0x2a7a4b, 0x6fcf97)
+        case _ where mode.hasPrefix("V"): adaptive(0xb4470f, 0xf2995f)
+        case "REPLACE": adaptive(0xb3261e, 0xff7b72)
+        default: adaptive(0x2c3fd1, 0x8f9bff)
+        }
+    }
+    private static func ink(_ mode: String) -> Color {
+        mode.hasPrefix("V") || mode == "REPLACE" ? .white : adaptive(0xffffff, 0x0e0f12)
+    }
+    /// app.css's light and dark values.
+    private static func adaptive(_ light: Int, _ dark: Int) -> Color {
+        Color(nsColor: NSColor(name: nil) { a in
+            let v = a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(v >> 16 & 0xff) / 255, green: CGFloat(v >> 8 & 0xff) / 255, blue: CGFloat(v & 0xff) / 255, alpha: 1)
+        })
     }
 }

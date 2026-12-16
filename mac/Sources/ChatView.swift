@@ -13,6 +13,8 @@ import WebKit
     var showVersion: (_ commit: String, _ label: String) -> Void
     /// The page a source line is on in the PDF shown.
     var pageOf: (_ file: String, _ line: Int) async -> Int?
+    /// Puts the keys in the box.
+    var focusBox: () -> Void = {}
 }
 
 struct ChatPane: View {
@@ -26,7 +28,7 @@ struct ChatPane: View {
             if chats.status == .ready, let chat = chats.current {
                 Transcript(model: model, chats: chats, chat: chat, actions: actions).id(chat.id)
             } else { start }
-            Composer(model: model, chats: chats, input: input, send: actions.send)
+            Composer(model: model, chats: chats, input: input, send: actions.send, focusBox: actions.focusBox)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -416,6 +418,7 @@ private struct Composer: View {
     let chats: Chats
     let input: WKWebView
     let send: () -> Void
+    let focusBox: () -> Void
 
     var body: some View {
         let working = chats.current?.isWorking == true
@@ -431,20 +434,21 @@ private struct Composer: View {
             VStack(alignment: .leading, spacing: 8) {
                 WebBox(view: input).frame(height: min(max(model.chatBox.height, 36), 200))
                 HStack(spacing: 6) {
-                    Text(model.chatBox.cmdline.isEmpty ? model.chatBox.mode : model.chatBox.cmdline)
-                        .font(.caption.monospaced().weight(.semibold)).lineLimit(1)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(.quaternary, in: .rect(cornerRadius: 5))
-                        .accessibilityLabel("Vim mode \(model.chatBox.mode)")
+                    ModeBadge(mode: model.chatBox.mode, text: model.chatBox.cmdline.isEmpty ? nil : model.chatBox.cmdline)
+                        .lineLimit(1)
                         .layoutPriority(1)
-                    Menu("Effort: \(Self.name(chats.options.effort))") {
-                        Picker("Effort", selection: Binding { chats.options.effort } set: { v in Task { await chats.set(effort: v) } }) {
-                            ForEach(Layout.shared.chat.efforts, id: \.self) { Text(Self.name($0)).tag($0) }
-                        }
+                    // both in one menu, as sections: one click picks either
+                    Menu("\(models.first { $0.id == chats.options.model }?.label ?? chats.options.model) · \(Self.name(chats.options.effort))") {
                         Picker("Model", selection: Binding { chats.options.model } set: { v in Task { await chats.set(model: v) } }) {
                             ForEach(models, id: \.id) { Text($0.label).tag($0.id) }
                         }
+                        .pickerStyle(.inline)
+                        Picker("Effort", selection: Binding { chats.options.effort } set: { v in Task { await chats.set(effort: v) } }) {
+                            ForEach(Layout.shared.chat.efforts, id: \.self) { Text(Self.name($0)).tag($0) }
+                        }
+                        .pickerStyle(.inline)
                     }
+                    .help("Model and effort for this chat")
                     .fixedSize()
                     Button(chats.options.auto ? "Accept edits" : "Manual") { Task { await chats.toggleAccept() } }
                         .help(chats.options.auto ? "Each turn merges into main (␣a for manual)" : "Turns wait on the chat's branch (␣a to accept edits)")
@@ -475,6 +479,8 @@ private struct Composer: View {
                 .disabled(!chats.isReady)
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
+            // the whole frame is the box: a click between its controls puts the keys in it
+            .background { Color.clear.contentShape(.rect).onTapGesture(perform: focusBox) }
             .background(.background, in: .rect(cornerRadius: 14))
             .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.separator) }
         }

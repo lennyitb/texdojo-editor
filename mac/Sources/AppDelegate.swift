@@ -1,6 +1,7 @@
 // The app: its windows (one per document), the menu bar, the theme and quitting.
 
 import AppKit
+import CoreText
 import SwiftUI
 import UserNotifications
 
@@ -17,6 +18,8 @@ import UserNotifications
     func applicationDidFinishLaunching(_ note: Notification) {
         Prefs.register()
         applyTheme()
+        // the welcome title's face, from the web app (scripts/build-mac.mjs puts it there)
+        if let font = Bundle.main.url(forResource: "Rosarivo-Regular", withExtension: "ttf", subdirectory: "Web/fonts") { CTFontManagerRegisterFontsForURL(font as CFURL, .process, nil) }
         let scene = NSHostingSceneRepresentation { Settings { SettingsView { [weak self] in self?.showSignIn(nil) } } }
         NSApp.addSceneRepresentation(scene)
         settings = scene
@@ -88,6 +91,10 @@ import UserNotifications
 
     @objc func runMenuCommand(_ item: NSMenuItem) {
         guard let id = item.representedObject as? String else { return }
+        // ⌘W in About or Settings closes that window, not a tab of the document behind it
+        if id == "close", let key = NSApp.keyWindow, !windows.contains(where: { $0.window === key }), key.sheetParent == nil, key.styleMask.contains(.closable) {
+            return key.performClose(nil)
+        }
         if front == nil { openWindow() }
         front?.run(id)
     }
