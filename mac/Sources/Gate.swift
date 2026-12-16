@@ -24,6 +24,9 @@ import WebKit
                 } else if env["TEXDOJO_GATE_LOOK"] == "build" {
                     try await build(window, document, shots: shots)
                     finish(true)
+                } else if env["TEXDOJO_GATE_LOOK"] == "chat" {
+                    try await chat(window, document, shots: shots)
+                    finish(true)
                 } else if env["TEXDOJO_GATE_LOOK"] == "1" {
                     try await look(window, document, shots: shots)
                     finish(true)
@@ -261,6 +264,128 @@ import WebKit
         pass("edits made by another client arrive on their own")
     }
 
+    /// The stage 3 gate: a whole Claude session with the smallest model. A turn that merges and is
+    /// undone, one in manual mode that Keep merges, an interrupt, and the chat read again from
+    /// the server. The text ends as it was.
+    private static func chat(_ w: DocumentWindow, _ document: String, shots: String?) async throws {
+        let model = w.model, chats = w.chats, box = w.chatBox.webView
+        func typed() async throws -> String { try await box.callAsyncJavaScript("return texdojo._text()", arguments: [:], in: nil, contentWorld: .page) as? String ?? "" }
+        w.openDocument(document)
+        try await until("the document opens", 30) { model.page.doc != nil && model.page.current != nil }
+        let main = model.page.current!, id = model.page.doc!.id
+        let original = try await text(w)
+        try await until("the app is in front") { NSApp.isActive && w.window?.isKeyWindow == true }
+        try await until("the chats load", 20) { chats.status != .loading }
+        guard chats.status == .ready else { throw Failure(description: "Claude is not ready here: \(chats.status)") }
+
+        // a yank crosses from the editor to the chat box, whose ␣ and Esc keys work
+        w.focusEditor()
+        try await until("normal mode") { model.page.mode == "NORMAL" }
+        w.inspector.isCollapsed = true // a window opens with it as it was left
+        type(w, "ggyy c")
+        try await until("␣c opens the chat") { !w.inspector.isCollapsed && w.window?.firstResponder === box && model.chatBox.mode == "INSERT" }
+        type(w, "\u{1b}p")
+        let first = original.components(separatedBy: "\n")[0]
+        try await until("the yank pastes in the chat box") { try await typed().contains(first) }
+        type(w, "u\u{1b}")
+        try await until("Esc goes back to the editor") { w.window?.firstResponder === w.bridge.webView }
+        pass("␣c opens the full-height chat, a yank pastes in its box, and Esc goes back")
+
+        await chats.set(model: "claude-haiku-5-5", effort: "low")
+        func ask(_ text: String) async throws {
+            w.focusChat()
+            try await until("the box takes text") { w.window?.firstResponder === box && model.chatBox.mode == "INSERT" }
+            type(w, text)
+            try await until("the message is typed", 20) { try await typed() == text }
+            type(w, "\r")
+        }
+        let marker = "% chat gate \(UUID().uuidString.prefix(6))"
+        w.focusEditor()
+        type(w, "ggV")
+        try await until("a selection") { model.page.selection != nil }
+        if let shots { try await snapshot(w, to: shots + "/chat-selection.png") }
+        try await ask("Add the line '\(marker)' right after the line I selected in \(main), with the Edit tool. Change nothing else, and don't build. Then reply in one short sentence that names \\textwidth in backticks.")
+        try await until("Claude starts", 60) { chats.current?.items.isEmpty == false }
+        let chat = chats.current!
+        guard case .user(let said) = chat.items[0].kind, SourceSelection.split(said).selection?.text == first else { throw Failure(description: "the selection did not go along: \(chat.items[0])") }
+        try await until("Claude works") { chat.isWorking }
+        if let shots { try await snapshot(w, to: shots + "/chat-working.png") }
+        try await until("the turn merges", 180) { chat.turns.last?.status == .merged }
+        try await until("its edit reaches the editor", 30) { try await text(w).contains(marker) }
+        let turn = chat.turns.last!
+        try await until("its changes are listed", 20) { chats.diffs[turn.commit] != nil }
+        guard let diff = chats.diffs[turn.commit], diff.added >= 1, diff.files.map(\.path) == [main] else { throw Failure(description: "the turn's diff: \(String(describing: chats.diffs[turn.commit]))") }
+        pass("a message with the selection: the turn merged (+\(diff.added) −\(diff.removed)) and the editor has it")
+        try await until("the turn's build ends", 180) { chat.turns.last?.build != nil && model.build != .running }
+        guard chat.turns.last?.build == "ok" else { throw Failure(description: "the turn's build: \(chat.turns.last?.build ?? "none")") }
+        try await until("Claude's reply", 60) { !chat.isWorking && chat.items.contains { if case .text = $0.kind { true } else { false } } }
+        try await Task.sleep(for: .seconds(2))
+        if let shots { try await snapshot(w, to: shots + "/chat-turn.png") }
+        await chats.showDiff(turn)
+        try await until("the diff sheet") { w.window?.attachedSheet != nil }
+        if let shots { try await Task.sleep(for: .milliseconds(500)); try picture(w.window?.attachedSheet?.contentView, to: shots + "/chat-diff.png") }
+        w.endSheet()
+        await w.preview.show(version: turn.commit, label: "Turn 1")
+        try await until("the turn's PDF shows", 20) { model.version?.commit == turn.commit && model.pdf.pages > 0 }
+        w.preview.closeVersion()
+        pass("the turn built; its diff and its own PDF open")
+
+        try await until("the run ends", 60) { chat.live == nil }
+        await chats.undo(turn, in: chat)
+        try await until("Undo Turn takes it out", 30) { try await text(w) == original }
+        pass("Undo Turn puts the text back")
+
+        // manual: the turn waits until Keep
+        await chats.toggleAccept()
+        guard !chat.options.auto else { throw Failure(description: "the chat is not manual: \(model.message)") }
+        try await ask("Add the line '\(marker) two' as line 2 of \(main) with the Edit tool. Change nothing else, don't build, and reply 'done'.")
+        try await until("the second turn", 180) { chat.turns.count == 2 && !chat.isWorking && chat.live == nil }
+        guard chat.turns[1].status == .branch, try await serverText(document, main) == original else { throw Failure(description: "a manual turn did not wait: \(chat.turns[1].status)") }
+        if let shots { try await snapshot(w, to: shots + "/chat-manual.png") }
+        await chats.keep(chat.turns[1], in: chat)
+        try await until("Keep merges it", 30) { try await text(w).contains(marker + " two") && chat.turns[1].status == .merged }
+        guard !chat.options.auto, try await Server.shared.run(chat.last!.id).accept == "manual" else { throw Failure(description: "Keep left manual mode") }
+        await chats.undo(chat.turns[1], in: chat)
+        try await until("and Undo Turn takes it out", 30) { try await text(w) == original }
+        pass("manual mode: the turn waited on its branch, Keep merged it, and the chat stayed manual")
+
+        try await ask("Count slowly from 1 to 400 in words, one per line, without any tool.")
+        try await until("Claude works on it", 90) { chat.live?.status == "running" && chat.busy }
+        try await Task.sleep(for: .seconds(3))
+        command(w, ".")
+        try await until("⌘. interrupts", 60) { !chat.isWorking && chat.items.contains { if case .note("Interrupted", _, _) = $0.kind { true } else { false } } }
+        pass("⌘. interrupts Claude")
+        try await until("that run ends", 60) { chat.live == nil }
+
+        // the chat as the server has it
+        let before = chat.items, title = chat.title
+        chats.show(nil)
+        chats.show(id)
+        try await until("the chats load again", 20) { chats.chats.contains { $0.id == chat.id } }
+        let again = chats.chats.first { $0.id == chat.id }!
+        chats.open(again)
+        try await until("the transcript is read again", 30) { again.items.count >= before.count }
+        for (a, b) in zip(before, again.items) where a.kind != b.kind { print("     was \(a.kind)\n     now \(b.kind)") }
+        guard again.items.map(\.kind) == before.map(\.kind), again !== chat else { throw Failure(description: "the transcript read again differs") }
+        pass("the chat “\(title)” reads the same again: \(before.count) entries over \(again.runs.count) runs")
+        run(w, "chats")
+        try await Task.sleep(for: .seconds(1))
+        w.focusChat()
+        run(w, "claude")
+        try await until("␣c closes the chat") { w.inspector.isCollapsed }
+        guard try await serverText(document, main) == original else { throw Failure(description: "the server's text is not as it was") }
+        pass("the text is as it was")
+    }
+
+    private static func run(_ w: DocumentWindow, _ id: String) { w.run(id) }
+
+    private static func picture(_ view: NSView?, to path: String) throws {
+        guard let view, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])?.write(to: URL(filePath: path))
+        print("     screenshot \(path)")
+    }
+
     /// How smoothly a document's PDF scrolls while its pages are drawn: end to end and back at
     /// 40 px a frame, right after it loads. Changes nothing.
     private static func scroll(_ w: DocumentWindow, _ document: String) async throws {
@@ -345,15 +470,30 @@ import WebKit
 
     /// The window's own drawing with the web view's on top. Not a screen capture, which would
     /// ask for the Screen Recording permission; glass and shadows look flatter than on screen.
+    /// The window as the window server has it, glass and all. An app may take its own windows
+    /// without the Screen Recording permission; the call is gone from the SDK, not the system.
+    private static func photograph(_ window: NSWindow?) -> CGImage? {
+        typealias Take = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        guard let window, let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
+        // only this window (1 << 3), without its shadow (1 << 0)
+        return unsafeBitCast(symbol, to: Take.self)(.null, 1 << 3, UInt32(window.windowNumber), 1)?.takeRetainedValue()
+    }
+
     private static func snapshot(_ w: DocumentWindow, to path: String) async throws {
         try await Task.sleep(for: .milliseconds(400))
+        if let image = photograph(w.window), image.width > 100 {
+            try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(filePath: path))
+            return print("     screenshot \(path)")
+        }
         guard let frame = w.window?.contentView?.superview, let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else { return }
-        let web = w.bridge.webView
-        let page = try await web.takeSnapshot(configuration: nil)
+        var pages: [(WKWebView, NSImage)] = []
+        for web in [w.bridge.webView, w.preview.pane.webView, w.chatBox.webView] where web.window != nil && !web.isHiddenOrHasHiddenAncestor && web.bounds.width > 1 && web.visibleRect.width > 1 {
+            pages.append((web, try await web.takeSnapshot(configuration: nil)))
+        }
         frame.cacheDisplay(in: frame.bounds, to: rep)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        page.draw(in: web.convert(web.bounds, to: frame))
+        for (web, page) in pages where web !== w.preview.pane.webView || w.model.tab == .pdf && w.model.hasPDF { page.draw(in: web.convert(web.bounds, to: frame)) }
         if let over = w.overlayView, w.model.overlay != nil, let top = over.bitmapImageRepForCachingDisplay(in: over.bounds) {
             over.cacheDisplay(in: over.bounds, to: top)
             NSColor.windowBackgroundColor.setFill() // the blur behind it is the window server's

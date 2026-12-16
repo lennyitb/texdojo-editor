@@ -114,7 +114,7 @@ struct StreamTests {
 
     @Test func documentEvents() throws {
         #expect(try decode(#"{"type":"head","commit":"abc"}"#) == DocEvent.head(commit: "abc", editor: nil))
-        #expect(try decode(#"{"type":"build","build_id":"b","commit":"c","status":"ok","by":{"name":"n","agent":true}}"#) == DocEvent.build(commit: "c", status: "ok", by: .init(name: "n", agent: true)))
+        #expect(try decode(#"{"type":"build","build_id":"b","commit":"c","status":"ok","by":{"name":"n","agent":true}}"#) == DocEvent.build(.init(build_id: "b", commit: "c", status: "ok", by: .init(name: "n", agent: true))))
         #expect(try decode(#"{"type":"view","by":{"name":"claude-code"},"page":3}"#) == DocEvent.view(page: 3, board: nil, by: .init(name: "claude-code")))
         #expect(try decode(#"{"type":"keepalive"}"#) == DocEvent.other)
     }
@@ -178,5 +178,126 @@ struct UpdateTests {
         #expect(Updates.channels(version: "0.3.0-beta.1", chosen: nil) == ["test"])
         #expect(Updates.channels(version: "0.3.0", chosen: "test") == ["test"])
         #expect(Updates.channels(version: "0.3.0-beta.1", chosen: "stable") == [])
+    }
+}
+
+/// The cases of test/chat.test.ts, so the two folds stay alike.
+@MainActor struct ChatTests {
+    private func feed(_ c: Chat, _ run: String = "r1", _ events: String...) throws -> [ChatEffect?] {
+        try events.map { c.apply(try JSONDecoder().decode(JSON.self, from: Data($0.utf8)), run: run) }
+    }
+
+    @Test func foldsATurn() throws {
+        let c = Chat(session: "s1", runs: [])
+        _ = try feed(c, "r1", #"{"type":"user","text":"Fix it"}"#)
+        #expect(c.busy)
+        let effects = try feed(c, "r1",
+            #"{"type":"sdk","message":{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"hmm"},{"type":"text","text":"On it."},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sed -i s/a/b/ /work/main.tex\nmore"}},{"type":"tool_use","id":"t2","name":"Edit","input":{"file_path":"/work/a/b.tex"}}]}}}"#,
+            #"{"type":"sdk","message":{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"ok"}],"is_error":false}]}}}"#)
+        #expect(effects == [nil, nil] && c.touched == ["a/b.tex"])
+        _ = try feed(c, "r1",
+            #"{"type":"turn_end","interrupted":false}"#, #"{"type":"commit","commit":"abc"}"#, #"{"type":"build","status":"started","commit":"abc"}"#,
+            #"{"type":"merge","status":"merged","main":"abc","turns":[1]}"#, #"{"type":"build","status":"ok","commit":"abc"}"#)
+        #expect(try feed(c, "r1", #"{"type":"done","status":"done"}"#) == [.done])
+        guard c.items.count == 4, case .tools(let tools) = c.items[2].kind else { Issue.record("items: \(c.items)"); return }
+        #expect(tools.map(\.summary) == ["sed -i s/a/b/ /work/main.tex", "a/b.tex"] && tools[0].result == "ok")
+        #expect(activitySummary(tools) == "Edited b.tex, ran 1 command")
+        #expect(c.turns == [.init(run: "r1", turn: 1, number: 1, commit: "abc", build: "ok", status: .merged)])
+        #expect(!c.busy && c.touched.isEmpty)
+    }
+
+    @Test func conflictsAndResolutions() throws {
+        let c = Chat(session: "s1", runs: [])
+        _ = try feed(c, "r1", #"{"type":"commit","commit":"a"}"#, #"{"type":"merge","status":"merged","turns":[1]}"#, #"{"type":"commit","commit":"b"}"#,
+                     #"{"type":"merge","status":"conflict","paths":["main.tex"]}"#, #"{"type":"revert","turn":1,"main":"m"}"#)
+        #expect(c.turns.map(\.status) == [.reverted, .conflict] && c.turns[1].paths == ["main.tex"] && c.state.warns == false)
+        let effects = try feed(c, "r2", #"{"type":"resolve","status":"started","paths":["main.tex"],"attempt":1,"main":"m","tip":"t"}"#, #"{"type":"commit","commit":"c"}"#,
+                               #"{"type":"merge","status":"merged","turns":[1]}"#, #"{"type":"resolve","status":"merged","main":"n","turns":[1]}"#)
+        #expect(effects.last == .resolved)
+        #expect(c.turns.map(\.status) == [.reverted, .merged, .merged] && c.turns[2].resolve == .init(main: "m", tip: "t", paths: ["main.tex"]))
+        #expect(c.turns[2].turn == 1 && c.turns[2].number == 3)
+    }
+
+    @Test func selectionsGoAheadOfAMessage() {
+        let s = SourceSelection(file: "a \"b\"&.tex", from: 3, to: 5, text: "x\ny\n", unsaved: true)
+        let sent = s.ahead(of: "Shorten this")
+        #expect(sent == "<editor_selection file=\"a &#34;b&#34;&#38;.tex\" lines=\"3-5\" unsaved=\"true\">\nx\ny\n</editor_selection>\n\nShorten this")
+        let back = SourceSelection.split(sent)
+        #expect(back.text == "Shorten this" && back.selection?.file == s.file && back.selection?.text == "x\ny")
+        #expect(SourceSelection.split("plain").selection == nil)
+        #expect(firstLine(sent) == "Shorten this")
+    }
+}
+
+struct DiffTests {
+    @Test func readsAUnifiedDiff() {
+        let d = Diff("""
+        diff --git a/main.tex b/main.tex
+        index 1..2 100644
+        --- a/main.tex
+        +++ b/main.tex
+        @@ -3,4 +3,5 @@ \\section{A}
+         same
+        --- a dash line
+        +new one
+        +++ plus line
+         same
+         same
+        \\ No newline at end of file
+        diff --git a/old.txt b/old.txt
+        deleted file mode 100644
+        --- a/old.txt
+        +++ /dev/null
+        @@ -1 +0,0 @@
+        -gone
+        diff --git a/p.png b/p.png
+        Binary files a/p.png and b/p.png differ
+        """)
+        #expect(d.files.map(\.path) == ["main.tex", "old.txt", "p.png"])
+        #expect(d.files[0].added == 2 && d.files[0].removed == 1 && d.files[0].range == 4...5)
+        #expect(d.files[0].lines[2].text == "-- a dash line")
+        #expect(d.added == 2 && d.removed == 2 && d.files[2].isBinary)
+    }
+}
+
+struct MarkdownTests {
+    @Test func blocks() {
+        let b = Markdown.blocks("""
+        # Title
+        One line
+        goes on.
+
+        - a
+          - b
+        - c
+
+        1. first
+        ```latex
+        \\begin{x}
+        - no list
+        ```
+        > quoted
+        $$
+        E = mc^2
+        $$
+        | a | b |
+        | - | - |
+        ---
+        """)
+        #expect(b == [
+            .heading(1, "Title"), .paragraph("One line goes on."),
+            .list([.init(marker: "•", depth: 0, text: "a"), .init(marker: "•", depth: 1, text: "b"), .init(marker: "•", depth: 0, text: "c"), .init(marker: "1.", depth: 0, text: "first")]),
+            .code("\\begin{x}\n- no list"), .quote([.paragraph("quoted")]), .code("E = mc^2"), .code("| a | b |\n| - | - |"), .rule,
+        ])
+    }
+
+    @Test func inlineKeepsTeX() {
+        func runs(_ s: String) -> [(String, InlinePresentationIntent?)] { let a = Markdown.inline(s); return a.runs.map { (String(a[$0.range].characters), $0.inlinePresentationIntent) } }
+        #expect(String(Markdown.inline("Use \\textwidth and **bold `x`**, not my_file_name").characters) == "Use \\textwidth and bold x, not my_file_name")
+        let math = runs("So $a_b + c_d$ costs $5 or $6")
+        #expect(math.map(\.0) == ["So ", "$a_b + c_d$", " costs $5 or $6"] && math[1].1 == .code)
+        #expect(runs("a *b* c").map(\.1) == [nil, .emphasized, nil])
+        #expect(Markdown.inline("[site](https://x.test)").runs.first?.link == URL(string: "https://x.test"))
+        #expect(Markdown.inline("[bad](javascript:x)").runs.first?.link == nil)
     }
 }

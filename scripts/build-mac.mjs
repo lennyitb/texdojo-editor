@@ -7,7 +7,7 @@ const out = "mac/Web";
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 await build({
-  entryPoints: { editor: "src/web/editor-entry.ts" },
+  entryPoints: { editor: "src/web/editor-entry.ts", chat: "src/web/chat-entry.ts" },
   outdir: out,
   bundle: true,
   platform: "browser",
@@ -28,4 +28,5 @@ await build({
 copyFileSync("src/web/pdf.html", `${out}/pdf.html`);
 copyFileSync("node_modules/pdfjs-dist/build/pdf.worker.min.mjs", `${out}/pdf.worker.min.mjs`);
 copyFileSync("src/web/editor.html", `${out}/editor.html`);
+copyFileSync("src/web/chat.html", `${out}/chat.html`);
 copyFileSync("src/renderer/app.css", `${out}/app.css`);

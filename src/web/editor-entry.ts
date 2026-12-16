@@ -5,11 +5,12 @@
 
 import { SourceEditor } from "../renderer/editor.js";
 import { parseLog, relPath, type Diagnostic } from "../renderer/log.js";
-import { byEx, byId, COMMANDS } from "../shared/commands.js";
-import { firstConflict, merge3 } from "../shared/merge.js";
+import { byEx, byId, COMMANDS, WITH_SELECTION } from "../shared/commands.js";
+import { conflictAt, firstConflict, MARK_OURS, MARK_SEP, MARK_THEIRS, merge3, pickSide } from "../shared/merge.js";
 import type { DocumentInfo, OpenedDocument } from "../shared/types.js";
 import type { VimEngine } from "../vim/engine.js";
-import { followSystemTheme, installBridge, on, type PageState } from "./bridge.js";
+import { followSystemTheme, installBridge, modeName, on, type PageState } from "./bridge.js";
+import { SharedRegisters } from "./registers.js";
 
 const { td, tell } = installBridge();
 
@@ -24,8 +25,8 @@ interface OpenFile {
 
 const host = document.getElementById("editors")!;
 const files = new Map<string, OpenFile>();
-/** One set of registers for every file, so a yank pastes across tabs. */
-const registers: VimEngine["registers"] = new Map();
+/** One set of registers for every file and the chat box, so a yank pastes across them. */
+const registers = new SharedRegisters((r) => tell({ type: "registers", registers: r }));
 let doc: DocumentInfo | null = null;
 let commit = "";
 let texts: Record<string, string> = {};
@@ -56,12 +57,6 @@ function report() {
   }, 0);
 }
 
-function modeName(v: VimEngine): string {
-  if (v.mode === "visual-line") return "V-LINE";
-  if (v.mode === "visual-block") return "V-BLOCK";
-  return v.mode === "operator-pending" ? "NORMAL" : v.mode.toUpperCase();
-}
-
 function pageState(): PageState {
   const v = current?.editor.vim;
   return {
@@ -77,8 +72,15 @@ function pageState(): PageState {
     cmdline: v?.cmdline ? v.cmdline.prefix + v.cmdline.text : "",
     leader: v && !v.cmdline && v.showcmd.startsWith(" ") ? v.showcmd.slice(1) : null,
     visual: !!v?.mode.startsWith("visual"),
+    selection: selection(),
     saving: savesRunning > 0,
   };
+}
+
+function selection(): PageState["selection"] {
+  const v = current?.editor.vim;
+  if (!current || !v?.mode.startsWith("visual")) return null;
+  return { file: current.path, from: Math.min(v.anchor.line, v.cursor.line) + 1, to: Math.max(v.anchor.line, v.cursor.line) + 1 };
 }
 
 // ------------------------------------------------------------------ documents and files
@@ -352,6 +354,34 @@ async function pullNow(quiet: boolean, who?: string): Promise<void> {
   } else if (!quiet) message(commit === was ? `Up to date at ${commit.slice(0, 7)}` : `Reloaded ${commit.slice(0, 7)}`);
 }
 
+// ------------------------------------------------------------------ conflicts
+
+/** Keeps one side (or both) of the reload conflict under the cursor, or the next one. */
+function pickConflict(side: "ours" | "theirs" | "both") {
+  const e = current?.editor;
+  if (!e) return;
+  const b = conflictAt(e.text, e.vim.cursor.line);
+  if (!b) return message("No conflict markers here or below");
+  e.replaceAll(pickSide(e.text, b, side));
+  e.goto(b.start, 0, true);
+  const kept = side === "both" ? "both sides" : side === "ours" ? "your edits" : "the server's version";
+  message(firstConflict(e.text) >= 0 ? `Kept ${kept}; more conflicts below (:Ours, :Theirs, :Both)` : "Conflict resolved: ⌘S saves it");
+}
+
+/** Hands this file's reload conflicts to Claude in the chat on screen, your text winning ties. */
+function resolveWithClaude() {
+  const f = current;
+  if (!f) return;
+  if (firstConflict(f.editor.text) < 0) return message(`${f.path} has no conflict markers`);
+  const marks = [MARK_OURS, MARK_SEP, MARK_THEIRS].map((m) => `\`${m}\``).join(", ");
+  const text = `My copy of ${f.path} has conflict markers from a reload (${marks}): my unsaved edits clashed with newer changes on the server. Here is the file as I have it, markers included:\n\n\`\`\`latex\n${f.editor.text}\n\`\`\`\n\nWrite ${f.path} with every clash resolved: keep both where they fit together, and my edits where they contradict. Change nothing outside the clashes, then build.`;
+  // the file on the server is the version without my edits; the chat brings them in
+  f.editor.replaceAll(f.saved);
+  f.dirty = isDirty(f);
+  tell({ type: "prompt", text });
+  message(`Sent ${f.path}'s conflicts to Claude: its edit reloads here when the turn ends (u brings your marked copy back)`);
+}
+
 // ------------------------------------------------------------------ commands
 
 /** The commands this page runs. Every other one goes to native, which says so if it has none. */
@@ -376,6 +406,10 @@ const RUN: Record<string, (args: string, bang: boolean) => void> = {
   find: () => current?.editor.vim.feed("/"),
   "close-tab": (_args, bang) => current && closeFile(current.path, bang),
   close: () => (current ? closeFile(current.path) : tell({ type: "command", id: "close", args: "" })),
+  "conflict-ours": () => pickConflict("ours"),
+  "conflict-theirs": () => pickConflict("theirs"),
+  "conflict-both": () => pickConflict("both"),
+  "resolve-with-claude": resolveWithClaude,
   "next-tab": () => stepTab(1),
   "prev-tab": () => stepTab(-1),
 };
@@ -402,7 +436,10 @@ function installKeys(v: VimEngine) {
   for (const c of COMMANDS) {
     if (c.leader && (!c.panes || c.panes.includes("source")))
       v.defineAction(`<leader>${c.leader}`, (eng) => {
-        if (eng.mode.startsWith("visual") && !c.visual) eng.feed("<Esc>");
+        const visual = eng.mode.startsWith("visual");
+        // ␣c and ␣n leave the selection in place: the next message takes it along
+        if (visual && c.id === "claude") return runCommand("focus-chat");
+        if (visual && !c.visual && !WITH_SELECTION.has(c.id)) eng.feed("<Esc>");
         runCommand(c.id);
       }, { modes: ["n", "v"] });
     for (const k of c.keys ?? []) v.defineAction(k, () => runCommand(c.id));
@@ -423,6 +460,7 @@ on("command", ({ id, args }) => {
 });
 on("focus", () => current?.editor.focus());
 on("clipboard", ({ text }) => (clipboard = text));
+on("registers", ({ registers: r }) => registers.take(r));
 let pullTimer: ReturnType<typeof setTimeout> | undefined;
 on("remote-head", ({ commit: head, who }) => {
   remoteHead = head;
@@ -454,8 +492,14 @@ async function saveAll(): Promise<string[]> {
   if ([...files.values()].some(isDirty)) await save();
   return [...files.values()].filter(isDirty).map((f) => f.path);
 }
+/** The selected text and where it is, for a message to Claude. */
+function selected() {
+  const at = selection();
+  const v = current?.editor.vim;
+  return at && v && current ? { ...at, text: v.rangeText(v.visualRange()).text, unsaved: isDirty(current) } : null;
+}
 /** `_text` is for mac/Sources/Gate.swift, which checks what typing did. */
-Object.assign((window as unknown as { texdojo: object }).texdojo, { _saveAll: saveAll, _text: () => current?.editor.text ?? "" });
+Object.assign((window as unknown as { texdojo: object }).texdojo, { _saveAll: saveAll, _selected: selected, _text: () => current?.editor.text ?? "" });
 
 followSystemTheme();
 

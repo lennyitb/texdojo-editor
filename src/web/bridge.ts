@@ -6,6 +6,8 @@
 import type { SourceSelection } from "../renderer/pdf.js";
 import type { Diagnostic } from "../renderer/log.js";
 import type { Bridge } from "../shared/types.js";
+import type { VimEngine } from "../vim/engine.js";
+import type { Registers } from "./registers.js";
 
 /**
  * The bridge methods the native app answers so far. mac/Sources/Bridge.swift has the same list
@@ -37,6 +39,42 @@ export interface NativeEvents {
   "select-source": SourceSelection;
   /** The PDF was scrolled while latched: show this line, if the file is on screen. */
   "latch-scroll": { file: string; line: number };
+  /** Registers written in the chat box. */
+  registers: { registers: Registers };
+}
+
+/** What native sends the chat box (chat-entry.ts). */
+export interface ChatEvents {
+  focus: null;
+  clipboard: { text: string };
+  registers: { registers: Registers };
+  /** Sends what is in the box (the Send button). */
+  submit: null;
+  "normal-mode": null;
+  "chat-box": { disabled: boolean; placeholder: string; live: boolean };
+  /** Puts text in the box, with the caret at its end in insert mode. */
+  "set-text": { text: string };
+}
+
+/** What the chat box tells native. */
+export type ChatMessage =
+  | { type: "ready" }
+  | { type: "chat-state"; state: ChatState }
+  | { type: "send"; text: string }
+  | { type: "interrupt" }
+  | { type: "message"; text: string; kind: "info" | "error" }
+  | { type: "clipboard"; text: string }
+  | { type: "registers"; registers: Registers }
+  | { type: "command"; id: string; args: string };
+
+export interface ChatState {
+  mode: string;
+  showcmd: string;
+  cmdline: string;
+  leader: string | null;
+  empty: boolean;
+  /** The text's height in points, which the native frame follows. */
+  height: number;
 }
 
 /** What native sends the PDF page (pdf-entry.ts). */
@@ -72,7 +110,9 @@ export type PdfMessage =
   | { type: "goto"; file: string; line: number; col: number | null; approximate: boolean }
   | { type: "select-source"; selection: SourceSelection }
   | { type: "latch-scroll"; file: string; line: number }
-  | { type: "menu"; text: string };
+  | { type: "menu"; text: string }
+  /** Ask Claude About This: the selection quoted, with its place in the source. */
+  | { type: "ask"; text: string };
 
 export interface PdfState {
   page: number;
@@ -98,7 +138,10 @@ export type PageMessage =
   /** ␣j: show this place in the PDF. */
   | { type: "forward-sync"; file: string; line: number; col: number }
   | { type: "source-scroll"; file: string; line: number }
-  | { type: "problems"; problems: Diagnostic[] };
+  | { type: "problems"; problems: Diagnostic[] }
+  | { type: "registers"; registers: Registers }
+  /** A prompt the page wrote for Claude (:Resolve), sent as it is. */
+  | { type: "prompt"; text: string };
 
 /** Everything the native tab bar, status bar and title show. */
 export interface PageState {
@@ -116,7 +159,16 @@ export interface PageState {
   /** What was typed after a pending ␣ ("" right after it), or null: the native overlay shows it. */
   leader: string | null;
   visual: boolean;
+  /** The lines selected in visual mode, which the next message to Claude takes along. */
+  selection: { file: string; from: number; to: number } | null;
   saving: boolean;
+}
+
+/** A vim mode as the status line names it. */
+export function modeName(v: VimEngine): string {
+  if (v.mode === "visual-line") return "V-LINE";
+  if (v.mode === "visual-block") return "V-BLOCK";
+  return v.mode === "operator-pending" ? "NORMAL" : v.mode.toUpperCase();
 }
 
 interface Handler {
@@ -143,6 +195,8 @@ const listeners = new Map<string, Set<Listener>>();
 export const on = <K extends keyof NativeEvents>(channel: K, fn: (payload: NativeEvents[K]) => void) => listen(channel, fn as Listener);
 export const onPdf = <K extends keyof PdfEvents>(channel: K, fn: (payload: PdfEvents[K]) => void) => listen(channel, fn as Listener);
 
+export const onChat = <K extends keyof ChatEvents>(channel: K, fn: (payload: ChatEvents[K]) => void) => listen(channel, fn as Listener);
+
 function listen(channel: string, fn: Listener) {
   (listeners.get(channel) ?? listeners.set(channel, new Set()).get(channel)!).add(fn);
 }
@@ -162,8 +216,11 @@ export function installBridge(): { td: NativeBridge; tell: (m: PageMessage) => v
   return { td, tell: (m) => void page.postMessage(m) };
 }
 
-/** The PDF page only listens and tells; it has no calls. */
-export function installPdfBridge(): (m: PdfMessage) => void {
+/** The PDF page and the chat box only listen and tell; they have no calls. */
+export const installPdfBridge = installPage<PdfMessage>;
+export const installChatBridge = installPage<ChatMessage>;
+
+function installPage<M>(): (m: M) => void {
   const page = (window as NativeWindow).webkit?.messageHandlers?.texdojoPage;
   if (!page) throw new Error("This page runs inside the native TeX dojo app");
   (window as unknown as { texdojo: unknown }).texdojo = { _emit: emit };
