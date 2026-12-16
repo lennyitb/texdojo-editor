@@ -280,7 +280,8 @@ final class KeyWindow: NSWindow {
     private(set) var sidebarItem = NSSplitViewItem()
     private(set) var homeView: NSView?
     private var chatView: NSView?
-    private var commentsView: NSView?
+    private(set) var commentsView: NSView?
+    private var sideWasOpen = false
     private var barHeight: NSLayoutConstraint?
     private var coverView: NSView?
     private(set) var overlayView: NSView?
@@ -317,6 +318,9 @@ final class KeyWindow: NSWindow {
     private func showHomeView() {
         let shown = withObservationTracking { home.isShown || model.page.doc == nil } onChange: { [weak self] in Task { @MainActor in self?.showHomeView() } }
         homeView?.isHidden = !shown
+        window?.toolbar?.items.first { $0.itemIdentifier.rawValue == "build-status" }?.isHidden = shown
+        // there is nothing to chat about or comment on there; what was open comes back
+        if shown { if !inspector.isCollapsed { (sideWasOpen, inspector.isCollapsed) = (true, true) } } else if sideWasOpen { (sideWasOpen, inspector.isCollapsed) = (false, false) }
         split.isHidden = shown // its web views would show through and take the clicks
         updateTitle()
     }

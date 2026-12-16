@@ -30,6 +30,20 @@ export class Comments {
   threads: Thread[] = [];
   /** JSON as last saved to the server; dirty when it differs. */
   saved = "";
+  /** The server is too old to take comments. They would hold back the text saved with them. */
+  refused = false;
+  static readonly REFUSED = "This server is too old to keep comments: your text is saved, but comments are not. Update the server to keep them";
+
+  /** Whether a save should carry the threads. */
+  get unsent(): boolean {
+    return this.dirty && !this.refused;
+  }
+
+  /** A failed save: true when the threads were why, so the text can go again without them. */
+  refusedBy(error: string): boolean {
+    if (!error.includes(`${COMMENTS_PATH}: invalid path`)) return false;
+    return (this.refused = true);
+  }
 
   load(text: string | undefined) {
     this.threads = [];

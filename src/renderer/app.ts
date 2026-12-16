@@ -875,7 +875,7 @@ async function saveNow(auto: boolean): Promise<boolean> {
     return false;
   }
   const ready = dirty.filter((f) => !marked.includes(f));
-  const cdirty = comments.dirty;
+  const cdirty = comments.unsent;
   if (!ready.length && !cdirty) return !marked.length;
   const files: Record<string, string> = {};
   for (const f of ready) files[f.path] = f.editor.text;
@@ -909,6 +909,11 @@ async function saveNow(auto: boolean): Promise<boolean> {
   } catch (e) {
     const msg = String((e as Error).message ?? e);
     S.saveState = "failed";
+    if (cdirty && comments.refusedBy(msg)) {
+      const saved = !ready.length || (await saveNow(auto));
+      message(Comments.REFUSED, "error");
+      return saved;
+    }
     if (/409|head|base|pull|clash/i.test(msg)) {
       if (!auto) message("The server has newer changes that clash with your edits: reloading them into your edits", "error");
       S.saveState = "saved";
@@ -926,7 +931,7 @@ async function saveNow(auto: boolean): Promise<boolean> {
 
 const autosave = new Autosave({
   on: autosaveOn,
-  unsaved: hasUnsaved,
+  unsaved: () => comments.unsent || dirtyFiles().length > 0,
   typing: () => ["insert", "replace"].includes(S.current?.editor.vim.mode ?? ""),
   save: () => save(true),
   settled: () => S.saving,

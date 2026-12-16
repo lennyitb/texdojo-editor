@@ -43,6 +43,14 @@ struct Version: Decodable, Equatable, Sendable, Identifiable {
     /// It only changed snippet boards.
     var boards_only: Bool?
     var id: String { commit }
+    /// The message's first line. One about Claude's turn may open with the marked-up selection
+    /// that went along with the prompt, cut off at some length.
+    var title: String {
+        let line = message.split(separator: "\n").first.map(String.init) ?? ""
+        guard let mark = line.range(of: "<editor_selection") else { return line }
+        let rest = message.range(of: "</editor_selection>").map { message[$0.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        return line[..<mark.lowerBound] + (rest.split(separator: "\n").first.map(String.init) ?? "about a selection")
+    }
     var who: String { agent.map { "\(author) · \($0)" } ?? author }
 }
 
@@ -90,6 +98,15 @@ struct WaitingSession: Decodable, Equatable, Sendable, Identifiable {
     var branch: String
     var status: String
     var last_active_at: String
+
+    /// The newest of each document and status. The server keeps a session active long after its
+    /// agent has gone, so one that did nothing for half an hour is not working any more.
+    static func current(_ all: [Self], now: Date = .now) -> [Self] {
+        var seen = Set<[String]>()
+        return all.sorted { $0.last_active_at > $1.last_active_at }
+            .filter { $0.status == "review" || date($0.last_active_at).map { now.timeIntervalSince($0) < 1800 } ?? false }
+            .filter { seen.insert([$0.document, $0.identity, $0.status]).inserted }
+    }
 }
 
 /// Names for what leaves the app, as src/shared/names.ts has them.
@@ -188,7 +205,12 @@ extension Server {
     // ------------------------------------------------------------------ pages
 
     /// The newest PDF, for a thumbnail or an export.
-    func pdf(_ id: String) async throws -> Data? { try await found("\(Self.path(id))/pdf") }
+    /// The PDF of the newest version, or of the last one that built: an edit since has none.
+    func pdf(_ doc: DocumentInfo) async throws -> Data? {
+        if let now = try await found("\(Self.path(doc.id))/pdf") { return now }
+        guard let built = doc.last_good_build?.commit else { return nil }
+        return try await found("\(Self.path(doc.id))/pdf?rev=\(API.escape(built))")
+    }
 
     /// One snippet's cropped page, of a board's last build when one is named.
     func snippetPDF(_ id: String, page: Int, board: String?) async throws -> Data {

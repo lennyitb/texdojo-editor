@@ -76,7 +76,7 @@ struct HistoryList: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(v.message.split(separator: "\n").first.map(String.init) ?? "").lineLimit(1)
+                    Text(v.title).lineLimit(1)
                     ForEach(v.tags, id: \.self) { Text($0).font(.caption.weight(.medium)).padding(.horizontal, 6).background(.tint.opacity(0.18), in: .capsule) }
                 }
                 Text(v.who).font(.caption).foregroundStyle(.secondary)

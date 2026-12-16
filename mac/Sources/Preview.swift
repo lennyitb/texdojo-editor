@@ -526,6 +526,8 @@ extension PDFPage {
 struct PreviewBar: View {
     let model: WindowModel
     let workshop: Workshop
+    /// The tabs become a menu where they do not fit.
+    @State private var width: CGFloat = 600
     let tool: (Layout.BarItem) -> Void
 
     var body: some View {
@@ -539,10 +541,11 @@ struct PreviewBar: View {
     private var tools: some View {
         @Bindable var model = model
         return HStack(spacing: 10) {
-            Picker("Preview", selection: $model.tab) {
+            let tabs = Picker("Preview", selection: $model.tab) {
                 ForEach(model.tabs) { Text(model.label(of: $0)).tag($0) }
             }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            .labelsHidden().fixedSize()
+            if width > 560 || width > 420 && !model.tab.isPages { tabs.pickerStyle(.segmented) } else { tabs.pickerStyle(.menu) }
             if model.tab.isPages, model.hasPDF, model.pdf.pages > 0 {
                 Text("\(model.pdf.page) / \(model.pdf.pages)").monospacedDigit().accessibilityLabel("Page \(model.pdf.page) of \(model.pdf.pages)").fixedSize()
                 Text(model.pdf.fit ? "Fit" : "\(Int((model.pdf.scale * 75).rounded()))%").foregroundStyle(.secondary).monospacedDigit().fixedSize()
@@ -563,6 +566,7 @@ struct PreviewBar: View {
         .lineLimit(1)
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
         .overlay(alignment: .bottom) { Divider() }
     }
 }

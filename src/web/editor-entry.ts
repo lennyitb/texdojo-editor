@@ -386,7 +386,7 @@ async function saveNow(auto: boolean): Promise<boolean> {
   }
   const ready = dirty.filter((f) => !marked.includes(f));
   const sent = Object.fromEntries(ready.map((f) => [f.path, f.editor.text]));
-  const threads = comments.dirty ? comments.serialize() : null;
+  const threads = comments.unsent ? comments.serialize() : null;
   const names = [...Object.keys(sent), ...(threads ? ["comments"] : [])];
   if (!names.length) {
     if (!auto) message("Nothing to save");
@@ -411,9 +411,14 @@ async function saveNow(auto: boolean): Promise<boolean> {
     if (r.committed) tell({ type: "saved", commit });
     // the server merged this save with newer changes: bring them in
     if (r.merged) await pullNow(true);
-    return !hasUnsaved();
+    return !comments.unsent && !dirtyFiles().length;
   } catch (e) {
     const msg = errorText(e);
+    if (threads && comments.refusedBy(msg)) {
+      const saved = !ready.length || (await saveNow(auto));
+      message(Comments.REFUSED, "error");
+      return saved;
+    }
     if (/409|head|base|pull|clash/i.test(msg)) {
       await pullNow(true);
       if (!auto) message("The server has newer changes that clash with your edits: they are merged in; check them, then save again", "error");
@@ -432,7 +437,7 @@ async function saveNow(auto: boolean): Promise<boolean> {
 const autosaveOn = () => !!doc && prefs.autosave && !autosaveOff.has(doc.id);
 const autosave = new Autosave({
   on: autosaveOn,
-  unsaved: hasUnsaved,
+  unsaved: () => comments.unsent || dirtyFiles().length > 0,
   typing: () => ["insert", "replace"].includes(current?.editor.vim.mode ?? ""),
   save: () => save(true),
   settled: () => queue,

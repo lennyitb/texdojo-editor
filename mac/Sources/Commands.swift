@@ -230,7 +230,10 @@ extension DocumentWindow {
         inspector.isCollapsed = false
         focusSide()
     }
-    private func focusSide() { if let view = inspector.viewController.view.subviews.last { window?.makeFirstResponder(view) } }
+    private func focusSide() {
+        commentsView?.isHidden = false // the observation unhides it only after this
+        window?.makeFirstResponder(commentsView)
+    }
 
     private func toggleSidebar(_ arg: String) {
         let was = sidebar.tab
@@ -260,7 +263,8 @@ extension DocumentWindow {
     func compose(_ at: CommentAnchor) {
         model.side = .comments
         inspector.isCollapsed = false
-        model.compose = at // its field takes the keys when it shows
+        focusSide() // the window gives the keys only to a field in the view that has them
+        model.compose = at
     }
 
     func delete(_ thread: CommentThread) {
@@ -290,7 +294,7 @@ extension DocumentWindow {
         guard let doc = model.page.doc else { return }
         guard let before = v.parents.first else { return say("That is the document's first version", false) }
         Task {
-            do { showDiff("\(v.message.split(separator: "\n").first ?? "")\n\(v.who) · \(age(v.time))", try await Server.shared.diff(doc.id, before, v.commit), actions: []) } catch { say("Could not load the changes: \(error.localizedDescription)", true) }
+            do { showDiff("\(v.title)\n\(v.who) · \(age(v.time))", try await Server.shared.diff(doc.id, before, v.commit), actions: []) } catch { say("Could not load the changes: \(error.localizedDescription)", true) }
         }
     }
 
@@ -362,7 +366,7 @@ extension DocumentWindow {
         Task {
             do {
                 if what == .pdf {
-                    guard let pdf = try await Server.shared.pdf(doc.id) else { return say("\(doc.title) has no PDF yet: build it first", true) }
+                    guard let pdf = try await Server.shared.pdf(doc) else { return say("\(doc.title) has no PDF yet: build it first", true) }
                     return keep(pdf, as: Names.pdf(title: doc.title, slug: doc.slug))
                 }
                 let files = try await Server.shared.source(doc.id, unsaved: doc.id == model.page.doc?.id ? await bridge.unsavedTexts() : [:])
@@ -401,7 +405,7 @@ extension DocumentWindow {
     /// chat's working copy. With ⌥, a folder is attached instead.
     func dropped(_ urls: [URL], attach: Bool, onChat: Bool) -> Bool {
         guard model.page.doc != nil, !showsHome, !urls.isEmpty else { return false }
-        if attach, urls.count == 1, urls[0].hasDirectoryPath { self.attach(urls[0]) } else { Task { await add(urls, chat: onChat && model.side == .claude ? chats.current : nil) } }
+        if attach, urls.count == 1, (try? urls[0].resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { self.attach(urls[0]) } else { Task { await add(urls, chat: onChat && model.side == .claude ? chats.current : nil) } }
         return true
     }
 

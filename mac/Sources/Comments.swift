@@ -34,7 +34,11 @@ struct CommentsPane: View {
             }
             .onChange(of: model.activeThread) { _, id in if let id { withAnimation { scroller.scrollTo(id) } } }
         }
-        .onChange(of: model.compose, initial: true) { _, at in if at != nil { draft = ""; composing = true } }
+        .onChange(of: model.compose, initial: true) { _, at in
+            guard at != nil else { return }
+            draft = ""
+            Task { composing = true } // once the field is there
+        }
     }
 
     private func composer(_ at: CommentAnchor) -> some View {

@@ -51,7 +51,7 @@ enum ExportKind: String { case pdf, zip, folder }
     /// How many cards fit beside each other, for h j k l.
     @ObservationIgnored var columns = 3
     @ObservationIgnored weak var host: HomeHost?
-    @ObservationIgnored private var all: [DocumentInfo] = []
+    private(set) var all: [DocumentInfo] = []
 
     /// Documents that are not classes, which have their own place.
     func load() async {
@@ -65,7 +65,7 @@ enum ExportKind: String { case pdf, zip, folder }
             all = try await documents
             docs = all.filter { $0.kind != "class" && !$0.archived }
             self.archived = ((try? await archived) ?? []).filter(\.archived)
-            waiting = ((try? await review) ?? []) + ((try? await active) ?? [])
+            waiting = WaitingSession.current((try? await review) ?? []) + WaitingSession.current((try? await active) ?? [])
             self.classes = (try? await classes) ?? [] // an older server has none
             server = URL(string: await status.url)?.host() ?? ""
             problem = nil
@@ -297,7 +297,7 @@ private struct Welcome: View {
                     CardGrid(home: home, width: 170) {
                         ForEach(Array(home.recent.enumerated()), id: \.element.id) { i, d in
                             Card(isSelected: home.selection == d.id) { home.open(d.id) } picture: {
-                                Thumbnail(id: "\(d.id)/\(d.last_good_build?.commit ?? "")", width: 150) { try await Server.shared.pdf(d.id) }
+                                Thumbnail(id: "\(d.id)/\(d.last_good_build?.commit ?? "")", width: 150) { try await Server.shared.pdf(d) }
                             } text: {
                                 Text(d.title).fontWeight(.medium).lineLimit(1)
                                 Text(age(d.updated_at) + (d.last_editor.map { " by \($0)" } ?? "") + " · \(i + 1)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -325,7 +325,7 @@ private struct Welcome: View {
     }
     private var waiting: [Waiting] {
         let sessions = home.waiting.map { s in
-            let d = home.docs.first { $0.id == s.document || $0.slug == s.slug }, isReady = s.status == "review"
+            let d = home.all.first { $0.id == s.document || $0.slug == s.slug }, isReady = s.status == "review"
             return Waiting(id: s.id, title: "\(s.identity) \(isReady ? "finished work on" : "is working on") \(d?.title ?? s.slug)", detail: (isReady ? "Ready for review · " : "") + "\(s.branch) · \(age(s.last_active_at))", symbol: isReady ? "checkmark.circle.fill" : "ellipsis.circle", tint: isReady ? .accentColor : .secondary, doc: d?.id)
         }
         let failed = home.docs.filter { d in d.last_build.map { !["ok", "running"].contains($0.status) } ?? false }.prefix(3).map { d in
@@ -450,7 +450,7 @@ private struct DocumentDetail: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Thumbnail(id: "\(doc.id)/\(doc.last_good_build?.commit ?? "")", width: 190) { try await Server.shared.pdf(doc.id) }.frame(maxWidth: .infinity)
+                Thumbnail(id: "\(doc.id)/\(doc.last_good_build?.commit ?? "")", width: 190) { try await Server.shared.pdf(doc) }.frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(doc.title).font(.headline)
                     Text(age(doc.updated_at) + (doc.last_editor.map { " by \($0)" } ?? "")).foregroundStyle(.secondary)
@@ -574,8 +574,8 @@ struct Thumbnail: View {
         .task(id: id) {
             if let kept = Self.cache[id] { return image = kept }
             (image, isMissing) = (nil, false)
-            guard let data = try? await load(), let page = PDFDocument(data: data)?.page(at: 0) else { return isMissing = !Task.isCancelled }
-            let made = page.image(scale: 2 * width / max(page.bounds(for: .cropBox).width, 1))
+            guard let data = try? await load(), let pdf = PDFDocument(data: data), let page = pdf.page(at: 0) else { return isMissing = !Task.isCancelled }
+            let made = withExtendedLifetime(pdf) { page.image(scale: 2 * width / max(page.bounds(for: .cropBox).width, 1)) } // a page does not keep its document
             Self.cache[id] = made
             if !Task.isCancelled { image = made }
         }
