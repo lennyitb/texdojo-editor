@@ -128,17 +128,7 @@ private struct DocumentSidebar: View {
         @Bindable var sidebar = sidebar
         let rows = sidebar.rows
         VStack(spacing: 8) {
-            Picker("Sidebar", selection: $sidebar.tab) { ForEach(Sidebar.Tab.allCases) { Text($0.rawValue).tag($0) } }
-                .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 10)
-            TextField("Filter", text: $sidebar.filter)
-                .textFieldStyle(.roundedBorder).padding(.horizontal, 10)
-                .focused($filtering)
-                .onSubmit {
-                    if let first = sidebar.rows.first { sidebar.open(first) }
-                    sidebar.filter = ""
-                }
-                .onKeyPress(.escape) { sidebar.filter = ""; sidebar.leave(); return .handled }
-                .onChange(of: sidebar.filterAsked) { filtering = true }
+            PillPicker(selection: $sidebar.tab, label: \.rawValue).padding(.horizontal, 10)
             ScrollViewReader { scroller in
                 List(rows, selection: $sidebar.selection) { row in
                     SidebarRow(row: row, model: model, isOpen: sidebar.opened.contains(row.id), eject: sidebar.eject)
@@ -156,15 +146,35 @@ private struct DocumentSidebar: View {
                     else if sidebar.tab == .outline { ContentUnavailableView("No sections yet", systemImage: "list.bullet.indent", description: Text("Sections, figures, tables, equations and labels show here.")) }
                 }
             }
-            if sidebar.tab == .files {
-                HStack(spacing: 14) {
+            // along the foot, as in Finder's and Mail's sidebars
+            HStack(spacing: 10) {
+                HStack(spacing: 5) {
+                    Image(systemName: "line.3.horizontal.decrease").foregroundStyle(.secondary).accessibilityHidden(true)
+                    TextField("Filter", text: $sidebar.filter)
+                        .textFieldStyle(.plain)
+                        .focused($filtering)
+                        .onSubmit {
+                            if let first = sidebar.rows.first { sidebar.open(first) }
+                            sidebar.filter = ""
+                        }
+                        .onKeyPress(.escape) { sidebar.filter = ""; sidebar.leave(); return .handled }
+                        .onChange(of: sidebar.filterAsked) { filtering = true }
+                    if !sidebar.filter.isEmpty {
+                        Button { sidebar.filter = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                            .buttonStyle(.plain).accessibilityLabel("Clear the filter")
+                    }
+                }
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(.quaternary, in: .capsule)
+                .overlay { if filtering { Capsule().strokeBorder(.tint, lineWidth: 1.5) } }
+                if sidebar.tab == .files {
                     ForEach(Layout.shared.sidebar.filesFooter, id: \.id) { item in
                         Button { if let c = item.command { sidebar.run(c) } } label: { Label(item.label ?? "", systemImage: item.symbol ?? "plus") }.help(Layout.shared.tooltips[item.id] ?? "")
                     }
-                    Spacer()
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).imageScale(.large)
                 }
-                .labelStyle(.iconOnly).buttonStyle(.borderless).imageScale(.large).padding(.horizontal, 12).padding(.bottom, 10)
             }
+            .padding(.horizontal, 10).padding(.bottom, 10)
         }
         .padding(.top, 4)
     }
@@ -216,4 +226,37 @@ private struct SidebarRow: View {
     }
     private static let symbols = ["fig": "photo", "tab": "tablecells", "eq": "function", "label": "tag"]
     private static let kinds = ["fig": "Figure", "tab": "Table", "eq": "Equation", "label": "Label"]
+}
+
+/// A segmented picker drawn as macOS 26 draws its own: a capsule track with the chosen
+/// segment as a raised capsule in it.
+struct PillPicker<Value: Hashable & CaseIterable & Identifiable>: View where Value.AllCases: RandomAccessCollection {
+    @Binding var selection: Value
+    let label: (Value) -> String
+    @Namespace private var pill
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Value.allCases) { value in
+                let chosen = value == selection
+                Button { withAnimation(.snappy(duration: 0.2)) { selection = value } } label: {
+                    Text(label(value))
+                        .font(.callout.weight(chosen ? .semibold : .regular))
+                        .foregroundStyle(chosen ? .primary : .secondary)
+                        .frame(maxWidth: .infinity).padding(.vertical, 4)
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .background {
+                    if chosen {
+                        Capsule().fill(.background).shadow(color: .black.opacity(0.12), radius: 1.5, y: 0.5)
+                            .matchedGeometryEffect(id: "pill", in: pill)
+                    }
+                }
+                .accessibilityAddTraits(chosen ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(.quaternary, in: .capsule)
+    }
 }
