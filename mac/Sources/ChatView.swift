@@ -431,11 +431,8 @@ private struct Composer: View {
             VStack(alignment: .leading, spacing: 8) {
                 WebBox(view: input).frame(height: min(max(model.chatBox.height, 36), 200))
                 HStack(spacing: 6) {
-                    Text(model.chatBox.cmdline.isEmpty ? model.chatBox.mode : model.chatBox.cmdline)
-                        .font(.caption.monospaced().weight(.semibold)).lineLimit(1)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(.quaternary, in: .rect(cornerRadius: 5))
-                        .accessibilityLabel("Vim mode \(model.chatBox.mode)")
+                    ModeBadge(mode: model.chatBox.mode, text: model.chatBox.cmdline.isEmpty ? nil : model.chatBox.cmdline)
+                        .lineLimit(1)
                         .layoutPriority(1)
                     Menu("Effort: \(Self.name(chats.options.effort))") {
                         Picker("Effort", selection: Binding { chats.options.effort } set: { v in Task { await chats.set(effort: v) } }) {
