@@ -559,7 +559,8 @@ struct PreviewBar: View {
                         .tag(tab)
                 }
             }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            // macOS 26's capsule segmented control, not the old rounded rectangle
+            .pickerStyle(.segmented).buttonBorderShape(.capsule).labelsHidden().fixedSize()
             if model.tab == .pdf, let board = model.board { Text("Board \(board)").foregroundStyle(.secondary).fixedSize() }
             if model.tab == .figure, let state = model.live?.state, !state.isEmpty { Text(state).foregroundStyle(.secondary).monospacedDigit().fixedSize() }
             if model.tab.isPages, model.hasPDF, model.pdf.pages > 0 {

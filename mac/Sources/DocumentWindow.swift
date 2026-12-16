@@ -230,7 +230,7 @@ final class KeyWindow: NSWindow {
             overlay.bottomAnchor.constraint(equalTo: status.topAnchor),
             findBar.leadingAnchor.constraint(equalTo: left.trailingAnchor),
             // under the preview's bar, a little way down, as the Electron app has it
-            findBar.topAnchor.constraint(equalTo: split.topAnchor, constant: 34 + 20),
+            findBar.topAnchor.constraint(equalTo: split.topAnchor, constant: 34 + 20 - FindBar.room),
         ])
         let main = NSViewController()
         main.view = content
@@ -282,6 +282,8 @@ final class KeyWindow: NSWindow {
         followBar()
         tellChatBox()
         updateChatItems()
+        // the toolbar may make its items only once the window is on screen
+        Task { @MainActor [weak self] in self?.updateChatItems() }
         collapsing = inspector.observe(\.isCollapsed) { [weak self] _, _ in
             Task { @MainActor in
                 self?.updateChatItems()
@@ -898,12 +900,24 @@ final class KeyWindow: NSWindow {
     /// Home has its own group by the sidebar's button, so an open sidebar takes it in; the
     /// document's name in the title says what Documents did.
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .space, .home, .sidebarTrackingSeparator] + Self.toolbarItems.map(\.id).filter { ![.home, .documents].contains($0) } + [.inspectorTrackingSeparator] + Self.chatItems
+        [.toggleSidebar, .space, .home, .sidebarTrackingSeparator] + Self.toolbarItems.map(\.id).filter { ![.home, .documents].contains($0) }
+            + (inspector.isCollapsed ? [] : [.inspectorTrackingSeparator] + Self.chatItems)
     }
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.toggleSidebar, .space, .home, .sidebarTrackingSeparator] + Self.toolbarItems.map(\.id) + [.inspectorTrackingSeparator] + Self.chatItems
+    }
 
+    /// The chat's items are in the toolbar only while the inspector is out: hidden, they and the
+    /// flexible space between them still kept the trailing group off the window's edge.
     private func updateChatItems() {
-        for item in window?.toolbar?.items ?? [] where [.chatTitle, .newChat, .pastChats].contains(item.itemIdentifier) { item.isHidden = inspector.isCollapsed || item.itemIdentifier != .chatTitle && model.side == .comments }
+        guard let toolbar = window?.toolbar else { return }
+        let start = toolbar.items.firstIndex { $0.itemIdentifier == .inspectorTrackingSeparator }
+        if inspector.isCollapsed {
+            if let start { for i in (start..<toolbar.items.count).reversed() { toolbar.removeItem(at: i) } }
+        } else if start == nil {
+            for id in [.inspectorTrackingSeparator] + Self.chatItems { toolbar.insertItem(withItemIdentifier: id, at: toolbar.items.count) }
+        }
+        for item in toolbar.items where [.newChat, .pastChats].contains(item.itemIdentifier) { item.isHidden = model.side == .comments }
     }
 
     private func chatItem(_ id: NSToolbarItem.Identifier) -> NSToolbarItem {

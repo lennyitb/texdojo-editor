@@ -499,7 +499,7 @@ private struct ClassGrid: View {
                 Text("Document Classes").font(.title2.bold())
                 Text("\(list.count)").foregroundStyle(.secondary)
                 Picker("View", selection: $asList) { Image(systemName: "square.grid.2x2").tag(false).accessibilityLabel("Thumbnails"); Image(systemName: "list.bullet").tag(true).accessibilityLabel("List") }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .pickerStyle(.segmented).buttonBorderShape(.capsule).labelsHidden().fixedSize()
                 Spacer()
                 SearchField(home: home, prompt: "Classes")
                 Button("Link a Repo…") { home.linkClass() }
