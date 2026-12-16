@@ -434,9 +434,11 @@ private struct Composer: View {
             VStack(alignment: .leading, spacing: 8) {
                 WebBox(view: input).frame(height: min(max(model.chatBox.height, 36), 200))
                 HStack(spacing: 6) {
+                    // the mode keeps its whole name; a long : line gives way from its start
                     ModeBadge(mode: model.chatBox.mode, text: model.chatBox.cmdline.isEmpty ? nil : model.chatBox.cmdline)
-                        .lineLimit(1)
-                        .layoutPriority(1)
+                        .lineLimit(1).truncationMode(.head)
+                        .fixedSize(horizontal: model.chatBox.cmdline.isEmpty, vertical: false)
+                        .layoutPriority(2)
                     // both in one menu, as sections: one click picks either
                     Menu("\(models.first { $0.id == chats.options.model }?.label ?? chats.options.model) · \(Self.name(chats.options.effort))") {
                         Picker("Model", selection: Binding { chats.options.model } set: { v in Task { await chats.set(model: v) } }) {
@@ -449,8 +451,10 @@ private struct Composer: View {
                         .pickerStyle(.inline)
                     }
                     .help("Model and effort for this chat")
-                    .fixedSize()
-                    Button(chats.options.auto ? "Accept edits" : "Manual") { Task { await chats.toggleAccept() } }
+                    .lineLimit(1)
+                    // this one gives way in a narrow pane: its name shortens, the others keep theirs
+                    .layoutPriority(-1)
+                    Button(chats.options.auto ? "Accept" : "Manual") { Task { await chats.toggleAccept() } }
                         .help(chats.options.auto ? "Each turn merges into main (␣a for manual)" : "Turns wait on the chat's branch (␣a to accept edits)")
                         .foregroundStyle(chats.options.auto ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
                         .fixedSize()
