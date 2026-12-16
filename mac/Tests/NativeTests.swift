@@ -172,6 +172,65 @@ struct LoginTests {
     }
 }
 
+@MainActor struct FindTests {
+    /// The panel sends the page what is typed and pressed; the page's search does the rest.
+    @Test func sendsWhatIsTypedAndPressed() {
+        let bar = FindBar()
+        var sent: [[String: Any]] = []
+        var closed = 0
+        bar.send = { sent.append($0) }
+        bar.closed = { closed += 1 }
+        bar.show(forward: false, matchCase: true, regex: false)
+        #expect(bar.isOpen && !bar.isHidden && !bar.forward)
+        #expect(bar.matchCase.state == .on && bar.regex.state == .off)
+        #expect(bar.findField.placeholderString?.contains("backward") == true)
+
+        bar.findField.stringValue = "cat"
+        bar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: bar.findField))
+        #expect(sent.last?["op"] as? String == "query" && sent.last?["query"] as? String == "cat" && sent.last?["matchCase"] as? Bool == true)
+        // the same again says nothing new
+        bar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: bar.findField))
+        #expect(sent.count == 1)
+
+        bar.update(count: "2 of 5", bad: false)
+        #expect(bar.count.stringValue == "2 of 5")
+        bar.update(count: "", bad: false, query: "dog")
+        #expect(bar.findField.stringValue == "dog")
+
+        let text = NSTextView()
+        #expect(bar.control(bar.findField, textView: text, doCommandBy: #selector(NSResponder.moveUp(_:))))
+        #expect(sent.last?["op"] as? String == "history" && sent.last?["up"] as? Bool == true)
+        bar.replaceField.stringValue = "\\u&"
+        #expect(bar.control(bar.replaceField, textView: text, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        #expect(sent.last?["op"] as? String == "replace" && sent.last?["with"] as? String == "\\u&")
+        #expect(!bar.control(bar.findField, textView: text, doCommandBy: #selector(NSResponder.moveLeft(_:))))
+
+        #expect(bar.control(bar.findField, textView: text, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        #expect(sent.last?["op"] as? String == "close" && sent.last?["commit"] as? Bool == true)
+        #expect(!bar.isOpen && closed == 1)
+        // closed already: Esc and dismiss send nothing more
+        let count = sent.count
+        _ = bar.control(bar.findField, textView: text, doCommandBy: #selector(NSResponder.cancelOperation(_:)))
+        bar.dismiss()
+        #expect(sent.count == count && closed == 1)
+
+        bar.show(forward: true, matchCase: false, regex: true)
+        #expect(bar.findField.stringValue.isEmpty)
+        bar.dismiss()
+        #expect(sent.last?["commit"] as? Bool == false && closed == 1)
+    }
+
+    @Test func readsThePageMessages() throws {
+        func decode(_ json: String) throws -> PageMessage { try JSONDecoder().decode(PageMessage.self, from: Data(json.utf8)) }
+        guard case .find(let forward, let matchCase, let regex) = try decode(#"{"type":"find","forward":true,"matchCase":false,"regex":true}"#) else { Issue.record("not find"); return }
+        #expect(forward && !matchCase && regex)
+        guard case .findState(let count, let bad, let query) = try decode(#"{"type":"find-state","count":"No results","bad":true}"#) else { Issue.record("not find-state"); return }
+        #expect(count == "No results" && bad && query == nil)
+        guard case .findState(_, _, let picked) = try decode(#"{"type":"find-state","count":"","bad":false,"query":"x"}"#) else { Issue.record("not find-state"); return }
+        #expect(picked == "x")
+    }
+}
+
 struct UpdateTests {
     @Test func testBuildsStayOnTheTestChannel() {
         #expect(Updates.channels(version: "0.3.0", chosen: nil) == [])

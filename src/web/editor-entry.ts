@@ -8,7 +8,7 @@ import { Comments, COMMENTS_PATH, type Thread } from "../renderer/comments.js";
 import { SourceEditor } from "../renderer/editor.js";
 import { parseLog, relPath, type Diagnostic } from "../renderer/log.js";
 import { buildOutline } from "../renderer/outline.js";
-import { SearchTab } from "../renderer/search.js";
+import { FindSession, type FindStatus } from "../renderer/search.js";
 import { Snippets } from "../renderer/snippets.js";
 import { isBoardPath } from "../shared/boards.js";
 import { byEx, byId, COMMANDS, WITH_SELECTION } from "../shared/commands.js";
@@ -272,7 +272,7 @@ function makeFile(path: string, text: string): OpenFile {
     },
     openSearch: (forward) => {
       if (!current) return false;
-      search.show(current.editor, forward);
+      startFind(current.editor, forward);
       return true;
     },
     clipboardRead: () => clipboard,
@@ -299,8 +299,14 @@ function makeFile(path: string, text: string): OpenFile {
   return made;
 }
 
-/** "/" and "?": the find and replace form, over the top right of the text. */
-const search = new SearchTab(document.getElementById("app")!, () => ({ left: 0, top: 0 }), () => {}, message);
+/** "/" and "?": the search runs here, and native draws its find and replace panel (mac/Sources/Find.swift). */
+const search = new FindSession(message);
+const tellFind = (s: FindStatus, query?: string) => tell({ type: "find-state", count: s.count, bad: s.bad, ...(query === undefined ? {} : { query }) });
+function startFind(editor: SourceEditor, forward: boolean) {
+  search.begin(editor, forward);
+  tell({ type: "find", forward, matchCase: search.matchCase, regex: search.useRegex });
+  tellFind(search.status);
+}
 
 function closeFile(path: string, force = false) {
   const f = files.get(path);
@@ -677,7 +683,7 @@ const RUN: Record<string, (args: string, from: { bang: boolean; visual: boolean 
     const v = current?.editor.vim;
     if (v && (v.cmdline || v.mode !== "normal")) v.feed("<Esc>");
   },
-  find: () => current && search.show(current.editor, true),
+  find: () => current && startFind(current.editor, true),
   unwrap: (_a, { visual }) => void unwrap(visual && current ? takeLines(current.editor.vim, true) : null),
   comment: (args, { visual }) => newComment(args.trim(), visual),
   "next-comment": () => stepComment(1),
@@ -829,6 +835,25 @@ on("select-source", (t) => {
   if (current?.path !== t.file) return;
   current.editor.selectVisual({ line: t.from.line - 1, ch: t.from.col }, { line: t.to.line - 1, ch: t.to.col }, t.mode);
   if (t.note) message(t.note);
+});
+on("find", (op) => {
+  if (op.op === "close") return void search.end(op.commit);
+  if (!search.open) return;
+  switch (op.op) {
+    case "query":
+      search.setOptions({ matchCase: op.matchCase, useRegex: op.regex });
+      return tellFind(search.setQuery(op.query));
+    case "step":
+      return tellFind(search.step(op.next));
+    case "replace":
+      return tellFind(search.replaceOne(op.with));
+    case "replace-all":
+      return tellFind(search.replaceAll(op.with));
+    case "history": {
+      const q = search.history(op.up);
+      if (q !== null) tellFind(search.status, q);
+    }
+  }
 });
 on("latch-scroll", ({ file, line }) => {
   if (current?.path === file) current.editor.glideToLine(line, 0.3);

@@ -165,8 +165,12 @@ enum PageMessage: Decodable {
     case showPage(Int), copyPage(Int)
     /// A button over a board's page, passed on as it came.
     case snippetAction
+    /// "/", "?" or ⌘F began a search: the find panel shows, with the search's options.
+    case find(forward: Bool, matchCase: Bool, regex: Bool)
+    /// Where the search is, and the query from the history when ↑ or ↓ picked one.
+    case findState(count: String, bad: Bool, query: String?)
 
-    private enum Keys: CodingKey { case type, state, text, kind, id, args, path, file, line, col, approximate, problems, commit, entries, binary, threads, active, at, board, live, page }
+    private enum Keys: CodingKey { case type, state, text, kind, id, args, path, file, line, col, approximate, problems, commit, entries, binary, threads, active, at, board, live, page, forward, matchCase, regex, count, bad, query }
     private struct Board: Decodable { var name: String }
 
     init(from decoder: Decoder) throws {
@@ -203,6 +207,8 @@ enum PageMessage: Decodable {
         case "show-page": self = .showPage(try c.decode(Int.self, forKey: .page))
         case "copy-page": self = .copyPage(try c.decode(Int.self, forKey: .page))
         case "snippet-action": self = .snippetAction
+        case "find": self = .find(forward: try c.decode(Bool.self, forKey: .forward), matchCase: try c.decode(Bool.self, forKey: .matchCase), regex: try c.decode(Bool.self, forKey: .regex))
+        case "find-state": self = .findState(count: try string(.count), bad: try c.decode(Bool.self, forKey: .bad), query: try c.decodeIfPresent(String.self, forKey: .query))
         case let other: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "Unknown message \(other)")
         }
     }
