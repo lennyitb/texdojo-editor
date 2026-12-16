@@ -188,6 +188,10 @@ final class KeyWindow: NSWindow {
         split.addArrangedSubview(column(tabs, bridge.webView))
         let right = column(bar, preview.pane.webView)
         split.addArrangedSubview(right)
+        // the sidebars and the window take their room from the editor: the pages keep their
+        // size, and what was fitted on screen stays so
+        split.setHoldingPriority(.defaultLow, forSubviewAt: 0)
+        split.setHoldingPriority(.defaultLow + 10, forSubviewAt: 1)
         Self.fill(right, [cover])
         // no wider than what it shows, so the pages beside it keep their clicks
         pills.translatesAutoresizingMaskIntoConstraints = false
