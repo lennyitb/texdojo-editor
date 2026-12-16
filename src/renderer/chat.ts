@@ -3,16 +3,8 @@
 // turns reach the editor even when another chat is on screen.
 
 import type { AcceptMode, AgentRun, Bridge, RunEvent, Session } from "../shared/types.js";
+import { EFFORTS, MODELS } from "../shared/models.js";
 import { renderMarkdown } from "./markdown.js";
-
-export const MODELS: { id: string; label: string }[] = [
-  { id: "", label: "Default model" },
-  { id: "claude-opus-5-5", label: "Opus 5.5" },
-  { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
-  { id: "claude-haiku-5-5", label: "Haiku 5.5" },
-  { id: "claude-fable-5-2", label: "Fable 5.2" },
-];
-export const EFFORTS = ["", "low", "medium", "high", "xhigh", "max"];
 
 const LIVE = new Set(["queued", "starting", "running"]);
 
@@ -378,7 +370,7 @@ export class ChatPanel {
       .catch((e) => this.host.message(`Claude: ${(e as Error).message}`, "error"))
       .finally(() => {
         replaying = false;
-        this.syncResolutions(c, r.id).catch(() => {});
+        this.syncTurns(c, r.id).catch(() => {});
         this.handlers.delete(sid);
         this.following.delete(r.id);
         // the stream is over: take the run's final state from the server
@@ -560,13 +552,18 @@ export class ChatPanel {
     await this.follow(c, run);
   }
 
-  /** Whether each resolve turn of a run has been looked at, as the server keeps it. */
-  private async syncResolutions(c: Chat, rid: string) {
-    const items = c.items.filter((x): x is TurnItem => x.kind === "turn" && x.run === rid && !!x.resolve);
+  /**
+   * Each turn of a run as the server keeps it: what was merged, undone or reviewed after the
+   * run ended is not among its events.
+   */
+  private async syncTurns(c: Chat, rid: string) {
+    const items = c.items.filter((x): x is TurnItem => x.kind === "turn" && x.run === rid);
     if (!items.length) return;
     for (const t of await this.td.runTurns(rid)) {
       const it = items.find((x) => x.turn === t.turn);
-      if (it?.resolve && t.reviewed !== undefined) it.resolve.reviewed = t.reviewed;
+      if (!it) continue;
+      it.status = t.status;
+      if (it.resolve && t.reviewed !== undefined) it.resolve.reviewed = t.reviewed;
     }
     this.scheduleRender();
   }

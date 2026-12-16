@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:">
+<title>Message to Claude</title>
+<link rel="stylesheet" href="./app.css">
+<style>
+/* the frame around it is native */
+html, body, #agent-input, .cm-editor, .cm-scroller { background: transparent !important; }
+#agent-input { max-height: none; height: 100vh; min-height: 0; border: 0; overflow: visible; }
+#agent-input .cm-editor { max-height: none; height: 100vh; border: 0; outline: 0; }
+#agent-input .cm-content { min-height: 0; padding: 2px 0; }
+#agent-input .cm-line { padding: 0 2px; }
+#agent-input .cm-vim-curline { background: transparent; }
+.chat-box-hint { left: 2px; top: 2px; font: 12px "IBM Plex Mono", monospace; }
+</style>
+</head>
+<body data-theme="paper">
+<div id="agent-input"></div>
+<script src="./chat.js"></script>
+</body>
+</html>

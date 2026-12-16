@@ -1,5 +1,5 @@
 // The chat box: the same vim engine as the source pane, in a small editor. It opens in insert
-// mode; Enter sends, Shift+Enter adds a line, Esc gives normal mode and a second Esc goes back
+// mode; Enter (or ⌘Enter) sends, Shift+Enter adds a line, Esc gives normal mode and a second Esc goes back
 // to the source. ⌘. (or ⌃C while Claude works) interrupts; Escape never does. The arrow keys
 // move by screen line, as in any text box, since a message is usually one long wrapped line.
 
@@ -143,7 +143,7 @@ export class ChatBox {
     };
     if (this._disabled) return stop();
     const editing = !this.vim.cmdline && (this.vim.mode === "insert" || this.vim.mode === "normal");
-    if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey && editing) {
+    if (e.key === "Enter" && !e.ctrlKey && !e.altKey && editing) {
       stop();
       if (e.shiftKey) {
         if (this.vim.mode === "normal") this.vim.feed("o");

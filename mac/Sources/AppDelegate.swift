@@ -3,6 +3,7 @@
 import AppKit
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+    private let updates = Updates()
     private(set) var windows: [DocumentWindow] = []
     /// The document window used last, for menu commands while another window is in front.
     private weak var lastUsed: DocumentWindow?
@@ -17,7 +18,12 @@ import AppKit
         NSApp.activate()
         #if DEBUG
         if Gate.runIfAsked(self) { return }
+        if ProcessInfo.processInfo.environment["TEXDOJO_FEED"] != nil {
+            updates.start()
+            return updates.runGate()
+        }
         #endif
+        updates.start()
         openWindow().showDocuments()
     }
 
@@ -46,6 +52,7 @@ import AppKit
 
     @objc func newWindow(_ sender: Any?) { openWindow().showDocuments() }
 
+    @objc func checkForUpdates(_ sender: Any?) { updates.check() }
     @objc func showSignIn(_ sender: Any?) { (front ?? openWindow()).showSignIn() }
 
     @objc func runMenuCommand(_ item: NSMenuItem) {
@@ -55,6 +62,7 @@ import AppKit
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(checkForUpdates(_:)) { return updates.canCheck }
         guard item.action == #selector(runMenuCommand(_:)) else { return true }
         guard let id = item.representedObject as? String else { return false }
         guard let front else { return id == "documents" || id == "home" || id == "theme" }

@@ -39,18 +39,30 @@ enum DocEvent: Decodable, Equatable, Sendable {
     struct By: Decodable, Equatable, Sendable {
         var name: String?
         var agent: Bool?
+        /// The chat it came from.
+        var session: String?
+    }
+    struct Build: Decodable, Equatable, Sendable {
+        var build_id: String
+        var commit: String
+        var status: String
+        var by: By?
+        /// False for a chat's turn that is still on its own branch.
+        var on_main: Bool?
+        /// The first TeX error of a build that did not pass.
+        var error: String?
     }
     case head(commit: String?, editor: String?)
-    case build(commit: String, status: String, by: By?)
+    case build(Build)
     case view(page: Int?, board: String?, by: By)
     case other
 
-    private enum Keys: CodingKey { case type, commit, editor, status, by, page, board }
+    private enum Keys: CodingKey { case type, commit, editor, by, page, board }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         switch try c.decode(String.self, forKey: .type) {
         case "head": self = .head(commit: try c.decodeIfPresent(String.self, forKey: .commit), editor: try c.decodeIfPresent(String.self, forKey: .editor))
-        case "build": self = .build(commit: try c.decode(String.self, forKey: .commit), status: try c.decode(String.self, forKey: .status), by: try c.decodeIfPresent(By.self, forKey: .by))
+        case "build": self = .build(try Build(from: decoder))
         case "view": self = .view(page: try c.decodeIfPresent(Int.self, forKey: .page), board: try c.decodeIfPresent(String.self, forKey: .board), by: try c.decode(By.self, forKey: .by))
         default: self = .other
         }
@@ -197,10 +209,21 @@ actor Server {
         }
     }
 
-    private func need() async throws -> API {
+    func need() async throws -> API {
         await connect()
         if let api { return api }
         throw ServerError(status: 0, message: connection["error"] as? String ?? "Not connected to a TeX dojo server")
+    }
+
+    /// A JSON call by path, for the features that keep their own endpoints in an extension.
+    func get<T: Decodable & Sendable>(_ path: String) async throws -> T {
+        try JSONDecoder().decode(T.self, from: await need().request(path).0)
+    }
+    func post<T: Decodable & Sendable>(_ path: String, _ body: [String: any Sendable] = [:]) async throws -> T {
+        try JSONDecoder().decode(T.self, from: await send(path, body))
+    }
+    func send(_ path: String, _ body: [String: any Sendable] = [:], method: String = "POST") async throws -> Data {
+        try await need().request(path, method: method, type: "application/json", body: JSONSerialization.data(withJSONObject: body)).0
     }
 
     struct Status: Sendable {
@@ -315,6 +338,11 @@ actor Server {
         async let log = a.output(id, stem + ".log")
         async let snippets = a.output(id, stem + ".snippets.json")
         return try await BuildOutputs(pdf: pdf, synctex: synctex.map { (try? Gzip.unpack($0)) ?? $0 }, log: log.map { String(decoding: $0, as: UTF8.self) }, snippets: (try? await snippets) ?? nil)
+    }
+
+    /// The PDF of any version that still has one.
+    func pdf(_ id: String, rev: String) async throws -> Data? {
+        do { return try await need().request("/documents/\(API.escape(id))/pdf?rev=\(API.escape(rev))").0 } catch let e as ServerError where e.status == 404 { return nil }
     }
 
     /// Follows a document's change feed until the task is cancelled, reconnecting with backoff.

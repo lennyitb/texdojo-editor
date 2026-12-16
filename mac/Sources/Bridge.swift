@@ -22,6 +22,11 @@ struct PageState: Decodable, Equatable {
         var dirty: Bool
         var id: String { path }
     }
+    struct Selection: Decodable, Equatable {
+        var file: String
+        var from: Int
+        var to: Int
+    }
     var doc: Doc?
     var commit = ""
     var tabs: [Tab] = []
@@ -34,7 +39,18 @@ struct PageState: Decodable, Equatable {
     var cmdline = ""
     var leader: String?
     var visual = false
+    var selection: Selection?
     var saving = false
+}
+
+/// ChatState in src/web/bridge.ts.
+struct ChatBoxState: Decodable, Equatable {
+    var mode = ""
+    var showcmd = ""
+    var cmdline = ""
+    var leader: String?
+    var empty = true
+    var height = 18.0
 }
 
 /// A problem in the TeX log: Diagnostic in src/renderer/log.ts.
@@ -71,6 +87,13 @@ enum PageMessage: Decodable {
     case selectSource
     case latchScroll(file: String, line: Double)
     case menu(String)
+    /// Vim registers written in one page, for the other; the body has them.
+    case registers
+    /// Text for the chat box, and a prompt that goes to Claude as it is.
+    case ask(String), prompt(String)
+    case chatState(ChatBoxState)
+    case send(String)
+    case interrupt
 
     private enum Keys: CodingKey { case type, state, text, kind, id, args, path, file, line, col, approximate, problems }
 
@@ -93,6 +116,12 @@ enum PageMessage: Decodable {
         case "select-source": self = .selectSource
         case "latch-scroll": self = .latchScroll(file: try string(.file), line: try c.decode(Double.self, forKey: .line))
         case "menu": self = .menu(try string(.text))
+        case "registers": self = .registers
+        case "ask": self = .ask(try string(.text))
+        case "prompt": self = .prompt(try string(.text))
+        case "chat-state": self = .chatState(try c.decode(ChatBoxState.self, forKey: .state))
+        case "send": self = .send(try string(.text))
+        case "interrupt": self = .interrupt
         case let other: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "Unknown message \(other)")
         }
     }
@@ -192,6 +221,13 @@ final class EditorBridge: WebPane, WKScriptMessageHandlerWithReply {
 
     override func prepare(_ content: WKUserContentController) {
         content.addScriptMessageHandler(WeakReplyHandler(self), contentWorld: .page, name: "texdojo")
+    }
+
+    /// The text selected in visual mode, if any.
+    func selection() async -> SourceSelection? {
+        guard let found = try? await webView.callAsyncJavaScript("return texdojo._selected()", arguments: [:], in: nil, contentWorld: .page) as? [String: Any],
+              let data = try? JSONSerialization.data(withJSONObject: found) else { return nil }
+        return try? JSONDecoder().decode(SourceSelection.self, from: data)
     }
 
     /// Saves everything in the page; the paths still unsaved, or an error when it does not answer.

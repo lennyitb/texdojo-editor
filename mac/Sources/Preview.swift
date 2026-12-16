@@ -11,6 +11,24 @@ enum PreviewTab: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
+/// What Claude does with this document's builds, for the line over the preview.
+struct ClaudeActivity: Equatable {
+    enum Kind: Equatable { case building(Date), failed(String?), built, looking(Int) }
+    var kind: Kind
+    var who: String
+    var session: String?
+    var commit = ""
+    var isDraft = false
+}
+
+/// A version's PDF shown in place of the document's: a turn's, or a draft Claude just built.
+struct ShownVersion: Equatable {
+    var commit: String
+    var label: String
+    /// It came on its own while following Claude, and goes when the turn lands.
+    var isDraft = false
+}
+
 @MainActor final class Preview {
     let model: WindowModel
     let pane = WebPane(page: "pdf.html")
@@ -27,6 +45,13 @@ enum PreviewTab: String, CaseIterable, Identifiable {
     /// A failed build opened Problems, so the next good one goes back to the pages.
     private var openedProblems = false
     private var claudePage: (page: Int, label: String)?
+    /// Files on offer to the page: the document's build, and the version shown instead.
+    private var buildFiles: [String: Data] = [:]
+    private var versionFiles: [String: Data] = [:]
+    private var versionEvent: [String: Any]?
+    private var activityEnds: Task<Void, Never>?
+    /// The title of the chat a build came from.
+    var chatTitle: (String?) -> String? = { _ in nil }
 
     init(model: WindowModel) { self.model = model }
 
@@ -45,8 +70,11 @@ enum PreviewTab: String, CaseIterable, Identifiable {
         shownEvent = nil
         claudePage = nil
         buildAgain = false
+        (buildFiles, versionFiles, versionEvent) = ([:], [:], nil)
         pane.files.build = [:]
         pane.send("clear")
+        model.version = nil
+        model.claude = nil
         model.pdf = PdfState()
         model.log = ""
         model.problems = []
@@ -68,7 +96,7 @@ enum PreviewTab: String, CaseIterable, Identifiable {
     func pageReady() {
         pane.send("latch", ["on": model.latch])
         pane.send("latch-file", ["path": model.page.current as Any? ?? NSNull()])
-        if let shownEvent { pane.send("show-build", shownEvent) }
+        if let event = versionEvent ?? shownEvent { pane.send("show-build", event) }
     }
 
     // ------------------------------------------------------------------ builds
@@ -154,12 +182,57 @@ enum PreviewTab: String, CaseIterable, Identifiable {
         var files = ["\(base)/pdf": pdf, "\(base)/sources": sources]
         files["\(base)/synctex"] = o.synctex
         files["\(base)/snippets"] = o.snippets
-        pane.files.build = files
+        buildFiles = files
         shown = o
-        model.hasPDF = true
         let event: [String: Any] = ["base": base, "synctex": o.synctex != nil, "snippets": o.snippets != nil, "main": main]
         shownEvent = event
+        if versionEvent == nil { offer(event) }
+    }
+
+    private func offer(_ event: [String: Any]) {
+        pane.files.build = buildFiles.merging(versionFiles) { a, _ in a }
+        model.hasPDF = true
         pane.send("show-build", event)
+    }
+
+    // ------------------------------------------------------------------ other versions
+
+    /// Shows a version's PDF until it is closed. It has no SyncTeX.
+    func show(version commit: String, label: String, isDraft: Bool = false) async {
+        guard let doc else { return }
+        do {
+            guard let pdf = try await Server.shared.pdf(doc.id, rev: commit) else {
+                if !isDraft { say("That turn has no PDF: its build failed, or it was cleaned up", error: true) }
+                return
+            }
+            let sources = await Server.shared.sources(doc.id)
+            guard self.doc?.id == doc.id else { return }
+            builds += 1
+            let base = "build/\(builds)"
+            versionFiles = ["\(base)/pdf": pdf, "\(base)/sources": sources]
+            versionEvent = ["base": base, "synctex": false, "snippets": false, "main": doc.main]
+            model.version = ShownVersion(commit: commit, label: label, isDraft: isDraft)
+            if !isDraft { model.tab = .pdf }
+            offer(versionEvent!)
+        } catch { say("Could not show that version: \(error.localizedDescription)", error: true) }
+    }
+
+    /// Back to the document's own PDF.
+    func closeVersion() {
+        guard model.version != nil else { return }
+        (model.version, versionEvent, versionFiles) = (nil, nil, [:])
+        if let shownEvent { offer(shownEvent) } else {
+            pane.files.build = [:]
+            pane.send("clear")
+            model.hasPDF = false
+        }
+    }
+
+    /// The PDF on screen, with the name a file of it gets.
+    private var onScreen: (pdf: Data, name: String)? {
+        guard let doc else { return nil }
+        if let version = model.version { return versionFiles.first { $0.key.hasSuffix("/pdf") }.map { ($0.value, "\(doc.title) (\(version.label))") } }
+        return shown?.pdf.map { ($0, doc.title) }
     }
 
     // ------------------------------------------------------------------ the change feed
@@ -169,21 +242,48 @@ enum PreviewTab: String, CaseIterable, Identifiable {
         switch event {
         case .head(let commit, let editor):
             if let commit { toEditor("remote-head", ["commit": commit, "who": editor as Any? ?? NSNull()]) }
-        case .build(let commit, let status, let by):
-            if status == "running" {
-                if by?.agent == true { pane.send("claude-build") }
-                return
-            }
+        case .build(let b):
+            if b.by?.agent == true { claudeBuilt(b) }
             // this window's own build loads its PDF itself; after a pull the page asks for one
-            guard model.build != .running, commit == model.page.commit else { return }
-            model.build = status == "ok" ? .ok : .failed
+            guard b.status != "running", model.build != .running, b.commit == model.page.commit else { return }
+            model.build = b.status == "ok" ? .ok : .failed
             refresh()
         case .view(let page, let board, let by):
             guard let page, board == nil else { return }
-            let label = by.name.map { $0 == "claude-code" ? "Claude Code" : $0 == "claude-ai" ? "Claude" : $0 } ?? "Claude"
+            let label = chatTitle(by.session) == nil ? name(of: by) : "Claude"
             claudePage = (page, label)
+            show(ClaudeActivity(kind: .looking(page), who: name(of: by), session: by.session), for: 120)
             pane.send("claude-page", ["page": page, "label": label, "go": model.followClaude])
         case .other: break
+        }
+    }
+
+    private func name(of by: DocEvent.By?) -> String {
+        chatTitle(by?.session) ?? by?.name.map { $0 == "claude-code" ? "Claude Code" : $0 == "claude-ai" ? "Claude" : $0 } ?? "Claude"
+    }
+
+    private func claudeBuilt(_ b: DocEvent.Build) {
+        let isDraft = b.on_main == false
+        func activity(_ kind: ClaudeActivity.Kind) -> ClaudeActivity { .init(kind: kind, who: name(of: b.by), session: b.by?.session, commit: b.commit, isDraft: isDraft) }
+        switch b.status {
+        case "running":
+            show(activity(.building(.now)), for: 900)
+            pane.send("claude-build")
+        case "ok":
+            show(activity(.built), for: 3)
+            // a turn still going built its branch: that draft shows until the turn lands on main
+            if isDraft, model.followClaude, model.build != .running { Task { await show(version: b.commit, label: "Claude's draft", isDraft: true) } }
+            else if !isDraft, model.version?.isDraft == true { closeVersion() }
+        default: show(activity(.failed(b.status == "timeout" ? "timed out" : b.error)), for: 900)
+        }
+    }
+
+    private func show(_ activity: ClaudeActivity, for seconds: Double) {
+        model.claude = activity
+        activityEnds?.cancel()
+        activityEnds = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            if !Task.isCancelled { model.claude = nil }
         }
     }
 
@@ -197,6 +297,11 @@ enum PreviewTab: String, CaseIterable, Identifiable {
 
     // ------------------------------------------------------------------ the pages
 
+    /// The page a source line is on in the document's PDF.
+    func page(of file: String, line: Int) async -> Int? {
+        try? await pane.webView.callAsyncJavaScript("return texdojo._pageOf(file, line)", arguments: ["file": file, "line": line], in: nil, contentWorld: .page) as? Int
+    }
+
     func toggleLatch() {
         model.latch.toggle()
         UserDefaults.standard.set(model.latch, forKey: "latch")
@@ -204,10 +309,10 @@ enum PreviewTab: String, CaseIterable, Identifiable {
     }
 
     func export(from window: NSWindow?) {
-        guard let pdf = shown?.pdf, let window, let doc else { return }
+        guard let (pdf, name) = onScreen, let window else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = doc.title + ".pdf"
+        panel.nameFieldStringValue = name + ".pdf"
         Task {
             guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return }
             do {
@@ -218,8 +323,8 @@ enum PreviewTab: String, CaseIterable, Identifiable {
     }
 
     func print(from window: NSWindow?) {
-        guard let pdf = shown?.pdf, let window, let operation = PDFDocument(data: pdf)?.printOperation(for: .shared, scalingMode: .pageScaleDownToFit, autoRotate: true) else { return }
-        operation.jobTitle = doc?.title
+        guard let (pdf, name) = onScreen, let window, let operation = PDFDocument(data: pdf)?.printOperation(for: .shared, scalingMode: .pageScaleDownToFit, autoRotate: true) else { return }
+        operation.jobTitle = name
         operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
     }
 }
@@ -241,8 +346,8 @@ struct PreviewBar: View {
             }
             .pickerStyle(.segmented).labelsHidden().fixedSize()
             if model.tab == .pdf, model.pdf.pages > 0 {
-                Text("\(model.pdf.page) / \(model.pdf.pages)").monospacedDigit().accessibilityLabel("Page \(model.pdf.page) of \(model.pdf.pages)")
-                Text(model.pdf.fit ? "Fit" : "\(Int((model.pdf.scale * 75).rounded()))%").foregroundStyle(.secondary).monospacedDigit()
+                Text("\(model.pdf.page) / \(model.pdf.pages)").monospacedDigit().accessibilityLabel("Page \(model.pdf.page) of \(model.pdf.pages)").fixedSize()
+                Text(model.pdf.fit ? "Fit" : "\(Int((model.pdf.scale * 75).rounded()))%").foregroundStyle(.secondary).monospacedDigit().fixedSize()
             }
             Spacer(minLength: 0)
             ForEach(Layout.shared.pdfTools, id: \.id) { item in
@@ -252,6 +357,7 @@ struct PreviewBar: View {
                     .foregroundStyle(item.id == "latch-btn" && model.latch ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
                     .accessibilityValue(item.id == "latch-btn" ? (model.latch ? "On" : "Off") : "")
                     .disabled(item.id == "build-btn" ? model.page.doc == nil : item.id != "latch-btn" && !model.hasPDF)
+                    .fixedSize()
             }
         }
         .buttonStyle(.borderless)
@@ -260,6 +366,68 @@ struct PreviewBar: View {
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .bottom) { Divider() }
+    }
+}
+
+/// Over the foot of the PDF: which version it is when it is not the document's own, and what
+/// Claude is doing with its builds.
+struct PreviewPills: View {
+    let model: WindowModel
+    let claude: (ClaudeActivity) -> Void
+    let closeVersion: () -> Void
+
+    var body: some View {
+        GlassEffectContainer {
+            HStack(spacing: 8) {
+                if let version = model.version, model.tab == .pdf {
+                    Button(action: closeVersion) { Label(version.label, systemImage: "xmark").fontWeight(.medium) }
+                        .help("Back to the document's PDF").accessibilityLabel("\(version.label): back to the document's PDF")
+                        .padding(.horizontal, 12).padding(.vertical, 6).glassEffect(.regular.tint(.accentColor.opacity(0.2)).interactive())
+                }
+                if let activity = model.claude {
+                    ClaudeLine(activity: activity) { claude(activity) }
+                        .padding(.horizontal, 12).padding(.vertical, 6).glassEffect(.regular.interactive())
+                }
+            }
+        }
+        .buttonStyle(.plain).font(.callout).lineLimit(1)
+        .frame(maxWidth: 420)
+        .padding(10)
+    }
+}
+
+/// "Fix the figure · building draft · 12 s". Pressing it goes where Claude is.
+private struct ClaudeLine: View {
+    let activity: ClaudeActivity
+    let press: () -> Void
+
+    var body: some View {
+        Button(action: press) {
+            HStack(spacing: 5) {
+                Circle().fill(color).frame(width: 6, height: 6)
+                // a long chat title gives way, never what happens
+                Text(activity.who).truncationMode(.tail)
+                Group {
+                    switch activity.kind {
+                    case .building(let since):
+                        TimelineView(.periodic(from: since, by: 1)) { now in Text("· building\(activity.isDraft ? " draft" : "") · \(max(0, Int(now.date.timeIntervalSince(since)))) s").monospacedDigit() }
+                    case .failed(let why): Text("· build failed\(why.map { ": \($0.prefix(40))" } ?? "")").help(why ?? "")
+                    case .built: Text("· built")
+                    case .looking(let page): Text("is looking at p. \(page)")
+                    }
+                }
+                .fixedSize()
+            }
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private var color: Color {
+        switch activity.kind {
+        case .building: .orange
+        case .failed: .red
+        case .built, .looking: .green
+        }
     }
 }
 

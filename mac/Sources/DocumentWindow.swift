@@ -1,5 +1,6 @@
-// One window per document: a unified toolbar, the editor and its file tabs on the left, the
-// preview on the right and the status line. Everything but the two web views is native.
+// One window per document: the editor and its file tabs, the preview beside it and the status
+// line, and a full-height inspector on the right with the Claude chat. Everything but the
+// editor, the PDF pages and the chat's text box is native.
 
 import AppKit
 import SwiftUI
@@ -19,6 +20,10 @@ import WebKit
     var problems: [Problem] = []
     var latch = UserDefaults.standard.object(forKey: "latch") as? Bool ?? true
     var followClaude = true
+    /// A turn's PDF in place of the document's, and what Claude is doing with its builds.
+    var version: ShownVersion?
+    var claude: ClaudeActivity?
+    var chatBox = ChatBoxState()
     /// The ␣ overlay, once it shows.
     var overlay: Leader?
 }
@@ -32,10 +37,12 @@ final class KeyWindow: NSWindow {
     }
 }
 
-@MainActor final class DocumentWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSToolbarItemValidation, EditorBridgeDelegate {
+@MainActor final class DocumentWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSToolbarItemValidation, EditorBridgeDelegate, ChatHost {
     let model = WindowModel()
     let bridge = EditorBridge()
     let preview: Preview
+    let chats = Chats()
+    let chatBox = WebPane(page: "chat.html")
     private unowned let app: AppDelegate
     private var leaderKeys = LeaderKeys()
     private var leader: Leader?
@@ -51,7 +58,7 @@ final class KeyWindow: NSWindow {
     init(app: AppDelegate) {
         self.app = app
         preview = Preview(model: model)
-        let window = KeyWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 840), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let window = KeyWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 840), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "TeX dojo"
         window.minSize = NSSize(width: 720, height: 400)
         window.tabbingMode = .disallowed
@@ -61,6 +68,11 @@ final class KeyWindow: NSWindow {
         bridge.delegate = self
         bridge.received = { [weak self] message, body in self?.page(message, body) }
         preview.pane.received = { [weak self] message, body in self?.pdfPage(message, body) }
+        chatBox.received = { [weak self] message, body in self?.chatPage(message, body) }
+        chatBox.webView.underPageBackgroundColor = .clear
+        chatBox.webView.setValue(false, forKey: "drawsBackground") // the native frame shows through
+        chats.host = self
+        preview.chatTitle = { [weak self] in self?.chats.chat(session: $0)?.title }
         preview.toEditor = { [weak self] in self?.bridge.send($0, $1) }
         window.keyDown = { [weak self] in self?.leaderKey($0) ?? false }
         responder = window.observe(\.firstResponder) { [weak self] _, _ in Task { @MainActor in self?.updateLeader() } }
@@ -74,13 +86,14 @@ final class KeyWindow: NSWindow {
 
         let tabs = NSHostingView(rootView: FileTabBar(model: model, select: { [weak self] in self?.bridge.send("open-file", ["path": $0]) }, close: { [weak self] in self?.bridge.send("close-file", ["path": $0]) }))
         let bar = NSHostingView(rootView: PreviewBar(model: model) { [weak self] in self?.runTool($0) })
+        let pills = NSHostingView(rootView: PreviewPills(model: model, claude: { [weak self] in self?.show($0) }, closeVersion: { [weak self] in self?.preview.closeVersion() }))
         let cover = NSHostingView(rootView: PreviewCover(model: model) { [weak self] in self?.open($0, focus: $1) })
         let status = NSHostingView(rootView: StatusBar(model: model))
         let empty = NSHostingView(rootView: EmptyDocument(model: model) { [weak self] in self?.showDocuments() })
         let overlay = NSHostingView(rootView: LeaderOverlay(model: model))
         // the window's size is the user's, never the bars'
         for v in [tabs, bar, cover, status, empty] as [any SizedByWindow] { v.sizingOptions = [] }
-        overlay.sizingOptions = [.intrinsicContentSize]
+        for v in [overlay, pills] as [any SizedByWindow] { v.sizingOptions = [.intrinsicContentSize] }
 
         func column(_ top: NSView, _ main: NSView) -> NSView {
             let v = NSView()
@@ -100,6 +113,14 @@ final class KeyWindow: NSWindow {
         let right = column(bar, preview.pane.webView)
         split.addArrangedSubview(right)
         Self.fill(right, [cover])
+        // no wider than what it shows, so the pages beside it keep their clicks
+        pills.translatesAutoresizingMaskIntoConstraints = false
+        right.addSubview(pills)
+        NSLayoutConstraint.activate([
+            pills.centerXAnchor.constraint(equalTo: right.centerXAnchor),
+            pills.bottomAnchor.constraint(equalTo: right.bottomAnchor),
+            pills.widthAnchor.constraint(lessThanOrEqualTo: right.widthAnchor),
+        ])
         coverView = cover
         overlayView = overlay
         emptyView = empty
@@ -107,7 +128,7 @@ final class KeyWindow: NSWindow {
         let content = NSView()
         Self.fill(content, [split, status, empty, overlay])
         NSLayoutConstraint.activate([
-            split.topAnchor.constraint(equalTo: content.topAnchor),
+            split.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
             split.bottomAnchor.constraint(equalTo: status.topAnchor),
             status.heightAnchor.constraint(equalToConstant: 24),
             status.bottomAnchor.constraint(equalTo: content.bottomAnchor),
@@ -117,13 +138,41 @@ final class KeyWindow: NSWindow {
             cover.bottomAnchor.constraint(equalTo: right.bottomAnchor),
             overlay.bottomAnchor.constraint(equalTo: status.topAnchor),
         ])
-        window.contentView = content
-        content.layoutSubtreeIfNeeded()
+        let main = NSViewController()
+        main.view = content
+        let side = NSViewController()
+        let pane = NSHostingView(rootView: ChatPane(model: model, chats: chats, input: chatBox.webView, actions: ChatActions(
+            send: { [weak self] in self?.chatBox.send("submit") },
+            showInPDF: { [weak self] in self?.showInPDF($0, $1) },
+            showVersion: { [weak self] commit, label in Task { await self?.preview.show(version: commit, label: label) } },
+            pageOf: { [weak self] in await self?.preview.page(of: $0, line: $1) }
+        )))
+        pane.sizingOptions = []
+        side.view = pane
+        let mainItem = NSSplitViewItem(viewController: main)
+        mainItem.minimumThickness = 620
+        mainItem.automaticallyAdjustsSafeAreaInsets = false
+        inspector = NSSplitViewItem(inspectorWithViewController: side)
+        inspector.minimumThickness = 340
+        inspector.maximumThickness = 640
+        inspector.allowsFullHeightLayout = true
+        inspector.isCollapsed = true
+        panes.splitViewItems = [mainItem, inspector]
+        window.contentViewController = panes
+        window.setContentSize(NSSize(width: 1320, height: 840))
+        panes.view.layoutSubtreeIfNeeded()
         split.setPosition(split.bounds.width / 2, ofDividerAt: 0)
         split.autosaveName = "document"
+        panes.splitView.autosaveName = "window"
         showTab()
+        tellChatBox()
+        updateChatItems()
+        collapsing = inspector.observe(\.isCollapsed) { [weak self] _, _ in Task { @MainActor in self?.updateChatItems() } }
     }
     let split = NSSplitView()
+    let panes = NSSplitViewController()
+    private(set) var inspector = NSSplitViewItem()
+    private var collapsing: NSKeyValueObservation?
     private var emptyView: NSView?
     private var coverView: NSView?
     private(set) var overlayView: NSView?
@@ -155,12 +204,13 @@ final class KeyWindow: NSWindow {
         let board = NSPasteboard.general
         guard board.changeCount != sentClipboard else { return }
         sentClipboard = board.changeCount
-        bridge.send("clipboard", ["text": board.string(forType: .string) ?? ""])
+        for page in [bridge, chatBox] { page.send("clipboard", ["text": board.string(forType: .string) ?? ""]) }
     }
 
-    private var focusedPane: String {
+    var focusedPane: String {
         let at = window?.firstResponder
         if at === bridge.webView { return "source" }
+        if let view = at as? NSView, view.isDescendant(of: inspector.viewController.view) { return "agent" }
         return at === preview.pane.webView || (at as? NSView).map { v in coverView.map(v.isDescendant(of:)) ?? false } == true ? "pdf" : "empty"
     }
 
@@ -181,6 +231,15 @@ final class KeyWindow: NSWindow {
     func focusEditor() {
         window?.makeFirstResponder(bridge.webView)
         bridge.send("focus")
+    }
+
+    /// Opens the inspector on the chat and puts the caret in its box.
+    func focusChat() {
+        inspector.isCollapsed = false
+        // the box is off until the server runs Claude, and swallows every key then
+        guard chats.isReady else { return _ = window?.makeFirstResponder(inspector.viewController.view) }
+        window?.makeFirstResponder(chatBox.webView)
+        chatBox.send("focus")
     }
 
     func openDocument(_ id: String) {
@@ -220,6 +279,10 @@ final class KeyWindow: NSWindow {
             model.page = state
             if state.doc != nil { pendingDocument = nil }
             preview.show(state.doc)
+            chats.show(state.doc?.id)
+            if state.current != before.current, let path = state.current, chats.touched.contains(path) {
+                say("Claude is editing \(path) in a running turn: if you both change the same lines, Claude resolves it after the turn, keeping your text", false)
+            }
             if state.current != before.current { preview.pane.send("latch-file", ["path": state.current as Any? ?? NSNull()]) }
             emptyView?.isHidden = state.doc != nil
             window?.title = state.doc?.title ?? "TeX dojo"
@@ -232,6 +295,10 @@ final class KeyWindow: NSWindow {
         case .clipboard(let text): copy(text)
         case .command("build", _): preview.build()
         case .command(let id, let args): runNative(id, args)
+        case .registers: chatBox.send("registers", ["registers": body["registers"] ?? [:]])
+        case .prompt(let text):
+            inspector.isCollapsed = false
+            Task { await chats.sendAsIs(text) }
         case .pulled: preview.refresh()
         case .source(let path, let text): preview.pane.send("source", ["path": path, "text": text])
         case .forwardSync(let file, let line, let col):
@@ -240,8 +307,37 @@ final class KeyWindow: NSWindow {
             preview.pane.send("forward-sync", ["file": file, "line": line, "col": col])
         case .sourceScroll(let file, let line): if model.latch { preview.pane.send("follow", ["file": file, "line": line]) }
         case .problems(let list): model.problems = list
-        case .pdfState, .goto, .selectSource, .latchScroll, .menu: break
+        default: break
         }
+    }
+
+    private func chatPage(_ message: PageMessage, _ body: [String: Any]) {
+        switch message {
+        case .ready:
+            sentClipboard = -1
+            sendClipboard()
+            tellChatBox()
+        case .chatState(let state):
+            model.chatBox = state
+            updateLeader()
+        case .send(let text): Task { await chats.send(text) }
+        case .interrupt: Task { await chats.interrupt() }
+        case .message(let text, let isError): say(text, isError)
+        case .clipboard(let text): copy(text)
+        case .registers: bridge.send("registers", ["registers": body["registers"] ?? [:]])
+        case .command(let id, let args): run(id, args)
+        default: break
+        }
+    }
+
+    /// Keeps the box's hint, and whether it takes text, as the chats have it.
+    private func tellChatBox() {
+        let state = withObservationTracking {
+            let chat = chats.current, live = chat?.live != nil
+            let hint = !chats.isReady ? "Claude isn't available" : live ? "Message Claude (joins the current turn)" : chat != nil ? "Continue this chat" : "Ask Claude about this document…"
+            return ["disabled": !(chats.isReady && model.page.doc != nil), "placeholder": hint, "live": live]
+        } onChange: { [weak self] in Task { @MainActor in self?.tellChatBox() } }
+        chatBox.send("chat-box", state)
     }
 
     private func pdfPage(_ message: PageMessage, _ body: [String: Any]) {
@@ -264,11 +360,14 @@ final class KeyWindow: NSWindow {
             focusEditor()
         case .latchScroll(let file, let line): bridge.send("latch-scroll", ["file": file, "line": line])
         case .menu(let text): showPdfMenu(text)
-        case .state, .pulled, .source, .forwardSync, .sourceScroll, .problems: break
+        case .ask(let text):
+            focusChat()
+            if chats.isReady { chatBox.send("set-text", ["text": text]) }
+        default: break
         }
     }
 
-    private func say(_ text: String, _ isError: Bool) {
+    func say(_ text: String, _ isError: Bool) {
         model.message = text
         model.messageIsError = isError
     }
@@ -278,12 +377,12 @@ final class KeyWindow: NSWindow {
         board.clearContents()
         board.setString(text, forType: .string)
         sentClipboard = board.changeCount
-        bridge.send("clipboard", ["text": text])
+        for page in [bridge, chatBox] { page.send("clipboard", ["text": text]) }
     }
 
     private func showPdfMenu(_ text: String) {
         let menu = NSMenu()
-        for (title, id) in (text.isEmpty ? [] : [("Copy", "copy")]) + [("Show in Editor", "show-in-editor")] {
+        for (title, id) in (text.isEmpty ? [] : [("Copy", "copy")]) + [("Show in Editor", "show-in-editor")] + (text.isEmpty || !chats.isReady ? [] : [("Ask Claude About This", "ask-claude")]) {
             let item = NSMenuItem(title: title, action: #selector(runPdfMenu(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = id
@@ -305,12 +404,102 @@ final class KeyWindow: NSWindow {
         if focus { focusEditor() }
     }
 
+    private func showInPDF(_ file: String, _ line: Int) {
+        guard model.hasPDF else { return say("No PDF to show it in: ⌘S builds", false) }
+        preview.closeVersion()
+        model.tab = .pdf
+        preview.pane.send("forward-sync", ["file": file, "line": line, "col": 0])
+    }
+
+    /// The line about Claude over the preview was pressed.
+    private func show(_ activity: ClaudeActivity) {
+        switch activity.kind {
+        case .looking: preview.goToClaudePage()
+        case .built: focusPreview()
+        case .building: if let chat = chats.chat(session: activity.session) { chats.open(chat); focusChat() }
+        case .failed(let why):
+            guard let chat = chats.chat(session: activity.session) else { return show(.log) }
+            model.claude = nil
+            inspector.isCollapsed = false
+            Task { await chats.fix("The build of \(activity.commit.prefix(7)) failed\(why.map { ": \($0)" } ?? ""). Please fix it and build again.", in: chat) }
+        }
+    }
+
+    // ------------------------------------------------------------------ what the chats ask for
+
+    func saveForClaude() async {
+        guard model.page.tabs.contains(where: \.dirty) else { return }
+        _ = try? await bridge.saveAll()
+    }
+
+    func sourceSelection() async -> SourceSelection? { model.page.selection == nil ? nil : await bridge.selection() }
+
+    func showDiff(_ title: String, _ diff: Diff, actions: [(title: String, destructive: Bool, run: @MainActor () -> Void)]) {
+        endSheet()
+        let closing = actions.map { a in
+            let run: @MainActor () -> Void = { [weak self] in self?.endSheet(); a.run() }
+            return (title: a.title, destructive: a.destructive, run: run)
+        }
+        sheet(DiffSheet(title: title, diff: diff, actions: closing) { [weak self] in self?.endSheet() }, resizable: true)
+    }
+
+    func confirm(_ question: String, _ detail: String, button: String) async -> Bool {
+        guard let window else { return false }
+        let alert = NSAlert()
+        alert.messageText = question
+        alert.informativeText = detail
+        alert.addButton(withTitle: button).hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
+    }
+
+    func claudeFinished(_ chat: Chat, _ run: AgentRun) {
+        let turns = chat.turns(in: run.id)
+        say(run.status == "done" || run.status == "stopped" ? "Claude finished\(turns > 0 ? ": \(turns) turn\(turns == 1 ? "" : "s")" : "")" : "Claude's run: \(run.status)", run.status == "failed")
+    }
+
+    private func renameChat(_ title: String) {
+        if !title.isEmpty {
+            Task { await chats.rename(title) }
+            return
+        }
+        guard let chat = chats.current else { return say("No chat to rename: send a message first", false) }
+        let alert = NSAlert(), field = NSTextField(string: chat.title)
+        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+        alert.messageText = "Rename this chat"
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        guard let window else { return }
+        Task { if await alert.beginSheetModal(for: window) == .alertFirstButtonReturn { await chats.rename(field.stringValue) } }
+    }
+
+    private func showPastChats() {
+        guard let item = window?.toolbar?.items.first(where: { $0.itemIdentifier == .pastChats }) else { return }
+        inspector.isCollapsed = false
+        updateChatItems()
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(rootView: PastChats(chats: chats) { [weak self, weak popover] chat in
+            popover?.close()
+            if let chat { self?.chats.open(chat) }
+            self?.focusChat()
+        })
+        popover.show(relativeTo: item)
+        Task { await chats.load() }
+    }
+
     // ------------------------------------------------------------------ ␣ keys
 
     /// ␣ in a native view. The pages read their own, and text fields type it.
     private func leaderKey(_ event: NSEvent) -> Bool {
         let at = window?.firstResponder
-        if window?.attachedSheet != nil || at === bridge.webView || at === preview.pane.webView || (at as? NSTextView)?.isEditable == true { return false }
+        if window?.attachedSheet == nil, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "." {
+            Task { await chats.interrupt() }
+            return true
+        }
+        if window?.attachedSheet != nil || at === bridge.webView || at === chatBox.webView || at === preview.pane.webView || (at as? NSTextView)?.isEditable == true { return false }
         let pane = focusedPane
         let outcome = leaderKeys.key(event.characters ?? "", modifiers: event.modifierFlags, pane: pane, table: Layout.shared.leader)
         updateLeader()
@@ -328,6 +517,7 @@ final class KeyWindow: NSWindow {
         let pane = focusedPane
         let next: Leader? = switch window?.firstResponder {
         case let at where at === bridge.webView: model.page.leader.map { Leader(prefix: $0, pane: pane, visual: model.page.visual) }
+        case let at where at === chatBox.webView: model.chatBox.leader.map { Leader(prefix: $0, pane: pane) }
         case let at where at === preview.pane.webView: model.pdf.leader ? Leader(pane: pane) : nil
         default: leaderKeys.pending ? Leader(pane: pane) : nil
         }
@@ -345,9 +535,10 @@ final class KeyWindow: NSWindow {
     // ------------------------------------------------------------------ commands
 
     /// Every command this app has so far.
-    nonisolated static let commands = editorCommands.union(pdfCommands).union(documentCommands).union(anytimeCommands).union(["export-pdf", "print"])
+    nonisolated static let commands = editorCommands.union(pdfCommands).union(documentCommands).union(chatCommands).union(anytimeCommands).union(["export-pdf", "print"])
     private nonisolated static let anytimeCommands: Set = ["documents", "home", "theme", "close"]
-    private nonisolated static let editorCommands: Set = ["save-build", "pull", "find", "normal-mode", "close", "forward-sync", "next-problem", "prev-problem"]
+    private nonisolated static let editorCommands: Set = ["save-build", "pull", "find", "normal-mode", "close", "forward-sync", "next-problem", "prev-problem", "conflict-ours", "conflict-theirs", "conflict-both", "resolve-with-claude", "edit", "close-tab", "next-tab", "prev-tab"]
+    private nonisolated static let chatCommands: Set = ["claude", "sidebar", "focus-chat", "new-chat", "chats", "rename-chat", "accept", "review-resolution", "undo-resolution"]
     private nonisolated static let pdfCommands: Set = ["pdf-back", "pdf-forward"]
     private nonisolated static let documentCommands: Set = ["files", "focus-editor", "focus-pdf", "latch", "log", "problems", "follow-claude", "claude-page"]
 
@@ -355,20 +546,23 @@ final class KeyWindow: NSWindow {
         if window?.attachedSheet != nil { return false }
         if Self.anytimeCommands.contains(id) { return true }
         if ["export-pdf", "print"].contains(id) || Self.pdfCommands.contains(id) { return model.hasPDF }
-        return model.page.doc != nil && (Self.editorCommands.contains(id) || Self.documentCommands.contains(id))
+        return model.page.doc != nil && (Self.editorCommands.contains(id) || Self.documentCommands.contains(id) || Self.chatCommands.contains(id))
     }
 
     /// Runs a command from a menu, the toolbar or a ␣ key outside the editor.
-    func run(_ id: String) {
+    func run(_ id: String, _ args: String = "") {
         guard canRun(id) else {
             // a menu item is off then; a ␣ key says why nothing happened
             if window?.attachedSheet == nil { notYet(id) }
             return
         }
-        if id == "normal-mode" { focusEditor() }
+        if id == "normal-mode" {
+            if window?.firstResponder === chatBox.webView { return chatBox.send("normal-mode") }
+            focusEditor()
+        }
         if id == "focus-editor", window?.firstResponder === preview.pane.webView {
             preview.pane.send("command", ["id": id]) // a selection there comes along
-        } else if Self.editorCommands.contains(id) { bridge.send("command", ["id": id]) } else { runNative(id, "") }
+        } else if Self.editorCommands.contains(id) { bridge.send("command", ["id": id, "args": args]) } else { runNative(id, args) }
     }
 
     private func runNative(_ id: String, _ args: String) {
@@ -388,6 +582,21 @@ final class KeyWindow: NSWindow {
             model.followClaude.toggle()
             say(model.followClaude ? "Following Claude: the PDF goes to the page it looks at" : "Not following Claude: its page is still marked (␣g goes there)", false)
         case "claude-page": preview.goToClaudePage()
+        case "claude", "sidebar":
+            let inside = focusedPane == "agent"
+            // ␣c goes to an open chat first; ⌘B only opens and closes
+            if inspector.isCollapsed || id == "claude" && !inside { return focusChat() }
+            inspector.animator().isCollapsed = true
+            if inside { focusEditor() }
+        case "focus-chat": focusChat()
+        case "new-chat":
+            chats.newChat()
+            focusChat()
+        case "chats": showPastChats()
+        case "rename-chat": renameChat(args)
+        case "accept": Task { await chats.toggleAccept() }
+        case "review-resolution": Task { await chats.reviewResolution() }
+        case "undo-resolution": Task { await chats.undoResolution() }
         case "export-pdf": preview.export(from: window)
         case "print": preview.print(from: window)
         case let id where Self.pdfCommands.contains(id): preview.pane.send("command", ["id": id])
@@ -413,9 +622,9 @@ final class KeyWindow: NSWindow {
         }
     }
 
-    @objc func runToolbarCommand(_ item: NSToolbarItem) { run(item.itemIdentifier.rawValue) }
+    @objc func runToolbarCommand(_ item: NSToolbarItem) { run(item.itemIdentifier == .pastChats ? "chats" : item.itemIdentifier.rawValue) }
 
-    func validateToolbarItem(_ item: NSToolbarItem) -> Bool { canRun(item.itemIdentifier.rawValue) }
+    func validateToolbarItem(_ item: NSToolbarItem) -> Bool { canRun(item.itemIdentifier == .pastChats ? "chats" : item.itemIdentifier.rawValue) }
 
     // ------------------------------------------------------------------ sheets
 
@@ -447,13 +656,17 @@ final class KeyWindow: NSWindow {
         }))
     }
 
-    private func sheet(_ view: some View) {
+    private func sheet(_ view: some View, resizable: Bool = false) {
         guard let window, window.attachedSheet == nil else { return }
         let sheet = NSWindow(contentViewController: NSHostingController(rootView: view))
+        if resizable {
+            sheet.styleMask.insert(.resizable)
+            sheet.setContentSize(NSSize(width: min(860, window.frame.width - 80), height: min(620, window.frame.height - 80)))
+        }
         window.beginSheet(sheet)
     }
 
-    private func endSheet() {
+    func endSheet() {
         if let sheet = window?.attachedSheet { window?.endSheet(sheet) }
     }
 
@@ -493,6 +706,7 @@ final class KeyWindow: NSWindow {
 
     func windowWillClose(_ note: Notification) {
         preview.close()
+        chats.show(nil)
         leaderTimer?.cancel()
         if let id = model.page.doc?.id { Task { await Server.shared.close(id) } }
         app.closed(self)
@@ -514,10 +728,38 @@ final class KeyWindow: NSWindow {
         return item.command.map { (NSToolbarItem.Identifier($0), item) }
     }
 
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { Self.toolbarItems.map(\.id) }
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { Self.toolbarItems.map(\.id) }
+    /// Over the inspector, past the divider's line through the toolbar.
+    private static let chatItems: [NSToolbarItem.Identifier] = [.chatTitle, .flexibleSpace, .newChat, .pastChats]
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { Self.toolbarItems.map(\.id) + [.inspectorTrackingSeparator] + Self.chatItems }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
+
+    private func updateChatItems() {
+        for item in window?.toolbar?.items ?? [] where [.chatTitle, .newChat, .pastChats].contains(item.itemIdentifier) { item.isHidden = inspector.isCollapsed }
+    }
+
+    private func chatItem(_ id: NSToolbarItem.Identifier) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: id)
+        if id == .chatTitle {
+            item.label = "Chat"
+            let view = NSHostingView(rootView: ChatTitle(chats: chats) { [weak self] in self?.run($0) })
+            view.sizingOptions = [.intrinsicContentSize]
+            item.view = view
+            item.isBordered = false
+            return item
+        }
+        let (name, symbol, command) = id == .newChat ? ("New Chat", "plus", "new-chat") : ("Past Chats", "clock", "chats")
+        item.label = name
+        item.toolTip = command == "new-chat" ? "New Chat (␣ n)" : "Past Chats (:Chats)"
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)
+        item.isBordered = true
+        item.target = self
+        item.action = #selector(runToolbarCommand(_:))
+        return item
+    }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar: Bool) -> NSToolbarItem? {
+        if [.chatTitle, .newChat, .pastChats].contains(id) { return chatItem(id) }
         guard let spec = Self.toolbarItems.first(where: { $0.id == id })?.item else { return nil }
         let item = NSToolbarItem(itemIdentifier: id)
         let name = Layout.shared.commands[id.rawValue]?.title ?? spec.label ?? id.rawValue
@@ -543,3 +785,7 @@ final class KeyWindow: NSWindow {
 
 @MainActor private protocol SizedByWindow: AnyObject { var sizingOptions: NSHostingSizingOptions { get set } }
 extension NSHostingView: SizedByWindow {}
+
+private extension NSToolbarItem.Identifier {
+    static let chatTitle = Self("chat-title"), newChat = Self("new-chat"), pastChats = Self("past-chats")
+}

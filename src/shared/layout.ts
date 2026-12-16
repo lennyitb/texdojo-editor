@@ -7,6 +7,7 @@
 // own feel. See docs/layout.md.
 
 import { accelLabel, byId, COMMANDS, GROUPS, JUMP_KEYS, shortLabel, WITH_SELECTION, type CommandDef } from "./commands.js";
+import { EFFORTS, MODELS } from "./models.js";
 
 /** Standard items both apps already know: Electron roles and their AppKit actions (docs/layout.md). */
 export type Role =
@@ -219,7 +220,7 @@ export function layoutJson(): string {
     }),
   );
   const tips = Object.fromEntries(allBarItems().map((i) => [i.id, tooltip(i)]));
-  return JSON.stringify({ commands, tooltips: tips, ...LAYOUT, leader: leaderTable() }, null, 2) + "\n";
+  return JSON.stringify({ commands, tooltips: tips, ...LAYOUT, leader: leaderTable(), chat: { models: MODELS, efforts: EFFORTS } }, null, 2) + "\n";
 }
 
 /** Every ␣ key with its overlay label, in table order: the native overlay and its panes' keys. */

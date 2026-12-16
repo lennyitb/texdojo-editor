@@ -97,9 +97,22 @@ const RUN: Record<string, () => void> = {
   "pdf-forward": () => pdf.forward(),
   copy: () => void pdf.copySelection(),
   "show-in-editor": () => void (pdf.hasSelection() ? pdf.sendSelection() : menuAt && pdf.reverseAt(menuAt)),
+  "ask-claude": () => void askClaude(),
   // with text selected, ␣e takes it along in visual mode
   "focus-editor": () => void (pdf.hasSelection() ? pdf.sendSelection() : tell({ type: "command", id: "focus-editor", args: "" })),
 };
+/** The selection quoted for the chat box, with where it is in the source. */
+async function askClaude() {
+  const text = pdf.selectedText();
+  const t = await pdf.selectionToSource();
+  const quote = text.split("\n").map((l) => (l.trim() ? `> ${l}` : ">")).join("\n");
+  const lines = t && (t.to.line > t.from.line ? `lines ${t.from.line}–${t.to.line}` : `line ${t.from.line}`);
+  tell({ type: "ask", text: `${quote}${t ? `\n(${t.file}, ${lines})` : ""}\n\n` });
+}
+
+/** For Swift: the page a source line is on in the build shown, or null. */
+Object.assign((window as unknown as { texdojo: object }).texdojo, { _pageOf: (file: string, line: number) => pdf.pageOf(file, line) });
+
 function run(id: string) {
   if (RUN[id]) RUN[id]();
   else tell({ type: "command", id, args: "" });

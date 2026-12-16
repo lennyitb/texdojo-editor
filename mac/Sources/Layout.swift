@@ -57,12 +57,22 @@ struct Layout: Decodable {
         var jumps: [Jump]
     }
 
+    struct Chat: Decodable {
+        struct Model: Decodable, Hashable {
+            var id: String
+            var label: String
+        }
+        var models: [Model]
+        var efforts: [String]
+    }
+
     var commands: [String: Command]
     var tooltips: [String: String]
     var menus: [Menu]
     var toolbar: [BarItem]
     var pdfTools: [BarItem]
     var leader: LeaderTable
+    var chat: Chat
 
     static let shared: Layout = {
         guard let url = Bundle.main.url(forResource: "layout", withExtension: "json") else { fatalError("layout.json is missing from the app") }
@@ -159,7 +169,8 @@ struct Accelerator: Equatable {
             case "new-window": return [item("New Window", #selector(AppDelegate.newWindow(_:)), "N", [.command, .shift])]
             case "close-window": return [item("Close Window", #selector(NSWindow.performClose(_:)), "W", [.command, .shift])]
             case "sign-in": return [item("Server Login…", #selector(AppDelegate.showSignIn(_:)))]
-            default: return [] // update comes with Sparkle (stage 2); reload and devtools are Electron's
+            case "update": return [item("Check for Updates…", #selector(AppDelegate.checkForUpdates(_:)))]
+            default: return [] // reload and devtools are Electron's
             }
         }
     }

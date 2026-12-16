@@ -1,6 +1,6 @@
 # The native macOS app
 
-`mac/` is an AppKit app for macOS 26 that replaces Electron's window, not its editor: the source editor and vim engine run in one web view, the PDF pages in a second, and everything around them is native. Electron stays and ships alongside it. It opens, edits, saves and builds documents, shows the PDF, log and problems, and follows changes made elsewhere. Claude, comments, history, the outline, snippet boards and classes come later, and their menu items are disabled until then.
+`mac/` is an AppKit app for macOS 26 that replaces Electron's window, not its editor: the source editor and vim engine run in one web view, the PDF pages in a second, and everything around them is native. Electron stays and ships alongside it. It opens, edits, saves and builds documents, shows the PDF, log and problems, follows changes made elsewhere, and has the Claude chat. Comments, history, the outline, snippet boards and classes come later, and their menu items are disabled until then.
 
 ```
 brew install xcodegen
@@ -9,7 +9,7 @@ mac/build.sh test       # Swift unit tests
 mac/build.sh release
 ```
 
-It signs in with, in this order, `TEXDOJO_URL` and `TEXDOJO_TOKEN`, the login typed into Server Login… (kept in the Keychain), or the CLI's (`texdojo login`). Builds are ad-hoc signed and named "TeX dojo native", so they sit beside the Electron app.
+It signs in with, in this order, `TEXDOJO_URL` and `TEXDOJO_TOKEN`, the login typed into Server Login… (kept in the Keychain), or the CLI's (`texdojo login`). Local builds are ad-hoc signed and named "TeX dojo native", so they sit beside the Electron app.
 
 ## How it fits together
 
@@ -21,23 +21,37 @@ It signs in with, in this order, `TEXDOJO_URL` and `TEXDOJO_TOKEN`, the login ty
 | HTTP, streams, open documents | `mac/Sources/Server.swift`, `Archive.swift` |
 | Login and Keychain | `mac/Sources/Login.swift` |
 | Builds, the change feed, log and problems, login sheet | `mac/Sources/Preview.swift` |
+| The Claude chat: run events folded into a transcript; its controller; the pane | `mac/Sources/Chat.swift`, `Chats.swift`, `ChatView.swift` |
+| The chat's text box, with the same vim | `src/web/chat-entry.ts`, `chat.html` |
+| Replies as markdown, turns as diffs | `mac/Sources/Markdown.swift`, `Diff.swift` |
 | ␣ keys outside the pages, and the overlay | `mac/Sources/Leader.swift` |
 | Menus and toolbar, from `docs/layout.json` | `mac/Sources/Layout.swift` |
 | One window per document; tabs, status line, lists | `mac/Sources/DocumentWindow.swift`, `Views.swift` |
 
 - The page calls `window.texdojo` with the Electron preload's names and shapes (`connection`, `listDocuments`, `open`, `pull`, `save`). Swift calls `texdojo._emit(channel, payload)`. The token never reaches the page.
 - ⌘ keys belong to the menus. Shifted letters must be upper case in a key equivalent, or ⌘N also runs ⌘⇧N.
-- The two pages never talk to each other; Swift passes a SyncTeX jump, a latched scroll or a selection from one to the other, and moves the keys (first responder, then the page's own focus).
+- The pages never talk to each other; Swift passes a SyncTeX jump, a latched scroll, a selection or the vim registers from one to the other, and moves the keys (first responder, then the page's own focus).
 - A build's PDF, SyncTeX and sources go to the PDF page from memory at `texdojo://app/build/<n>/…`, not over the bridge. They are served whole: they are already in memory, and PDF.js is given all the bytes.
 - ␣ in a page is read by that page (the vim engine, or `pdf-entry.ts`), which reports what is pending; in a native list or the log, `LeaderKeys` reads it. The overlay and all three use the `leader` table in `docs/layout.json`.
+- `Chat.apply` is a port of `applyEvent` in `src/renderer/chat.ts`: change both, and their tests. A run's events stop when it ends, so turns merged or undone later come from `/agent/runs/<id>/turns`.
+- The chat is a split view inspector whose divider runs the window's full height, with its own part of the toolbar. ␣c goes to it, or closes it when you are in it; ⌘B opens and closes it.
 - Edits reach the server on `:w`, ⌘S, closing the window or ⌘Q. There is no autosave yet.
+
+## Updates and releases
+
+`.github/workflows/native-release.yml` builds, tests, signs and notarizes the app on pull requests that touch it, and on `v*` tags adds `TeX-dojo-native-<version>.zip` to the release that `release.yml` makes for the Electron app. It then writes `native/appcast.xml` in `lennyitb/texdojo-homepage`, whose `main` is texdojo.lenny.zone. A tag publishes nothing native until the owner has run `mac/setup-updates.sh` once, which makes the update key and the homepage key and stores both as repository secrets.
+
+- Sparkle checks daily and from Check for Updates…. Updates are signed with the update key, and the app's copy of the public half is worked out from the secret at build time. Local builds have none and never check.
+- The feed holds the newest full release and the newest test build. Tags with a suffix (`v0.3.0-beta.1`) are test builds: they reach installs that are test builds, or that ran `defaults write zone.lenny.texdojo.native updateChannel test`.
+- `mac/gate-update.sh` updates one local build to the next with a throwaway key and a local feed.
 
 ## The gates
 
-They drive a debug build with real key events, so it comes to the front while they run. Use a scratch document: all but the last two commit to it, and put its text back.
+They drive a debug build with real key events, so it comes to the front while they run. Use a scratch document: all but `--look` and `--scroll` commit to it, and put its text back.
 
 - `mac/gate.sh --build <document>`: types a line, ⌘S builds it, checks the PDF shows it, SyncTeX both ways, the ␣ overlay in both panes, pinch events, a failing build and its problem, and an edit by another client.
 - `mac/gate.sh <document>`: saving with `:w` and ⌘S, the menu keys, and ⌘Q saving the last edits.
+- `mac/gate.sh --chat <document>`: a Claude session with a small model, which spends a little of the server's Claude credential: a turn with a selection, its diff and PDF, Undo Turn, manual mode and Keep, ⌘., and the chat read again.
 - `mac/gate.sh --look <document>`: opens it and switches tabs.
 - `mac/gate.sh --scroll <document>`: scrolls its PDF and counts late frames.
 
