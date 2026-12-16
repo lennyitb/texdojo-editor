@@ -226,7 +226,8 @@ final class KeyWindow: NSWindow {
             send: { [weak self] in self?.chatBox.send("submit") },
             showInPDF: { [weak self] in self?.showInPDF($0, $1) },
             showVersion: { [weak self] commit, label in Task { await self?.preview.show(version: commit, label: label) } },
-            pageOf: { [weak self] in await self?.preview.page(of: $0, line: $1) }
+            pageOf: { [weak self] in await self?.preview.page(of: $0, line: $1) },
+            focusBox: { [weak self] in self?.focusChat() }
         )))
         let notes = KeyHost(rootView: CommentsPane(model: model, act: { [weak self] in self?.bridge.send("comment", $0) }, delete: { [weak self] in self?.delete($0) }, done: { [weak self] in self?.focusEditor() }))
         for v in [pane, notes] as [any SizedByWindow] { v.sizingOptions = [] }

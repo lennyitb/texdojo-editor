@@ -96,3 +96,11 @@ Object.assign((window as unknown as { texdojo: object }).texdojo, { _text: () =>
 followSystemTheme();
 tell({ type: "ready" });
 report();
+
+// The box is taller than its text: a click anywhere in it, under the last line too, puts the
+// keys in it, where CodeMirror alone takes only clicks on a line.
+document.addEventListener("mousedown", (e) => {
+  if ((e.target as Element | null)?.closest?.(".cm-content")) return;
+  e.preventDefault();
+  box.focus();
+});

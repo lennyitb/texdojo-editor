@@ -13,6 +13,8 @@ import WebKit
     var showVersion: (_ commit: String, _ label: String) -> Void
     /// The page a source line is on in the PDF shown.
     var pageOf: (_ file: String, _ line: Int) async -> Int?
+    /// Puts the keys in the box.
+    var focusBox: () -> Void = {}
 }
 
 struct ChatPane: View {
@@ -26,7 +28,7 @@ struct ChatPane: View {
             if chats.status == .ready, let chat = chats.current {
                 Transcript(model: model, chats: chats, chat: chat, actions: actions).id(chat.id)
             } else { start }
-            Composer(model: model, chats: chats, input: input, send: actions.send)
+            Composer(model: model, chats: chats, input: input, send: actions.send, focusBox: actions.focusBox)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -416,6 +418,7 @@ private struct Composer: View {
     let chats: Chats
     let input: WKWebView
     let send: () -> Void
+    let focusBox: () -> Void
 
     var body: some View {
         let working = chats.current?.isWorking == true
@@ -472,6 +475,8 @@ private struct Composer: View {
                 .disabled(!chats.isReady)
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
+            // the whole frame is the box: a click between its controls puts the keys in it
+            .background { Color.clear.contentShape(.rect).onTapGesture(perform: focusBox) }
             .background(.background, in: .rect(cornerRadius: 14))
             .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.separator) }
         }
