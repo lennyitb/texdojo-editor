@@ -323,7 +323,7 @@ final class KeyWindow: NSWindow {
     private func showHomeView() {
         let shown = withObservationTracking { home.isShown || model.page.doc == nil } onChange: { [weak self] in Task { @MainActor in self?.showHomeView() } }
         homeView?.isHidden = !shown
-        window?.toolbar?.items.first { $0.itemIdentifier.rawValue == "build-status" }?.isHidden = shown
+        for item in window?.toolbar?.items ?? [] where ["build-status", "home"].contains(item.itemIdentifier.rawValue) { item.isHidden = shown }
         // there is nothing to chat about or comment on there; what was open comes back
         if shown { if !inspector.isCollapsed { (sideWasOpen, inspector.isCollapsed) = (true, true) } } else if sideWasOpen { (sideWasOpen, inspector.isCollapsed) = (false, false) }
         split.isHidden = shown // its web views would show through and take the clicks
@@ -874,7 +874,11 @@ final class KeyWindow: NSWindow {
     /// Over the inspector, past the divider's line through the toolbar.
     private static let chatItems: [NSToolbarItem.Identifier] = [.chatTitle, .flexibleSpace, .newChat, .pastChats]
 
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.toggleSidebar, .sidebarTrackingSeparator] + Self.toolbarItems.map(\.id) + [.inspectorTrackingSeparator] + Self.chatItems }
+    /// Home has its own group by the sidebar's button, so an open sidebar takes it in; the
+    /// document's name in the title says what Documents did.
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.toggleSidebar, .space, .home, .sidebarTrackingSeparator] + Self.toolbarItems.map(\.id).filter { ![.home, .documents].contains($0) } + [.inspectorTrackingSeparator] + Self.chatItems
+    }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
 
     private func updateChatItems() {
@@ -915,8 +919,10 @@ final class KeyWindow: NSWindow {
             })
             view.sizingOptions = [.intrinsicContentSize]
             item.view = view
+            item.isHidden = showsHome
             return item
         }
+        item.isHidden = id == .home && showsHome // there already
         item.toolTip = Layout.shared.tooltips[spec.id]
         item.image = NSImage(systemSymbolName: spec.symbol ?? "circle", accessibilityDescription: name)
         item.isBordered = true
@@ -931,4 +937,5 @@ extension NSHostingView: SizedByWindow {}
 
 private extension NSToolbarItem.Identifier {
     static let chatTitle = Self("chat-title"), newChat = Self("new-chat"), pastChats = Self("past-chats")
+    static let home = Self("home"), documents = Self("documents")
 }
