@@ -230,7 +230,7 @@ final class KeyWindow: NSWindow {
             overlay.bottomAnchor.constraint(equalTo: status.topAnchor),
             findBar.leadingAnchor.constraint(equalTo: left.trailingAnchor),
             // under the preview's bar, a little way down, as the Electron app has it
-            findBar.topAnchor.constraint(equalTo: split.topAnchor, constant: 34 + 20),
+            findBar.topAnchor.constraint(equalTo: split.topAnchor, constant: 34 + 20 - FindBar.room),
         ])
         let main = NSViewController()
         main.view = content
