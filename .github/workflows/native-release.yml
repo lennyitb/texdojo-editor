@@ -15,7 +15,10 @@ on:
     paths:
       - .github/workflows/native-release.yml
       - mac/**
-      - src/web/**
+      # its pages are bundled from all of src but the Electron main process
+      - src/**
+      - "!src/main/**"
+      - package-lock.json
       - scripts/build-mac.mjs
       - scripts/appcast.mjs
       - docs/layout.json
