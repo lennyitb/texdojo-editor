@@ -2,10 +2,25 @@
 // like a folder tab, over the PDF. It is vim search underneath: the pattern is a vim regex
 // (or literal text with the .* toggle off), Enter commits like /pattern<CR> so n and N carry
 // on, and Esc puts the cursor back. Tab goes to the replace field.
+// FindSession is the search itself; SearchTab is the Electron app's form for it, and the
+// native Mac app draws its own (mac/Sources/Find.swift) and drives the session over the bridge.
 
-import type { SourceEditor } from "./editor.js";
+import type { VimEngine } from "../vim/engine.js";
 import { expandReplacement } from "../vim/regex.js";
 import type { Pos } from "../vim/types.js";
+
+/** What a search runs in: a SourceEditor, or anything with a vim engine that redraws. */
+export interface Searchable {
+  vim: VimEngine;
+  render(scroll?: "center" | "none"): void;
+  focus(): void;
+}
+
+/** What the form shows beside the field: "3 of 12", "No results" or nothing, and whether it is red. */
+export interface FindStatus {
+  count: string;
+  bad: boolean;
+}
 
 const h = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: (Node | string | null | false)[]) => {
   const el = document.createElement(tag);
@@ -27,81 +42,25 @@ interface Match {
   m: RegExpExecArray;
 }
 
-export class SearchTab {
-  readonly el: HTMLDivElement;
-  private card: HTMLDivElement;
-  private find: HTMLInputElement;
-  private repl: HTMLInputElement;
-  private count: HTMLSpanElement;
-  private caseBtn: HTMLButtonElement;
-  private regexBtn: HTMLButtonElement;
-  private editor: SourceEditor | null = null;
+/** One search, from "/" until Enter or Esc. */
+export class FindSession {
+  private editor: Searchable | null = null;
   private origin: Pos | null = null;
   private prevSearch: { pattern: string; forward: boolean } | null = null;
-  private forward = true;
-  private matchCase = false;
-  private useRegex = true;
   private lastRep = "";
   private histIdx = -1;
+  forward = true;
+  matchCase = false;
+  useRegex = true;
+  /** What is typed in the search field. */
+  query = "";
   open = false;
+  status: FindStatus = { count: "", bad: false };
 
-  constructor(
-    private parent: HTMLElement,
-    private place: () => { left: number; top: number },
-    private onClose: () => void,
-    private message: (t: string, kind?: "info" | "error") => void,
-  ) {
-    this.find = h("input", { class: "st-input", placeholder: "Search  (vim regex)", spellcheck: "false", "aria-label": "Search" }) as HTMLInputElement;
-    this.repl = h("input", { class: "st-input", placeholder: "Replace  (\\1, & and \\u work)", spellcheck: "false", "aria-label": "Replace" }) as HTMLInputElement;
-    this.count = h("span", { class: "st-count mono" }) as HTMLSpanElement;
-    this.caseBtn = h("button", { class: "st-opt", title: "Match case", text: "Aa", onclick: () => this.toggle("case") }) as HTMLButtonElement;
-    this.regexBtn = h("button", { class: "st-opt on", title: "Vim regex (off: plain text)", text: ".*", onclick: () => this.toggle("regex") }) as HTMLButtonElement;
-    const icon = (d: string) => {
-      const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      s.setAttribute("viewBox", "0 0 14 14");
-      s.setAttribute("width", "14");
-      s.setAttribute("height", "14");
-      s.setAttribute("aria-hidden", "true");
-      const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      p.setAttribute("d", d);
-      p.setAttribute("fill", "none");
-      p.setAttribute("stroke", "currentColor");
-      p.setAttribute("stroke-width", "1.5");
-      s.appendChild(p);
-      return s;
-    };
-    this.card = h(
-      "div",
-      { class: "st-card", role: "search" },
-      h(
-        "div",
-        { class: "st-row" },
-        this.find,
-        this.caseBtn,
-        this.regexBtn,
-        this.count,
-        h("button", { class: "st-icon", title: "Previous match (N)", "aria-label": "Previous match", onclick: () => this.step(false) }, icon("M3 9l4-4 4 4")),
-        h("button", { class: "st-icon", title: "Next match (n)", "aria-label": "Next match", onclick: () => this.step(true) }, icon("M3 5l4 4 4-4")),
-        h("button", { class: "st-icon", title: "Close (Esc)", "aria-label": "Close", onclick: () => this.close(false) }, icon("M3.5 3.5l7 7M10.5 3.5l-7 7")),
-      ),
-      h(
-        "div",
-        { class: "st-row" },
-        this.repl,
-        h("button", { class: "st-btn", title: "Replace this match and go to the next (Enter in the field)", text: "Replace", onclick: () => this.replaceOne() }),
-        h("button", { class: "st-btn", title: "Replace every match (⌘Enter)", text: "All", onclick: () => this.replaceAll() }),
-      ),
-      h("div", { class: "st-hint mono", text: "⏎ search · ⇥ replace · ⎋ cancel · n/N after" }),
-    ) as HTMLDivElement;
-    this.el = h("div", { class: "search-tab", hidden: true }, this.card) as HTMLDivElement;
-    parent.appendChild(this.el);
+  constructor(private message: (t: string, kind?: "info" | "error") => void) {}
 
-    this.find.addEventListener("input", () => this.update());
-    this.find.addEventListener("keydown", (e) => this.onKey(e, "find"));
-    this.repl.addEventListener("keydown", (e) => this.onKey(e, "repl"));
-  }
-
-  show(editor: SourceEditor, forward: boolean, initial = "") {
+  /** "/" or "?" in this editor: the cursor comes back here on Esc. */
+  begin(editor: Searchable, forward: boolean, initial = ""): FindStatus {
     const v = editor.vim;
     if (v.mode !== "normal") v.feed("<Esc>");
     this.editor = editor;
@@ -109,28 +68,16 @@ export class SearchTab {
     this.origin = { ...v.cursor };
     this.prevSearch = v.lastSearch ? { ...v.lastSearch } : null;
     this.histIdx = -1;
-    this.find.value = initial;
-    this.find.placeholder = forward ? "Search  (vim regex)" : "Search backward  (vim regex)";
-    const at = this.place();
-    this.el.style.left = `${at.left}px`;
-    this.el.style.top = `${at.top}px`;
-    this.el.hidden = false;
+    this.query = initial;
     this.open = true;
-    requestAnimationFrame(() => this.el.classList.add("out"));
-    this.find.focus();
-    this.find.select();
-    this.update();
+    return this.update();
   }
 
-  /** Commit (like /pat<CR>) or cancel (like <Esc>). */
-  close(commit: boolean) {
-    if (!this.open) return;
+  /** Commit (like /pat<CR>) or cancel (like <Esc>); the editor it ran in, which takes the keys back. */
+  end(commit: boolean): Searchable | null {
+    if (!this.open) return null;
     const ed = this.editor;
     this.open = false;
-    this.el.classList.remove("out");
-    setTimeout(() => {
-      if (!this.open) this.el.hidden = true;
-    }, 180);
     if (ed) {
       const v = ed.vim;
       const pat = this.pattern();
@@ -146,21 +93,25 @@ export class SearchTab {
       ed.render();
       ed.focus();
     }
-    this.onClose();
+    return ed;
   }
 
-  reposition() {
-    if (!this.open) return;
-    const at = this.place();
-    this.el.style.left = `${at.left}px`;
-    this.el.style.top = `${at.top}px`;
+  setQuery(query: string): FindStatus {
+    this.query = query;
+    return this.update();
+  }
+
+  setOptions(o: { matchCase?: boolean; useRegex?: boolean }): FindStatus {
+    if (o.matchCase !== undefined) this.matchCase = o.matchCase;
+    if (o.useRegex !== undefined) this.useRegex = o.useRegex;
+    return this.update();
   }
 
   // ------------------------------------------------------------------ matching
 
   /** The vim pattern for what is typed, with the toggles applied. */
   private pattern(): string {
-    let p = this.find.value;
+    let p = this.query;
     if (!p) return "";
     if (!this.useRegex) p = "\\V" + p.replace(/\\/g, "\\\\");
     return (this.matchCase ? "\\C" : "\\c") + p;
@@ -192,31 +143,31 @@ export class SearchTab {
     return ms.findIndex((m) => m.line === c.line && m.ch === c.ch);
   }
 
+  private say(count: string, bad = this.status.bad): FindStatus {
+    this.status = { count, bad };
+    return this.status;
+  }
+
   /** Incremental search: highlight and move to the next match from where the search began. */
-  private update() {
+  update(): FindStatus {
     const ed = this.editor;
-    if (!ed || !this.origin) return;
+    if (!ed || !this.origin) return this.status;
     const v = ed.vim;
     const pat = this.pattern();
     if (!pat) {
       v.cursor = v.doc.clip(this.origin);
       v.lastSearch = this.prevSearch;
-      this.count.textContent = "";
-      this.find.classList.remove("bad");
       ed.render();
-      return;
+      return this.say("", false);
     }
     const ms = this.matches();
     v.lastSearch = { pattern: pat, forward: this.forward };
     v.hlsearch = true;
     if (!ms.length) {
       v.cursor = v.doc.clip(this.origin);
-      this.count.textContent = "No results";
-      this.find.classList.add("bad");
       ed.render();
-      return;
+      return this.say("No results", true);
     }
-    this.find.classList.remove("bad");
     const o = this.origin;
     const after = (m: Match) => m.line > o.line || (m.line === o.line && m.ch > o.ch);
     const before = (m: Match) => m.line < o.line || (m.line === o.line && m.ch < o.ch);
@@ -224,14 +175,15 @@ export class SearchTab {
     v.cursor = { line: pick.line, ch: pick.ch };
     v.curswant = pick.ch;
     ed.render("center");
-    this.count.textContent = `${ms.indexOf(pick) + 1} of ${ms.length}`;
+    return this.say(`${ms.indexOf(pick) + 1} of ${ms.length}`, false);
   }
 
-  private step(next: boolean) {
+  /** The next match (n) or the one before (N), from the cursor. */
+  step(next: boolean): FindStatus {
     const ed = this.editor;
-    if (!ed) return;
+    if (!ed) return this.status;
     const ms = this.matches();
-    if (!ms.length) return;
+    if (!ms.length) return this.status;
     const i = this.current(ms);
     const c = ed.vim.cursor;
     let j: number;
@@ -244,23 +196,21 @@ export class SearchTab {
     ed.vim.curswant = ms[j].ch;
     this.origin = { ...ed.vim.cursor };
     ed.render("center");
-    this.count.textContent = `${j + 1} of ${ms.length}`;
+    return this.say(`${j + 1} of ${ms.length}`);
   }
 
   // ------------------------------------------------------------------ replacing
 
-  private replaceOne() {
+  /** Replaces the match under the cursor and goes to the next; with none there, goes to the next. */
+  replaceOne(replacement: string): FindStatus {
     const ed = this.editor;
-    if (!ed) return;
+    if (!ed) return this.status;
     const ms = this.matches();
-    let i = this.current(ms);
-    if (i < 0) {
-      this.step(true);
-      return;
-    }
+    const i = this.current(ms);
+    if (i < 0) return this.step(true);
     const m = ms[i];
     const v = ed.vim;
-    const rep = expandReplacement(this.repl.value, m.m, this.lastRep);
+    const rep = expandReplacement(replacement, m.m, this.lastRep);
     this.lastRep = rep;
     v.startChange();
     v.replace(rep, { line: m.line, ch: m.ch }, { line: m.line, ch: m.ch + m.len });
@@ -269,47 +219,174 @@ export class SearchTab {
     const after = { line: m.line, ch: m.ch + rep.length };
     const rest = this.matches();
     const nx = rest.find((x) => x.line > after.line || (x.line === after.line && x.ch >= after.ch)) ?? rest[0];
+    let status: FindStatus;
     if (nx) {
       v.cursor = { line: nx.line, ch: nx.ch };
-      i = rest.indexOf(nx);
-      this.count.textContent = `${i + 1} of ${rest.length}`;
+      status = this.say(`${rest.indexOf(nx) + 1} of ${rest.length}`);
     } else {
       v.cursor = v.doc.clip(after);
-      this.count.textContent = "No results";
+      status = this.say("No results");
     }
     this.origin = { ...v.cursor };
     ed.render("center");
+    return status;
   }
 
-  private replaceAll() {
+  /** Replaces every match, as one change that u undoes. */
+  replaceAll(replacement: string): FindStatus {
     const ed = this.editor;
-    if (!ed) return;
+    if (!ed) return this.status;
     const ms = this.matches();
-    if (!ms.length) return;
+    if (!ms.length) return this.status;
     const v = ed.vim;
     v.startChange();
     // right to left so earlier positions stay valid
     for (let i = ms.length - 1; i >= 0; i--) {
       const m = ms[i];
-      v.replace(expandReplacement(this.repl.value, m.m, this.lastRep), { line: m.line, ch: m.ch }, { line: m.line, ch: m.ch + m.len });
+      v.replace(expandReplacement(replacement, m.m, this.lastRep), { line: m.line, ch: m.ch }, { line: m.line, ch: m.ch + m.len });
     }
     v.endChange();
     v.cursor = v.doc.clip({ line: ms[0].line, ch: ms[0].ch });
     this.origin = { ...v.cursor };
     const lines = new Set(ms.map((m) => m.line)).size;
     this.message(`Replaced ${ms.length} match${ms.length === 1 ? "" : "es"} on ${lines} line${lines === 1 ? "" : "s"} (u undoes all of them)`);
-    this.count.textContent = "No results";
     ed.render();
+    return this.say("No results");
   }
 
-  // ------------------------------------------------------------------ keys
+  /** Up or down through the search history, like the vim command line: the query it lands on, or null with no history. */
+  history(up: boolean): string | null {
+    const hist = this.editor?.vim.searchHistory ?? [];
+    if (!hist.length) return null;
+    this.histIdx = this.histIdx < 0 ? (up ? hist.length - 1 : -1) : this.histIdx + (up ? -1 : 1);
+    if (this.histIdx < 0 || this.histIdx >= hist.length) {
+      this.histIdx = -1;
+      this.query = "";
+    } else this.query = hist[this.histIdx].replace(/^\\[cC]/, "");
+    this.update();
+    return this.query;
+  }
+}
+
+/** The Electron app's form for a FindSession. */
+export class SearchTab {
+  readonly el: HTMLDivElement;
+  private card: HTMLDivElement;
+  private find: HTMLInputElement;
+  private repl: HTMLInputElement;
+  private count: HTMLSpanElement;
+  private caseBtn: HTMLButtonElement;
+  private regexBtn: HTMLButtonElement;
+  private session: FindSession;
+  get open() {
+    return this.session.open;
+  }
+  constructor(
+    private parent: HTMLElement,
+    private place: () => { left: number; top: number },
+    private onClose: () => void,
+    message: (t: string, kind?: "info" | "error") => void,
+  ) {
+    this.session = new FindSession(message);
+    this.find = h("input", { class: "st-input", placeholder: "Search  (vim regex)", spellcheck: "false", "aria-label": "Search" }) as HTMLInputElement;
+    this.repl = h("input", { class: "st-input", placeholder: "Replace  (\\1, & and \\u work)", spellcheck: "false", "aria-label": "Replace" }) as HTMLInputElement;
+    this.count = h("span", { class: "st-count mono" }) as HTMLSpanElement;
+    this.caseBtn = h("button", { class: "st-opt", title: "Match case", text: "Aa", onclick: () => this.toggle("case") }) as HTMLButtonElement;
+    this.regexBtn = h("button", { class: "st-opt on", title: "Vim regex (off: plain text)", text: ".*", onclick: () => this.toggle("regex") }) as HTMLButtonElement;
+    const icon = (d: string) => {
+      const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      s.setAttribute("viewBox", "0 0 14 14");
+      s.setAttribute("width", "14");
+      s.setAttribute("height", "14");
+      s.setAttribute("aria-hidden", "true");
+      const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      p.setAttribute("d", d);
+      p.setAttribute("fill", "none");
+      p.setAttribute("stroke", "currentColor");
+      p.setAttribute("stroke-width", "1.5");
+      s.appendChild(p);
+      return s;
+    };
+    this.card = h(
+      "div",
+      { class: "st-card", role: "search" },
+      h(
+        "div",
+        { class: "st-row" },
+        this.find,
+        this.caseBtn,
+        this.regexBtn,
+        this.count,
+        h("button", { class: "st-icon", title: "Previous match (N)", "aria-label": "Previous match", onclick: () => this.paint(this.session.step(false)) }, icon("M3 9l4-4 4 4")),
+        h("button", { class: "st-icon", title: "Next match (n)", "aria-label": "Next match", onclick: () => this.paint(this.session.step(true)) }, icon("M3 5l4 4 4-4")),
+        h("button", { class: "st-icon", title: "Close (Esc)", "aria-label": "Close", onclick: () => this.close(false) }, icon("M3.5 3.5l7 7M10.5 3.5l-7 7")),
+      ),
+      h(
+        "div",
+        { class: "st-row" },
+        this.repl,
+        h("button", { class: "st-btn", title: "Replace this match and go to the next (Enter in the field)", text: "Replace", onclick: () => this.replaceOne() }),
+        h("button", { class: "st-btn", title: "Replace every match (⌘Enter)", text: "All", onclick: () => this.replaceAll() }),
+      ),
+      h("div", { class: "st-hint mono", text: "⏎ search · ⇥ replace · ⎋ cancel · n/N after" }),
+    ) as HTMLDivElement;
+    this.el = h("div", { class: "search-tab", hidden: true }, this.card) as HTMLDivElement;
+    parent.appendChild(this.el);
+
+    this.find.addEventListener("input", () => this.paint(this.session.setQuery(this.find.value)));
+    this.find.addEventListener("keydown", (e) => this.onKey(e, "find"));
+    this.repl.addEventListener("keydown", (e) => this.onKey(e, "repl"));
+  }
+
+  show(editor: Searchable, forward: boolean, initial = "") {
+    this.find.value = initial;
+    this.find.placeholder = forward ? "Search  (vim regex)" : "Search backward  (vim regex)";
+    const at = this.place();
+    this.el.style.left = `${at.left}px`;
+    this.el.style.top = `${at.top}px`;
+    this.el.hidden = false;
+    requestAnimationFrame(() => this.el.classList.add("out"));
+    this.find.focus();
+    this.find.select();
+    this.paint(this.session.begin(editor, forward, initial));
+  }
+
+  /** Commit (like /pat<CR>) or cancel (like <Esc>). */
+  close(commit: boolean) {
+    if (!this.session.open) return;
+    this.el.classList.remove("out");
+    setTimeout(() => {
+      if (!this.session.open) this.el.hidden = true;
+    }, 180);
+    this.session.end(commit);
+    this.onClose();
+  }
+
+  reposition() {
+    if (!this.session.open) return;
+    const at = this.place();
+    this.el.style.left = `${at.left}px`;
+    this.el.style.top = `${at.top}px`;
+  }
+
+  private paint(s: FindStatus) {
+    this.count.textContent = s.count;
+    this.find.classList.toggle("bad", s.bad);
+  }
+
+  private replaceOne() {
+    this.paint(this.session.replaceOne(this.repl.value));
+  }
+
+  private replaceAll() {
+    this.paint(this.session.replaceAll(this.repl.value));
+  }
 
   private toggle(which: "case" | "regex") {
-    if (which === "case") this.matchCase = !this.matchCase;
-    else this.useRegex = !this.useRegex;
-    this.caseBtn.classList.toggle("on", this.matchCase);
-    this.regexBtn.classList.toggle("on", this.useRegex);
-    this.update();
+    const s = this.session;
+    this.paint(which === "case" ? s.setOptions({ matchCase: !s.matchCase }) : s.setOptions({ useRegex: !s.useRegex }));
+    this.caseBtn.classList.toggle("on", s.matchCase);
+    this.regexBtn.classList.toggle("on", s.useRegex);
     this.find.focus();
   }
 
@@ -331,28 +408,22 @@ export class SearchTab {
       this.replaceAll();
     } else if (k === "Enter" && field === "find") {
       stop();
-      if (e.shiftKey) this.step(false);
+      if (e.shiftKey) this.paint(this.session.step(false));
       else this.close(true);
     } else if (k === "Enter" && field === "repl") {
       stop();
       this.replaceOne();
     } else if (field === "find" && (k === "ArrowUp" || k === "ArrowDown" || (e.ctrlKey && (k === "p" || k === "n")))) {
       // search history, like the vim command line
-      const hist = this.editor?.vim.searchHistory ?? [];
-      if (!hist.length) return;
+      const q = this.session.history(k === "ArrowUp" || k === "p");
+      if (q === null) return;
       stop();
-      const up = k === "ArrowUp" || k === "p";
-      this.histIdx = this.histIdx < 0 ? (up ? hist.length - 1 : -1) : this.histIdx + (up ? -1 : 1);
-      if (this.histIdx < 0 || this.histIdx >= hist.length) {
-        this.histIdx = -1;
-        this.find.value = "";
-      } else this.find.value = hist[this.histIdx].replace(/^\\[cC]/, "");
-      this.update();
+      this.find.value = q;
+      this.paint(this.session.status);
     } else if (e.ctrlKey && k === "w" && field === "find") {
       stop();
-      const v = this.find.value.replace(/\s*\S+\s*$/, "");
-      this.find.value = v;
-      this.update();
+      this.find.value = this.find.value.replace(/\s*\S+\s*$/, "");
+      this.paint(this.session.setQuery(this.find.value));
     }
   }
 }

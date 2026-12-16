@@ -180,6 +180,7 @@ extension DocumentWindow {
         chats.show(doc?.id)
         volumes.show(doc?.id)
         history.show(doc?.id)
+        findBar.dismiss()
         (model.compose, model.docClasses, sidebar.selection, sidebar.opened) = (nil, [], nil, [])
         guard let doc else { return }
         Prefs.lastDocument = doc.id

@@ -61,7 +61,20 @@ export interface NativeEvents {
   "latch-scroll": { file: string; line: number };
   /** Registers written in the chat box. */
   registers: { registers: Registers };
+  /** The native find and replace panel (after a "find" message): what was typed or pressed there. */
+  find: FindOp;
 }
+
+/** What the native find panel does to the search that "/" began. */
+export type FindOp =
+  | { op: "query"; query: string; matchCase: boolean; regex: boolean }
+  | { op: "step"; next: boolean }
+  | { op: "replace"; with: string }
+  | { op: "replace-all"; with: string }
+  /** Up or down through the search history: the page answers with the query it lands on. */
+  | { op: "history"; up: boolean }
+  /** Enter (commit, like /pat<CR>) or Esc (cancel: the cursor goes back). */
+  | { op: "close"; commit: boolean };
 
 /** The settings the editor page follows. */
 export interface PagePrefs {
@@ -209,7 +222,11 @@ export type PageMessage =
   | { type: "live"; live: LiveFigure | null }
   | { type: "show-page"; page: number }
   /** Puts this page of the PDF on the clipboard as an image. */
-  | { type: "copy-page"; page: number };
+  | { type: "copy-page"; page: number }
+  /** "/", "?" or ⌘F: show the find and replace panel; its options start as the search has them. */
+  | { type: "find"; forward: boolean; matchCase: boolean; regex: boolean }
+  /** Where the search is: "3 of 12", "No results" or "", red when nothing matches; `query` replaces what is typed. */
+  | { type: "find-state"; count: string; bad: boolean; query?: string };
 
 /** vim's : line with what can follow, which the native palette shows. */
 export interface ExLine {

@@ -107,6 +107,8 @@ final class KeyWindow: NSWindow {
     let history = History()
     let volumes = Volumes()
     let sidebar: Sidebar
+    /// "/", "?" and ⌘F: find and replace, out of the editor's right edge (Find.swift).
+    let findBar = FindBar()
     unowned let app: AppDelegate
     private var leaderKeys = LeaderKeys()
     private var leader: Leader?
@@ -188,7 +190,8 @@ final class KeyWindow: NSWindow {
         }
         split.isVertical = true
         split.dividerStyle = .thin
-        split.addArrangedSubview(column(tabs, bridge.webView))
+        let left = column(tabs, bridge.webView)
+        split.addArrangedSubview(left)
         let right = column(bar, preview.pane.webView)
         split.addArrangedSubview(right)
         // the sidebars and the window take their room from the editor: the pages keep their
@@ -211,6 +214,10 @@ final class KeyWindow: NSWindow {
         let content = DropView()
         content.dropped = { [weak self] in self?.dropped($0, attach: $1, onChat: false) ?? false }
         Self.fill(content, [split, status, start, overlay])
+        // over the preview, under the welcome screen; its left edge is the editor's right
+        content.addSubview(findBar, positioned: .below, relativeTo: start)
+        findBar.send = { [weak self] in self?.bridge.send("find", $0) }
+        findBar.closed = { [weak self] in if self?.showsHome == false { self?.focusEditor() } }
         NSLayoutConstraint.activate([
             split.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
             split.bottomAnchor.constraint(equalTo: status.topAnchor),
@@ -221,6 +228,9 @@ final class KeyWindow: NSWindow {
             cover.topAnchor.constraint(equalTo: preview.pane.webView.topAnchor),
             cover.bottomAnchor.constraint(equalTo: right.bottomAnchor),
             overlay.bottomAnchor.constraint(equalTo: status.topAnchor),
+            findBar.leadingAnchor.constraint(equalTo: left.trailingAnchor),
+            // under the preview's bar, a little way down, as the Electron app has it
+            findBar.topAnchor.constraint(equalTo: split.topAnchor, constant: 34 + 20),
         ])
         let main = NSViewController()
         main.view = content
@@ -326,6 +336,7 @@ final class KeyWindow: NSWindow {
     private func showHomeView() {
         let shown = withObservationTracking { home.isShown || model.page.doc == nil } onChange: { [weak self] in Task { @MainActor in self?.showHomeView() } }
         homeView?.isHidden = !shown
+        if shown { findBar.dismiss() }
         for item in window?.toolbar?.items ?? [] where ["build-status", "home"].contains(item.itemIdentifier.rawValue) { item.isHidden = shown }
         // there is nothing to chat about or comment on there; what was open comes back
         if shown { if !inspector.isCollapsed { (sideWasOpen, inspector.isCollapsed) = (true, true) } } else if sideWasOpen { (sideWasOpen, inspector.isCollapsed) = (false, false) }
@@ -495,6 +506,10 @@ final class KeyWindow: NSWindow {
             preview.pane.send("forward-sync", ["file": file, "line": line, "col": col])
         case .sourceScroll(let file, let line): if model.latch { preview.pane.send("follow", ["file": file, "line": line]) }
         case .problems(let list): model.problems = list
+        case .find(let forward, let matchCase, let regex):
+            guard !showsHome else { return }
+            findBar.show(forward: forward, matchCase: matchCase, regex: regex)
+        case .findState(let count, let bad, let query): findBar.update(count: count, bad: bad, query: query)
         default: break
         }
     }
