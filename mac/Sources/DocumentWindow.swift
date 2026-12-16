@@ -384,11 +384,30 @@ final class KeyWindow: NSWindow {
     /// Opens the inspector on the chat and puts the caret in its box.
     func focusChat() {
         model.side = .claude
-        inspector.isCollapsed = false
+        openInspector(focus: true)
+        focusChatBox()
+    }
+    private func focusChatBox() {
         // the box is off until the server runs Claude, and swallows every key then
         guard chats.isReady else { return _ = window?.makeFirstResponder(inspector.viewController.view) }
         window?.makeFirstResponder(chatBox.webView)
         chatBox.send("focus")
+    }
+
+    /// Slides the inspector out, as the toolbar's sidebar button does. Its views take the keys
+    /// only once they are on screen, so `focus` runs again when it is out.
+    func openInspector(focus: Bool = false) {
+        guard inspector.isCollapsed else { return }
+        let item = inspector
+        NSAnimationContext.runAnimationGroup { _ in
+            item.animator().isCollapsed = false
+        } completionHandler: { [weak self] in
+            Task { @MainActor in if focus { self?.focusInspector() } }
+        }
+    }
+    private func focusInspector() {
+        guard !inspector.isCollapsed else { return }
+        if model.side == .claude { if window?.firstResponder !== chatBox.webView { focusChatBox() } } else if !hasKeys(commentsView) { focusSide() }
     }
 
     func openDocument(_ id: String) {

@@ -227,10 +227,10 @@ extension DocumentWindow {
         }
         if side == .claude { return focusChat() }
         model.side = side
-        inspector.isCollapsed = false
+        openInspector(focus: true)
         focusSide()
     }
-    private func focusSide() {
+    func focusSide() {
         commentsView?.isHidden = false // the observation unhides it only after this
         window?.makeFirstResponder(commentsView)
     }
@@ -256,13 +256,13 @@ extension DocumentWindow {
 
     func askClaude(_ prompt: String) {
         model.side = .claude
-        inspector.isCollapsed = false
+        openInspector()
         Task { await chats.sendAsIs(prompt) }
     }
 
     func compose(_ at: CommentAnchor) {
         model.side = .comments
-        inspector.isCollapsed = false
+        openInspector(focus: true)
         focusSide() // the window gives the keys only to a field in the view that has them
         model.compose = at
     }
