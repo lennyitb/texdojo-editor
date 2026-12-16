@@ -159,14 +159,23 @@ export class SourceEditor implements VimHost {
             keydown: (e) => self.onKey(e),
             paste: (e) => self.onPaste(e),
             mousedown: (e, view) => self.onMouseDown(e, view),
-            beforeinput: (e) => {
-              e.preventDefault();
-              return true;
+            beforeinput: (e) => self.onInput(e),
+            compositionstart: () => {
+              self.composition = { base: self.view.state.doc, changes: null };
+              return false;
+            },
+            compositionend: (e) => {
+              const c = self.composition;
+              // CodeMirror reads the last of the text from the page just after this event
+              if (c) setTimeout(() => self.endComposition(c, e.data));
+              return false;
             },
           }),
           ViewPlugin.fromClass(
             class {
               update(u: ViewUpdate) {
+                const c = self.composition;
+                if (c && u.docChanged && !self.applying) c.changes = c.changes ? c.changes.compose(u.changes) : u.changes;
                 if (u.viewportChanged && !self.applying) queueMicrotask(() => self.decorate());
               }
             },
@@ -458,8 +467,44 @@ export class SourceEditor implements VimHost {
   }
   private glide: { line: number; frac: number } | null = null;
 
+  /**
+   * Text an input method is composing (Japanese, or é typed with ⌥E). The browser shows it in
+   * the text while it is composed; at its end that is taken out again and the finished text goes
+   * through vim like typed keys, so u, . and macros have it.
+   */
+  private composition: { base: Text; changes: ChangeSet | null } | null = null;
+
+  private endComposition(c: NonNullable<SourceEditor["composition"]>, text: string) {
+    if (this.composition !== c) return;
+    this.composition = null;
+    if (c.changes) {
+      this.applying = true;
+      this.view.dispatch({ changes: c.changes.invert(c.base) });
+      this.applying = false;
+    }
+    this.typeText(text);
+    this.render();
+  }
+
+  /** Text that came without key presses: an input method's, the emoji picker's, dictation's. */
+  private typeText(text: string) {
+    const v = this.vim;
+    // as a command the keys mean nothing, unless vim waits for a character (f, r)
+    if (v.mode !== "insert" && v.mode !== "replace" && !v.cmdline && !v.showcmd) return;
+    for (const c of text) v.handleKey(c === "\n" ? "<CR>" : c);
+  }
+
+  /** The browser never edits the text itself, but for showing what is being composed. */
+  private onInput(e: InputEvent): boolean {
+    if (this.composition) return false;
+    e.preventDefault();
+    if (e.inputType === "insertText" && e.data) this.typeText(e.data);
+    return true;
+  }
+
   private onKey(e: KeyboardEvent): boolean {
-    if (e.isComposing) return false;
+    // 229: the input method took the key (WebKit says so before the composition starts and after it ends)
+    if (this.composition || e.isComposing || e.keyCode === 229) return false;
     if (e.metaKey && !/^(Arrow|Backspace$|Delete$)/.test(e.key)) return false; // app shortcuts
     const k = keyFromEvent(e);
     if (!k) return false;
@@ -577,6 +622,7 @@ export class SourceEditor implements VimHost {
   private lastHead = -1;
   private lastDocLen = -1;
   render(scroll: "nearest" | "center" | "none" = "nearest") {
+    if (this.composition) return; // drawing would end it; its end draws
     const v = this.vim;
     const head = this.toOffset(v.cursor);
     this.applying = true;
@@ -601,6 +647,7 @@ export class SourceEditor implements VimHost {
   }
 
   decorate() {
+    if (this.composition) return;
     const v = this.vim;
     const d = this.view.state.doc;
     const ranges: { from: number; to: number; deco: Decoration }[] = [];

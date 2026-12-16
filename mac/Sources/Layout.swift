@@ -66,7 +66,24 @@ struct Layout: Decodable {
         var efforts: [String]
     }
 
+    /// A command as the palette lists it.
+    struct PaletteItem: Decodable, Equatable {
+        var id: String
+        var label: String
+        var short: String
+        var group: String
+        var ex: [String]
+        var args: String?
+        var keys: [String]
+    }
+    struct Sidebar: Decodable {
+        var tabs: [BarItem]
+        var filesFooter: [BarItem]
+    }
+
     var commands: [String: Command]
+    var palette: [PaletteItem]
+    var sidebar: Sidebar
     var tooltips: [String: String]
     var menus: [Menu]
     var toolbar: [BarItem]
@@ -77,10 +94,7 @@ struct Layout: Decodable {
     static let shared: Layout = {
         guard let url = Bundle.main.url(forResource: "layout", withExtension: "json") else { fatalError("layout.json is missing from the app") }
         do {
-            var layout = try JSONDecoder().decode(Layout.self, from: Data(contentsOf: url))
-            // a ␣ key for something this app does not have yet would only say so
-            layout.leader.keys.removeAll { !DocumentWindow.commands.contains($0.id) }
-            return layout
+            return try JSONDecoder().decode(Layout.self, from: Data(contentsOf: url))
         } catch { fatalError("layout.json: \(error)") }
     }()
 }

@@ -3,9 +3,12 @@
 // ipcRenderer. Swift answers with JSON text, and its errors reject the promise. The other way,
 // Swift calls texdojo._emit(channel, payload).
 
-import type { SourceSelection } from "../renderer/pdf.js";
+import type { BoardView, SnippetAction, SourceSelection } from "../renderer/pdf.js";
+import type { Thread } from "../renderer/comments.js";
 import type { Diagnostic } from "../renderer/log.js";
-import type { Bridge } from "../shared/types.js";
+import type { OutlineEntry } from "../renderer/outline.js";
+import type { LiveFigure } from "../renderer/snippets.js";
+import type { Bridge, SnippetBuild, SnippetInfo } from "../shared/types.js";
 import type { VimEngine } from "../vim/engine.js";
 import type { Registers } from "./registers.js";
 
@@ -13,13 +16,30 @@ import type { Registers } from "./registers.js";
  * The bridge methods the native app answers so far. mac/Sources/Bridge.swift has the same list
  * (test/native-bridge.test.ts holds them together).
  */
-export const NATIVE_METHODS = ["connection", "listDocuments", "open", "pull", "save"] as const;
+export const NATIVE_METHODS = ["connection", "listDocuments", "open", "pull", "save", "boards", "newBoard", "deleteBoard", "promote", "unwrap", "appendToDocument", "exportSnippet"] as const;
 export type NativeBridge = Pick<Bridge, (typeof NATIVE_METHODS)[number]>;
 
 /** What native sends the page. */
 export interface NativeEvents {
-  /** A command id from commands.ts, from a menu, the toolbar or a tab. */
-  command: { id: string; args?: string };
+  /**
+   * A command id from commands.ts, from a menu, the toolbar, the palette or a tab. `pdfPage` is
+   * the page in view when the PDF has the keys: snippet commands then work on that page's snippet.
+   */
+  command: { id: string; args?: string; bang?: boolean; pdfPage?: number };
+  prefs: PagePrefs;
+  /** Save what is unsaved now, if autosave is on: the keys or the window went elsewhere. */
+  flush: null;
+  /** What the build in the PDF pane made of each snippet, or null for any other PDF. */
+  snippets: { build: SnippetBuild | null };
+  /** A button over a board page or on its bar. */
+  "snippet-action": { action: SnippetAction; snippet: SnippetInfo | null; arg?: string };
+  /** Opens vim's command line with text in it; `replace` takes the place of what is typed there. */
+  ex: { text: string; replace?: boolean };
+  comment: CommentAction;
+  /** Whether the comments pane is open: commented lines get a tint then. */
+  "comments-shown": { on: boolean };
+  /** Adds a specimen to the class's list in texdojo.toml. */
+  "add-specimen": { name: string; have: string[] };
   /** Open this document in the window. */
   "open-document": { id: string };
   /** Show this file of the open document. */
@@ -43,11 +63,34 @@ export interface NativeEvents {
   registers: { registers: Registers };
 }
 
+/** The settings the editor page follows. */
+export interface PagePrefs {
+  vimrc: string;
+  labelKeys: string;
+  displayJk: boolean;
+  autosave: boolean;
+}
+
+/** Where a comment goes: 1-based lines, both included, and what they say. */
+export interface CommentAnchor {
+  file: string;
+  from: number;
+  to: number;
+  quote: string;
+}
+
+/** What was done in the native comments pane. */
+export type CommentAction =
+  | { action: "add"; at: CommentAnchor; text: string }
+  | { action: "reply"; id: string; text: string }
+  | { action: "resolve" | "reopen" | "delete" | "show"; id: string };
+
 /** What native sends the chat box (chat-entry.ts). */
 export interface ChatEvents {
   focus: null;
   clipboard: { text: string };
   registers: { registers: Registers };
+  prefs: PagePrefs;
   /** Sends what is in the box (the Send button). */
   submit: null;
   "normal-mode": null;
@@ -80,7 +123,18 @@ export interface ChatState {
 /** What native sends the PDF page (pdf-entry.ts). */
 export interface PdfEvents {
   /** Show the build at texdojo://app/<base>/: pdf, synctex, sources and snippets. */
-  "show-build": { base: string; synctex: boolean; snippets: boolean; main: string };
+  "show-build": {
+    base: string;
+    synctex: boolean;
+    snippets: boolean;
+    /** The file its snippets are in. */
+    main: string;
+    /** Set for a snippet board's build. */
+    board?: BoardView;
+    /** "doc", a board or a figure: each view keeps its own reading position. */
+    view: string;
+  };
+  "show-page": { page: number };
   clear: null;
   /** The source file on screen, which scroll latching follows. */
   "latch-file": { path: string | null };
@@ -112,7 +166,8 @@ export type PdfMessage =
   | { type: "latch-scroll"; file: string; line: number }
   | { type: "menu"; text: string }
   /** Ask Claude About This: the selection quoted, with its place in the source. */
-  | { type: "ask"; text: string };
+  | { type: "ask"; text: string }
+  | { type: "snippet-action"; action: SnippetAction; snippet: SnippetInfo | null; arg?: string };
 
 export interface PdfState {
   page: number;
@@ -141,11 +196,32 @@ export type PageMessage =
   | { type: "problems"; problems: Diagnostic[] }
   | { type: "registers"; registers: Registers }
   /** A prompt the page wrote for Claude (:Resolve), sent as it is. */
-  | { type: "prompt"; text: string };
+  | { type: "prompt"; text: string }
+  /** A save made this commit. */
+  | { type: "saved"; commit: string }
+  | { type: "outline"; entries: OutlineEntry[]; binary: string[] }
+  | { type: "comments"; threads: Thread[]; active: string | null }
+  /** ␣m with no text: the native pane writes the comment. */
+  | { type: "compose"; at: CommentAnchor }
+  /** The snippet board on screen, or null in any other file. */
+  | { type: "board"; board: BoardView | null }
+  /** Edit in place began on a figure (null: it ended). */
+  | { type: "live"; live: LiveFigure | null }
+  | { type: "show-page"; page: number }
+  /** Puts this page of the PDF on the clipboard as an image. */
+  | { type: "copy-page"; page: number };
+
+/** vim's : line with what can follow, which the native palette shows. */
+export interface ExLine {
+  text: string;
+  items: { text: string; detail: string; recent: boolean }[];
+  /** The completion Tab has reached, or -1. */
+  selected: number;
+}
 
 /** Everything the native tab bar, status bar and title show. */
 export interface PageState {
-  doc: { id: string; slug: string; title: string; main: string } | null;
+  doc: { id: string; slug: string; title: string; main: string; kind: string } | null;
   commit: string;
   tabs: { path: string; dirty: boolean }[];
   current: string | null;
@@ -156,12 +232,15 @@ export interface PageState {
   col: number;
   showcmd: string;
   cmdline: string;
+  ex: ExLine | null;
   /** What was typed after a pending ␣ ("" right after it), or null: the native overlay shows it. */
   leader: string | null;
   visual: boolean;
   /** The lines selected in visual mode, which the next message to Claude takes along. */
   selection: { file: string; from: number; to: number } | null;
   saving: boolean;
+  /** Why edits are still here, when that is news: no autosave, a failed save, conflict markers. */
+  unsaved: string;
 }
 
 /** A vim mode as the status line names it. */

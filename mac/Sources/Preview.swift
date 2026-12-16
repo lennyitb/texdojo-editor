@@ -7,8 +7,24 @@ import UniformTypeIdentifiers
 
 enum BuildState: Equatable { case none, running, ok, failed }
 enum PreviewTab: String, CaseIterable, Identifiable {
-    case pdf = "PDF", problems = "Problems", log = "Log"
+    /// `figure` while one is edited in place, `specimen` in a class.
+    case pdf = "PDF", figure = "Figure", specimen = "Specimen", problems = "Problems", log = "Log", history = "History"
     var id: Self { self }
+    /// It shows in the PDF page, not in a native list.
+    var isPages: Bool { [.pdf, .figure, .specimen].contains(self) }
+}
+
+/// What the PDF page can show for a document. Each keeps its own reading position there.
+enum PageView: Hashable {
+    case doc, board(String), figure(String), specimen(String, variant: String)
+    var key: String {
+        switch self {
+        case .doc: "doc"
+        case .board(let name): "board:\(name)"
+        case .figure(let board): "figure:\(board)"
+        case .specimen(let name, let variant): "specimen:\(name):\(variant)"
+        }
+    }
 }
 
 /// What Claude does with this document's builds, for the line over the preview.
@@ -38,22 +54,34 @@ struct ShownVersion: Equatable {
     private var doc: PageState.Doc?
     private var feed: Task<Void, Never>?
     private var refreshing: Task<Void, Never>?
-    private var shown: BuildOutputs?
-    private var shownEvent: [String: Any]?
+    /// What was fetched for each view, the event that shows it, and its files.
+    private var shown: [PageView: (outputs: BuildOutputs, event: [String: Any], files: [String: Data])] = [:]
+    /// The view the page has, or waits for.
+    private var onPage = PageView.doc
+    /// The board on screen in the editor, as the page described it.
+    private var board: (name: String, view: [String: Any])?
+    private var live: LiveFigure?
+    private var triedBoard: String?
+    private var liveBuilding = false, liveAgain = false
     private var builds = 0
     private var buildAgain = false
     /// A failed build opened Problems, so the next good one goes back to the pages.
     private var openedProblems = false
     private var claudePage: (page: Int, label: String)?
-    /// Files on offer to the page: the document's build, and the version shown instead.
-    private var buildFiles: [String: Data] = [:]
+    /// The version shown instead of the document's build.
     private var versionFiles: [String: Data] = [:]
     private var versionEvent: [String: Any]?
     private var activityEnds: Task<Void, Never>?
+    /// The class workshop, for a document that is one.
+    let workshop: Workshop
     /// The title of the chat a build came from.
     var chatTitle: (String?) -> String? = { _ in nil }
 
-    init(model: WindowModel) { self.model = model }
+    init(model: WindowModel) {
+        self.model = model
+        workshop = Workshop(model: model)
+        workshop.show = { [weak self] in self?.viewChanged(again: $0) }
+    }
 
     private func say(_ text: String, error: Bool = false) {
         model.message = text
@@ -66,11 +94,10 @@ struct ShownVersion: Equatable {
         guard next?.id != doc?.id else { return doc = next }
         feed?.cancel()
         doc = next
-        shown = nil
-        shownEvent = nil
+        (shown, onPage, board, live) = ([:], .doc, nil, nil)
         claudePage = nil
-        buildAgain = false
-        (buildFiles, versionFiles, versionEvent) = ([:], [:], nil)
+        (buildAgain, liveAgain) = (false, false)
+        (versionFiles, versionEvent) = ([:], nil)
         pane.files.build = [:]
         pane.send("clear")
         model.version = nil
@@ -81,6 +108,9 @@ struct ShownVersion: Equatable {
         model.build = .none
         model.tab = .pdf
         model.hasPDF = false
+        model.live = nil
+        model.board = nil
+        workshop.open(next)
         guard let next else { return }
         refresh()
         let heard: @Sendable (DocEvent) async -> Void = { [weak self] in await self?.changed($0, in: next.id) }
@@ -96,14 +126,60 @@ struct ShownVersion: Equatable {
     func pageReady() {
         pane.send("latch", ["on": model.latch])
         pane.send("latch-file", ["path": model.page.current as Any? ?? NSNull()])
-        if let event = versionEvent ?? shownEvent { pane.send("show-build", event) }
+        if let event = versionEvent ?? shown[onPage]?.event { pane.send("show-build", event) }
+    }
+
+    // ------------------------------------------------------------------ views
+
+    private var view: PageView {
+        if model.tab == .figure, let live { return .figure(live.board) }
+        if model.tab == .specimen, doc?.kind == "class", !workshop.specimen.isEmpty { return .specimen(workshop.specimen, variant: workshop.variant) }
+        if model.tab.isPages { return board.map { .board($0.name) } ?? .doc }
+        return onPage // a list covers the page, which stays as it is
+    }
+
+    /// Another view may be due: shows what is here of it at once, and fetches the newest.
+    func viewChanged(again: Bool = false) {
+        let next = view
+        guard doc != nil, next != onPage || again else { return }
+        onPage = next
+        if model.version?.isDraft == true || next != .doc { closeVersion() }
+        if versionEvent == nil {
+            if let s = shown[next] { offer(s.event, s.files) } else { model.hasPDF = false }
+            tellSnippets()
+        }
+        refresh()
+    }
+
+    /// The editor opened, changed or left a snippet board.
+    func show(board name: String?, _ view: [String: Any]) {
+        let was = board
+        board = name.map { ($0, view) }
+        model.board = name
+        if was?.name != name {
+            triedBoard = nil
+            return viewChanged()
+        }
+        guard let name, let s = shown[.board(name)], !NSDictionary(dictionary: was?.view ?? [:]).isEqual(to: view) else { return }
+        var event = s.event
+        event["board"] = view
+        shown[.board(name)]?.event = event
+        if onPage == .board(name) { offer(event, s.files) }
+    }
+
+    /// Snippet commands in the editor need to know what the PDF's pages are.
+    private func tellSnippets() {
+        let data = versionEvent == nil ? shown[onPage]?.outputs.snippets : nil
+        toEditor("snippets", ["build": data.flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? NSNull()])
     }
 
     // ------------------------------------------------------------------ builds
 
+    /// Builds what the editor has open: the snippet board, or the document.
     func build() {
         guard let doc else { return }
         if model.build == .running { return buildAgain = true }
+        let board = board?.name
         model.build = .running
         model.log = ""
         Task {
@@ -111,7 +187,7 @@ struct ShownVersion: Equatable {
             let sources = await Server.shared.sources(doc.id)
             var exit: Int?, problem: String?
             do {
-                for try await event in Self.events(doc.id) {
+                for try await event in Self.events(doc.id, board: board) {
                     switch event {
                     case .log(let text): if self.doc?.id == doc.id { model.log += text }
                     case .done(let code): exit = code
@@ -121,18 +197,24 @@ struct ShownVersion: Equatable {
                 }
             } catch { problem = error.localizedDescription }
             guard self.doc?.id == doc.id else { return }
-            let seconds = (ContinuousClock.now - began).formatted(.units(allowed: [.seconds], width: .narrow, fractionalPart: .show(length: 1)))
+            let what = board.map { "Built board \($0)" } ?? "Built"
+            let done = "\(what) in \(seconds(since: began))"
             if exit == 0, problem == nil {
                 model.build = .ok
-                say("Built in \(seconds)")
+                say(done)
                 if openedProblems, model.tab == .problems { model.tab = .pdf }
                 openedProblems = false
             } else {
                 model.build = .failed
-                say(problem.map { "Build error: \($0)" } ?? exit.map { "Build failed (exit \($0))" } ?? "Build stopped at the time limit", error: true)
-                if model.tab == .pdf { openedProblems = true; model.tab = .problems }
+                let name = board == nil ? "Build" : "Board build"
+                say(problem.map { "\(name) error: \($0)" } ?? exit.map { "\(name) failed (exit \($0))" } ?? "\(name) stopped at the time limit", error: true)
+                // a board's problems show on its own pages
+                if board == nil, model.tab == .pdf { openedProblems = true; model.tab = .problems }
             }
-            refresh(sources)
+            let view: PageView = board.map { .board($0) } ?? .doc
+            await refresh(sources).value
+            if model.build == .ok, onPage == view, let trouble = SnippetReport(shown[view]?.outputs.snippets)?.trouble(board == nil ? "snippet" : "variant") { say("\(done); \(trouble)", error: true) }
+            if doc.kind == "class", board == nil { await workshop.documentBuilt() }
             if buildAgain {
                 buildAgain = false
                 build()
@@ -140,11 +222,15 @@ struct ShownVersion: Equatable {
         }
     }
 
-    private static func events(_ id: String) -> AsyncThrowingStream<BuildEvent, Error> {
+    private func seconds(since began: ContinuousClock.Instant) -> String {
+        (ContinuousClock.now - began).formatted(.units(allowed: [.seconds], width: .narrow, fractionalPart: .show(length: 1)))
+    }
+
+    private static func events(_ id: String, board: String?) -> AsyncThrowingStream<BuildEvent, Error> {
         AsyncThrowingStream { out in
             let task = Task {
                 do {
-                    try await Server.shared.build(id) { out.yield($0) }
+                    try await Server.shared.build(id, board: board) { out.yield($0) }
                     out.finish()
                 } catch { out.finish(throwing: error) }
             }
@@ -152,45 +238,129 @@ struct ShownVersion: Equatable {
         }
     }
 
-    /// Fetches the latest build, one fetch at a time, and shows it if it is not on screen yet.
-    func refresh(_ sources: Data? = nil) {
-        refreshing = Task { [before = refreshing] in
-            await before?.value
-            guard let doc else { return }
+    // Edit in place: the figure stays in the document, and a board with no variants builds just
+    // it, in about a second, on every save.
+
+    func show(live next: LiveFigure?) {
+        live = next
+        model.live = next.map { .init(what: $0.what) }
+        liveAgain = false
+        if next == nil { if model.tab == .figure { model.tab = .pdf } } else {
+            model.tab = .figure
+            buildLive()
+        }
+        viewChanged()
+    }
+
+    func saved() { if live != nil { buildLive() } }
+
+    private func buildLive() {
+        guard let doc, let live else { return }
+        if liveBuilding { return liveAgain = true }
+        liveBuilding = true
+        model.live?.state = "building…"
+        Task {
+            let began = ContinuousClock.now
+            var exit: Int?, problem: String?, log = ""
             do {
-                let text = if let sources { sources } else { await Server.shared.sources(doc.id) }
-                let o = try await Server.shared.outputs(doc.id, main: doc.main)
-                guard self.doc?.id == doc.id else { return }
-                if let log = o.log {
-                    if model.build != .running { model.log = log }
-                    toEditor("build-log", ["log": log])
+                for try await event in Self.events(doc.id, board: live.board) {
+                    switch event {
+                    case .log(let text): log += text
+                    case .done(let code): exit = code
+                    case .error(let text): problem = text
+                    case .other: break
+                    }
                 }
-                display(o, text, main: doc.main)
-            } catch { say("Could not fetch the build: \(error.localizedDescription)", error: true) }
+            } catch { problem = error.localizedDescription }
+            liveBuilding = false
+            guard self.doc?.id == doc.id, self.live == live else { return }
+            if exit == 0, problem == nil { model.live?.state = seconds(since: began) } else {
+                model.live?.state = "failed"
+                if problem == nil { model.log = log }
+                say(problem.map { "Figure build: \($0)" } ?? "The figure didn't build (\(exit.map { "exit \($0)" } ?? "time limit")): the Log has why", error: true)
+            }
+            if model.tab == .figure { refresh() }
+            if liveAgain {
+                liveAgain = false
+                buildLive()
+            }
         }
     }
 
-    private func display(_ o: BuildOutputs, _ sources: Data, main: String) {
-        guard let pdf = o.pdf else {
-            if model.build == .none { say("No build yet: ⌘S builds") }
+    // ------------------------------------------------------------------ fetching
+
+    /// Fetches the newest build of the view on the page, one fetch at a time, and shows it if
+    /// it is not there yet.
+    @discardableResult func refresh(_ sources: Data? = nil) -> Task<Void, Never> {
+        let task = Task { [before = refreshing] in
+            await before?.value
+            guard let doc else { return }
+            let view = onPage
+            do {
+                let text = if let sources { sources } else { await Server.shared.sources(doc.id) }
+                var o: BuildOutputs?
+                switch view {
+                case .doc: o = try await Server.shared.outputs(doc.id, main: doc.main)
+                case .board(let name): o = try await Server.shared.boardOutputs(doc.id, name)
+                case .figure(let name): o = try await Server.shared.boardOutputs(doc.id, name)
+                case .specimen(let name, let variant): o = try await Server.shared.specimenPDF(doc.slug, variant: variant, name).map { BuildOutputs(pdf: $0) }
+                }
+                guard self.doc?.id == doc.id else { return }
+                if view == .doc, let log = o?.log {
+                    if model.build != .running { model.log = log }
+                    toEditor("build-log", ["log": log])
+                }
+                if case .figure = view {
+                    if let first = SnippetReport(o?.snippets)?.snippets.flatMap(\.errors).first { say("The figure has errors: \(first.file):\(first.line): \(first.message)", error: true) }
+                    (o?.synctex, o?.snippets) = (nil, nil) // the pages are the figure, not the document
+                }
+                guard let o, let pdf = o.pdf else { return missing(view) }
+                display(o, pdf, text, view, main: doc.main)
+            } catch { say("Could not fetch the build: \(error.localizedDescription)", error: true) }
+        }
+        refreshing = task
+        return task
+    }
+
+    private func missing(_ view: PageView) {
+        guard view == onPage else { return }
+        switch view {
+        case .doc: if model.build == .none { say("No build yet: ⌘S builds") }
+        case .board(let name):
+            // once: a board that does not build would go round and round
+            guard model.build != .running, triedBoard != name else { return }
+            triedBoard = name
+            say("This board has no build yet: building it")
+            build()
+        case .figure: break
+        case .specimen: workshop.buildMissing()
+        }
+    }
+
+    private func display(_ o: BuildOutputs, _ pdf: Data, _ sources: Data, _ view: PageView, main: String) {
+        if model.build == .none { model.build = .ok }
+        if let was = shown[view]?.outputs, was.pdf == pdf, was.synctex == o.synctex, was.snippets == o.snippets {
+            if view == onPage, versionEvent == nil { model.hasPDF = true }
             return
         }
-        if model.build == .none { model.build = .ok }
-        if let shown, shown.pdf == pdf, shown.synctex == o.synctex, shown.snippets == o.snippets { return }
         builds += 1
         let base = "build/\(builds)"
         var files = ["\(base)/pdf": pdf, "\(base)/sources": sources]
         files["\(base)/synctex"] = o.synctex
         files["\(base)/snippets"] = o.snippets
-        buildFiles = files
-        shown = o
-        let event: [String: Any] = ["base": base, "synctex": o.synctex != nil, "snippets": o.snippets != nil, "main": main]
-        shownEvent = event
-        if versionEvent == nil { offer(event) }
+        var event: [String: Any] = ["base": base, "synctex": o.synctex != nil, "snippets": o.snippets != nil, "main": main, "view": view.key]
+        if case .board(let name) = view, let board, board.name == name {
+            event["main"] = ".snippets/\(name).tex"
+            event["board"] = board.view
+        }
+        shown[view] = (o, event, files)
+        guard view == onPage, versionEvent == nil else { return }
+        offer(event, files)
+        tellSnippets()
     }
 
-    private func offer(_ event: [String: Any]) {
-        pane.files.build = buildFiles.merging(versionFiles) { a, _ in a }
+    private func offer(_ event: [String: Any], _ files: [String: Data]) {
+        pane.files.build = files
         model.hasPDF = true
         pane.send("show-build", event)
     }
@@ -210,10 +380,11 @@ struct ShownVersion: Equatable {
             builds += 1
             let base = "build/\(builds)"
             versionFiles = ["\(base)/pdf": pdf, "\(base)/sources": sources]
-            versionEvent = ["base": base, "synctex": false, "snippets": false, "main": doc.main]
+            versionEvent = ["base": base, "synctex": false, "snippets": false, "main": doc.main, "view": "version"]
             model.version = ShownVersion(commit: commit, label: label, isDraft: isDraft)
             if !isDraft { model.tab = .pdf }
-            offer(versionEvent!)
+            offer(versionEvent!, versionFiles)
+            tellSnippets()
         } catch { say("Could not show that version: \(error.localizedDescription)", error: true) }
     }
 
@@ -221,18 +392,37 @@ struct ShownVersion: Equatable {
     func closeVersion() {
         guard model.version != nil else { return }
         (model.version, versionEvent, versionFiles) = (nil, nil, [:])
-        if let shownEvent { offer(shownEvent) } else {
+        tellSnippets()
+        if let s = shown[onPage] { offer(s.event, s.files) } else {
             pane.files.build = [:]
-            pane.send("clear")
             model.hasPDF = false
         }
     }
 
-    /// The PDF on screen, with the name a file of it gets.
-    private var onScreen: (pdf: Data, name: String)? {
+    /// The PDF on screen, with the file name it gets.
+    var onScreen: (pdf: Data, name: String)? {
         guard let doc else { return nil }
-        if let version = model.version { return versionFiles.first { $0.key.hasSuffix("/pdf") }.map { ($0.value, "\(doc.title) (\(version.label))") } }
-        return shown?.pdf.map { ($0, doc.title) }
+        func named(_ title: String) -> String { Names.pdf(title: title, slug: doc.slug) }
+        if let version = model.version { return versionFiles.first { $0.key.hasSuffix("/pdf") }.map { ($0.value, named("\(doc.title) (\(version.label))")) } }
+        guard let pdf = shown[onPage]?.outputs.pdf else { return nil }
+        switch onPage {
+        case .doc: return (pdf, named(doc.title))
+        case .board(let name), .figure(let name): return (pdf, named("\(doc.title) (\(name))"))
+        case .specimen(let name, let variant): return (pdf, named("\(doc.slug) \(name)" + (variant == "base" ? "" : " \(variant)")))
+        }
+    }
+
+    /// Puts a page on the clipboard as an image, three pixels to the point.
+    func copy(page: Int) {
+        guard let pdf = shown[onPage]?.outputs.pdf, let p = PDFDocument(data: pdf)?.page(at: page - 1) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([p.image(scale: 3)])
+    }
+
+    /// The document's own PDF as a file, for a drag out of the window.
+    var dragFile: URL? {
+        guard let doc, let (pdf, name) = onScreen else { return nil }
+        return LocalFiles.dragCopy(name, pdf, of: doc.id)
     }
 
     // ------------------------------------------------------------------ the change feed
@@ -254,6 +444,7 @@ struct ShownVersion: Equatable {
             claudePage = (page, label)
             show(ClaudeActivity(kind: .looking(page), who: name(of: by), session: by.session), for: 120)
             pane.send("claude-page", ["page": page, "label": label, "go": model.followClaude])
+        case .board(let name): if model.build != .running, onPage == .board(name) || onPage == .figure(name), !liveBuilding { refresh() }
         case .other: break
         }
     }
@@ -308,28 +499,33 @@ struct ShownVersion: Equatable {
         pane.send("latch", ["on": model.latch])
     }
 
-    func export(from window: NSWindow?) {
-        guard let (pdf, name) = onScreen, let window else { return }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = name + ".pdf"
-        Task {
-            guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return }
-            do {
-                try pdf.write(to: url)
-                say("Exported \(url.lastPathComponent)")
-            } catch { say("Could not export: \(error.localizedDescription)", error: true) }
-        }
-    }
-
     func print(from window: NSWindow?) {
         guard let (pdf, name) = onScreen, let window, let operation = PDFDocument(data: pdf)?.printOperation(for: .shared, scalingMode: .pageScaleDownToFit, autoRotate: true) else { return }
-        operation.jobTitle = name
+        operation.jobTitle = (name as NSString).deletingPathExtension
         operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
     }
 }
 
 // ------------------------------------------------------------------ views
+
+extension PDFPage {
+    /// The page as an image with this many pixels to the point, on white.
+    func image(scale: CGFloat) -> NSImage {
+        let box = bounds(for: .cropBox), turned = rotation % 180 != 0
+        let size = turned ? NSSize(width: box.height, height: box.width) : box.size
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: max(1, Int(size.width * scale)), pixelsHigh: max(1, Int(size.height * scale)), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        rep.size = size // before the context is made: it scales by it
+        if let context = NSGraphicsContext(bitmapImageRep: rep) {
+            context.cgContext.setFillColor(.white)
+            context.cgContext.fill(CGRect(origin: .zero, size: size))
+            draw(with: .cropBox, to: context.cgContext)
+            context.flushGraphics()
+        }
+        let image = NSImage(size: size)
+        image.addRepresentation(rep)
+        return image
+    }
+}
 
 /// Over the preview: which of its views shows, the page, and the pages' tools.
 struct PreviewBar: View {
@@ -340,12 +536,10 @@ struct PreviewBar: View {
         @Bindable var model = model
         HStack(spacing: 10) {
             Picker("Preview", selection: $model.tab) {
-                ForEach(PreviewTab.allCases) { tab in
-                    Text(tab == .problems && !model.problems.isEmpty ? "\(tab.rawValue) (\(model.problems.count))" : tab.rawValue).tag(tab)
-                }
+                ForEach(model.tabs) { Text(model.label(of: $0)).tag($0) }
             }
             .pickerStyle(.segmented).labelsHidden().fixedSize()
-            if model.tab == .pdf, model.pdf.pages > 0 {
+            if model.tab.isPages, model.hasPDF, model.pdf.pages > 0 {
                 Text("\(model.pdf.page) / \(model.pdf.pages)").monospacedDigit().accessibilityLabel("Page \(model.pdf.page) of \(model.pdf.pages)").fixedSize()
                 Text(model.pdf.fit ? "Fit" : "\(Int((model.pdf.scale * 75).rounded()))%").foregroundStyle(.secondary).monospacedDigit().fixedSize()
             }
@@ -379,7 +573,7 @@ struct PreviewPills: View {
     var body: some View {
         GlassEffectContainer {
             HStack(spacing: 8) {
-                if let version = model.version, model.tab == .pdf {
+                if let version = model.version, model.tab.isPages {
                     Button(action: closeVersion) { Label(version.label, systemImage: "xmark").fontWeight(.medium) }
                         .help("Back to the document's PDF").accessibilityLabel("\(version.label): back to the document's PDF")
                         .padding(.horizontal, 12).padding(.vertical, 6).glassEffect(.regular.tint(.accentColor.opacity(0.2)).interactive())
@@ -434,6 +628,7 @@ private struct ClaudeLine: View {
 /// Over the PDF pages: the log or its problems, or what to do while there is no PDF.
 struct PreviewCover: View {
     let model: WindowModel
+    let history: History
     let open: (Problem, _ focus: Bool) -> Void
     @State private var selection: Int?
 
@@ -456,9 +651,10 @@ struct PreviewCover: View {
                 .onChange(of: selection) { _, i in if let i, model.problems.indices.contains(i) { open(model.problems[i], false) } }
                 .onChange(of: model.problems) { selection = nil }
                 .overlay { if model.problems.isEmpty { ContentUnavailableView("No problems", systemImage: "checkmark.circle", description: Text(model.build == .failed ? "The build failed, but its log names no problem. See Log." : "")) } }
-            case .pdf:
+            case .history: HistoryList(history: history)
+            case .pdf, .figure, .specimen:
                 if !model.hasPDF {
-                    ContentUnavailableView(model.build == .running ? "Building…" : "No PDF yet", systemImage: "doc.richtext", description: Text(model.build == .running ? "" : "⌘S saves and builds"))
+                    ContentUnavailableView(model.build == .running || model.tab != .pdf ? "Building…" : "No PDF yet", systemImage: "doc.richtext", description: Text(model.build == .running || model.tab != .pdf ? "" : "⌘S saves and builds"))
                 }
             }
         }

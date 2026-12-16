@@ -3,6 +3,7 @@
 
 import { ChatBox } from "../renderer/chatbox.js";
 import { byEx, COMMANDS } from "../shared/commands.js";
+import { completeEx } from "../shared/excomplete.js";
 import { followSystemTheme, installChatBridge, modeName, onChat } from "./bridge.js";
 import { SharedRegisters } from "./registers.js";
 
@@ -35,7 +36,11 @@ const box = new ChatBox(host, {
 });
 const registers = new SharedRegisters((r) => tell({ type: "registers", registers: r }));
 box.vim.registers = registers;
-box.vim.completer = (text) => COMMANDS.flatMap((c) => c.ex ?? []).filter((n) => n.startsWith(text)).sort();
+box.vim.completer = (text) => completeEx(text, []);
+onChat("prefs", (p) => {
+  box.vim.displayJk = p.displayJk;
+  if (p.labelKeys) box.vim.labelKeys = p.labelKeys;
+});
 for (const c of COMMANDS)
   if (c.leader && (!c.panes || c.panes.includes("agent")))
     box.vim.defineAction(`<leader>${c.leader}`, (eng) => {

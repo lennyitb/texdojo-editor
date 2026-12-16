@@ -6,7 +6,7 @@ import WebKit
 
 /// The methods the page may call: NATIVE_METHODS in src/web/bridge.ts, in the same order.
 enum BridgeMethod: String, CaseIterable {
-    case connection, listDocuments, open, pull, save
+    case connection, listDocuments, open, pull, save, boards, newBoard, deleteBoard, promote, unwrap, appendToDocument, exportSnippet
 }
 
 /// What the native chrome shows: PageState in src/web/bridge.ts.
@@ -16,6 +16,8 @@ struct PageState: Decodable, Equatable {
         var slug: String
         var title: String
         var main: String
+        /// "document", "snippets" or "class".
+        var kind = "document"
     }
     struct Tab: Decodable, Equatable, Identifiable {
         var path: String
@@ -37,10 +39,67 @@ struct PageState: Decodable, Equatable {
     var col = 0
     var showcmd = ""
     var cmdline = ""
+    var ex: ExLine?
     var leader: String?
     var visual = false
     var selection: Selection?
     var saving = false
+    /// Why edits are still here, when that is news.
+    var unsaved = ""
+}
+
+/// vim's : line and what can follow it.
+struct ExLine: Decodable, Equatable {
+    struct Item: Decodable, Equatable {
+        var text: String
+        var detail: String
+        var recent: Bool
+    }
+    var text: String
+    var items: [Item]
+    var selected: Int
+}
+
+/// OutlineEntry in src/renderer/outline.ts; `line` counts from 0.
+struct OutlineEntry: Decodable, Equatable, Hashable {
+    var kind: String
+    var num: String
+    var label: String
+    var depth: Int
+    var file: String
+    var line: Int
+}
+
+/// Thread in src/renderer/comments.ts; lines count from 1.
+struct CommentThread: Decodable, Equatable, Identifiable {
+    struct Message: Decodable, Equatable {
+        var who: String
+        var when: String
+        var text: String
+    }
+    var id: String
+    var file: String
+    var from: Int
+    var to: Int
+    var quote: String
+    var status: String
+    var messages: [Message]
+    var place: String { to > from ? "\(file):\(from)–\(to)" : "\(file):\(from)" }
+}
+
+struct CommentAnchor: Decodable, Equatable {
+    var file: String
+    var from: Int
+    var to: Int
+    var quote: String
+    var json: [String: Any] { ["file": file, "from": from, "to": to, "quote": quote] }
+}
+
+/// The figure that is edited in place, and the board that builds just it.
+struct LiveFigure: Decodable, Equatable {
+    var file: String
+    var board: String
+    var what: String
 }
 
 /// ChatState in src/web/bridge.ts.
@@ -94,8 +153,20 @@ enum PageMessage: Decodable {
     case chatState(ChatBoxState)
     case send(String)
     case interrupt
+    /// A save made this commit.
+    case saved(String)
+    case outline([OutlineEntry], binary: [String])
+    case comments([CommentThread], active: String?)
+    case compose(CommentAnchor)
+    /// The snippet board on screen: its name. The body has the rest, for the PDF page.
+    case board(String?)
+    case live(LiveFigure?)
+    case showPage(Int), copyPage(Int)
+    /// A button over a board's page, passed on as it came.
+    case snippetAction
 
-    private enum Keys: CodingKey { case type, state, text, kind, id, args, path, file, line, col, approximate, problems }
+    private enum Keys: CodingKey { case type, state, text, kind, id, args, path, file, line, col, approximate, problems, commit, entries, binary, threads, active, at, board, live, page }
+    private struct Board: Decodable { var name: String }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -122,6 +193,15 @@ enum PageMessage: Decodable {
         case "chat-state": self = .chatState(try c.decode(ChatBoxState.self, forKey: .state))
         case "send": self = .send(try string(.text))
         case "interrupt": self = .interrupt
+        case "saved": self = .saved(try string(.commit))
+        case "outline": self = .outline(try c.decode([OutlineEntry].self, forKey: .entries), binary: try c.decode([String].self, forKey: .binary))
+        case "comments": self = .comments(try c.decode([CommentThread].self, forKey: .threads), active: try c.decodeIfPresent(String.self, forKey: .active))
+        case "compose": self = .compose(try c.decode(CommentAnchor.self, forKey: .at))
+        case "board": self = .board(try c.decodeIfPresent(Board.self, forKey: .board)?.name)
+        case "live": self = .live(try c.decodeIfPresent(LiveFigure.self, forKey: .live))
+        case "show-page": self = .showPage(try c.decode(Int.self, forKey: .page))
+        case "copy-page": self = .copyPage(try c.decode(Int.self, forKey: .page))
+        case "snippet-action": self = .snippetAction
         case let other: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "Unknown message \(other)")
         }
     }
@@ -211,6 +291,8 @@ enum PageMessage: Decodable {
 @MainActor protocol EditorBridgeDelegate: AnyObject {
     /// The page asked to open a document. False when another window has it (that one comes forward).
     func mayOpen(_ id: String) -> Bool
+    /// Asks where to save a file; nil when that was cancelled.
+    func save(_ data: Data, as name: String) async throws -> URL?
 }
 
 /// The editor page, which also makes calls that Swift answers.
@@ -231,8 +313,39 @@ final class EditorBridge: WebPane, WKScriptMessageHandlerWithReply {
     }
 
     /// Saves everything in the page; the paths still unsaved, or an error when it does not answer.
-    func saveAll() async throws -> [String] {
-        try await webView.callAsyncJavaScript("return await texdojo._saveAll()", arguments: [:], in: nil, contentWorld: .page) as? [String] ?? []
+    /// `auto` is a save nobody asked for: quiet, and only while autosave is on.
+    func saveAll(auto: Bool = false) async throws -> [String] {
+        try await webView.callAsyncJavaScript("return await texdojo._saveAll(auto)", arguments: ["auto": auto], in: nil, contentWorld: .page) as? [String] ?? []
+    }
+
+    /// Brings the server's head into the page, merged with what is unsaved.
+    func pull() async { _ = try? await webView.callAsyncJavaScript("await texdojo._pull()", arguments: [:], in: nil, contentWorld: .page) }
+
+    func unsavedTexts() async -> [String: String] {
+        await value("return texdojo._unsavedTexts()", [:]) ?? [:]
+    }
+
+    struct Hit: Decodable, Equatable {
+        var file: String
+        var line: Int
+        var text: String
+    }
+    /// Lines with this text in any of the document's files.
+    func search(_ query: String, limit: Int) async -> [Hit] {
+        await value("return texdojo._search(query, limit)", ["query": query, "limit": limit]) ?? []
+    }
+
+    struct Excerpt: Decodable, Equatable {
+        var from: Int
+        var text: String
+        var lines: Int
+    }
+    func excerpt(_ path: String, line: Int) async -> Excerpt? { await value("return texdojo._excerpt(path, line)", ["path": path, "line": line]) }
+
+    private func value<T: Decodable>(_ js: String, _ arguments: [String: Any]) async -> T? {
+        guard let found = try? await webView.callAsyncJavaScript(js, arguments: arguments, in: nil, contentWorld: .page), JSONSerialization.isValidJSONObject(found),
+              let data = try? JSONSerialization.data(withJSONObject: found) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
     }
 
     // Calls with an answer.
@@ -241,13 +354,15 @@ final class EditorBridge: WebPane, WKScriptMessageHandlerWithReply {
               let method = (body["method"] as? String).flatMap(BridgeMethod.init) else { return (nil, "Not a TeX dojo call") }
         let args = body["args"] as? [Any] ?? []
         func string(_ i: Int) -> String? { args.indices.contains(i) ? args[i] as? String : nil }
+        func int(_ i: Int) -> Int? { args.indices.contains(i) ? args[i] as? Int : nil }
+        func flag(_ i: Int) -> Bool { args.indices.contains(i) && args[i] as? Bool == true }
         do {
             let json: Data
             switch method {
             case .connection:
                 json = try await Server.shared.connectionJSON()
             case .listDocuments:
-                json = try await Server.shared.listDocuments(query: string(0), archived: args.indices.contains(1) && args[1] as? Bool == true)
+                json = try await Server.shared.listDocuments(query: string(0), archived: flag(1))
             case .open, .pull:
                 guard let id = string(0) else { return (nil, "No document named") }
                 if method == .open, delegate?.mayOpen(id) == false { return (nil, "It is open in another window") }
@@ -257,6 +372,31 @@ final class EditorBridge: WebPane, WKScriptMessageHandlerWithReply {
                 let deleted = args.indices.contains(2) ? args[2] as? [String] ?? [] : []
                 let options = args.indices.contains(4) ? args[4] as? [String: Any] : nil
                 json = try await Server.shared.save(id, files: files, deleted: deleted, message: string(3), autosave: options?["autosave"] as? Bool ?? false)
+            case .boards, .newBoard, .deleteBoard, .promote, .unwrap, .appendToDocument, .exportSnippet:
+                guard let id = string(0) else { return (nil, "No document named") }
+                let doc = "/documents/\(API.escape(id))", board = string(1).map { "\(doc)/boards/\(API.escape($0))" }
+                func post(_ path: String, _ body: [String: Any]) async throws -> Data { try await Server.shared.send(path, json: JSONSerialization.data(withJSONObject: body)) }
+                switch method {
+                case .newBoard:
+                    json = try await post("\(doc)/boards\(flag(2) ? "?dry_run=true" : "")", args.indices.contains(1) ? args[1] as? [String: Any] ?? [:] : [:])
+                case .deleteBoard:
+                    guard let board else { return (nil, "No board named") }
+                    json = try await Server.shared.send(board, method: "DELETE")
+                case .promote:
+                    guard let board, let snippet = string(2) else { return (nil, "No variant named") }
+                    json = try await post("\(board)/promote", ["snippet": snippet, "force": flag(3)])
+                case .unwrap:
+                    var body: [String: Any] = ["path": string(1) ?? "", "text": string(2) ?? ""]
+                    if let from = int(3) { body["from"] = from }
+                    if let to = int(4) { body["to"] = to }
+                    json = try await post("\(doc)/unwrap", body)
+                case .appendToDocument:
+                    json = try await Server.shared.append(id, path: string(1) ?? "", text: string(2) ?? "")
+                case .exportSnippet:
+                    let pdf = try await Server.shared.snippetPDF(id, page: int(1) ?? 1, board: string(3))
+                    json = try JSONEncoder().encode(await delegate?.save(pdf, as: string(2) ?? "snippet.pdf")?.path)
+                default: json = try await Server.shared.raw("\(doc)/boards")
+                }
             }
             return (String(decoding: json, as: UTF8.self), nil)
         } catch {
