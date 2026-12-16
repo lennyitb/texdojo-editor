@@ -341,7 +341,7 @@ private struct TurnBox: View {
             if showsButtons { buttons }
         }
         .task { await chats.loadDiff(turn) }
-        .task(id: [isOnScreen ? 1 : 0, model.pdf.pages, diff?.added ?? -1]) {
+        .task(id: [isOnScreen ? 1 : 0, model.pdfPages, diff?.added ?? -1]) {
             page = if isOnScreen, let place { await actions.pageOf(place.file, place.line) } else { nil }
         }
     }
@@ -365,7 +365,7 @@ private struct TurnBox: View {
     }
 
     private var onScreenNumbers: String {
-        let pages = model.pdf.pages, warnings = model.problems.count
+        let pages = model.pdfPages, warnings = model.problems.count
         guard pages > 0 else { return "" }
         return " · \(pages) page\(pages == 1 ? "" : "s") · \(warnings == 0 ? "no" : "\(warnings)") warning\(warnings == 1 ? "" : "s")"
     }

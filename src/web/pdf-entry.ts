@@ -30,8 +30,30 @@ const pdf = new PdfPane(document.getElementById("pdf-host")!, {
 });
 pdf.onTab = () => tell({ type: "command", id: "preview-tab", args: "" });
 
+let sent = "";
+let sentAt = 0;
+let sentLeader = false;
+let stateTimer: ReturnType<typeof setTimeout> | undefined;
+/**
+ * The bar over the pages shows this, so a pinch or a scroll must not send it on every step:
+ * each one redraws native views. A change goes at once, then at most every 50 ms.
+ */
+function sendState() {
+  clearTimeout(stateTimer);
+  stateTimer = undefined;
+  const state = JSON.stringify({ page: pdf.currentPage, pages: pdf.pageCount, scale: pdf.scale, fit: pdf.fitWidth, leader });
+  if (state === sent) return;
+  const wait = sentAt + 50 - performance.now();
+  // ␣ shows the overlay: that never waits
+  if (wait > 0 && sentLeader === leader) return void (stateTimer = setTimeout(sendState, wait));
+  sent = state;
+  sentLeader = leader;
+  sentAt = performance.now();
+  tell({ type: "pdf-state", state: JSON.parse(state) });
+}
+
 function report() {
-  tell({ type: "pdf-state", state: { page: pdf.currentPage, pages: pdf.pageCount, scale: pdf.scale, fit: pdf.fitWidth, leader } });
+  sendState();
   if (pdf.message !== said) {
     said = pdf.message;
     if (said) tell({ type: "message", text: said, kind: "info" });
@@ -89,7 +111,7 @@ onPdf("clear", () => {
 onPdf("source", ({ path, text }) => void live.set(path, text));
 onPdf("latch-file", ({ path }) => (pdf.latchFile = path));
 onPdf("latch", ({ on }) => (pdf.latched = on));
-onPdf("follow", ({ file, line }) => pdf.follow(file, line));
+onPdf("follow", ({ file, line }) => pdf.glideFollow(file, line));
 onPdf("forward-sync", ({ file, line, col }) => void pdf.forwardSync(file, line, col));
 let followFrom = 0;
 onPdf("claude-build", () => {

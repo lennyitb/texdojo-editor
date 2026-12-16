@@ -171,7 +171,7 @@ export class PdfPane {
         e.preventDefault();
         const g = e as MouseEvent & { scale: number };
         if (e.type === "gesturestart") last = 1;
-        if (this.doc && g.scale > 0) this.zoomAt(g.scale / last, g.clientX, g.clientY);
+        if (this.doc && g.scale > 0) this.pinchBy(g.scale / last, g.clientX, g.clientY);
         last = g.scale || last;
       };
       for (const t of ["gesturestart", "gesturechange", "gestureend"]) this.scroller.addEventListener(t, pinch, { passive: false });
@@ -588,7 +588,28 @@ export class PdfPane {
     if (!this.doc) return;
     // Trackpad pinches send small pixel deltas; a ctrl+mouse wheel sends big ones, so cap a step.
     const d = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-    this.zoomAt(Math.exp(-Math.max(-50, Math.min(50, d)) / 100), e.clientX, e.clientY);
+    this.pinchBy(Math.exp(-Math.max(-50, Math.min(50, d)) / 100), e.clientX, e.clientY);
+  }
+
+  private pinch: { f: number; cx: number; cy: number } | null = null;
+
+  /**
+   * Gathers a pinch's steps into one zoom a frame. WebKit sends a gesture event for every
+   * trackpad report, often several a frame, and each zoom lays out every page again.
+   */
+  private pinchBy(f: number, cx: number, cy: number) {
+    if (this.pinch) {
+      this.pinch.f *= f;
+      this.pinch.cx = cx;
+      this.pinch.cy = cy;
+      return;
+    }
+    const p = { f, cx, cy };
+    this.pinch = p;
+    requestAnimationFrame(() => {
+      this.pinch = null;
+      this.zoomAt(p.f, p.cx, p.cy);
+    });
   }
 
   /**
@@ -747,6 +768,49 @@ export class PdfPane {
     if (!a) return;
     const p = a.toPdf(this.toBuilt(file, Math.floor(line)) + (line % 1));
     if (p) this.scrollToPoint(p.page, null, p.y, 0.3);
+  }
+
+  /** The scrollTop that latching wants for a source line, or null when it has no place. */
+  private followTop(file: string, line: number): number | null {
+    const a = this.anchorMap(file);
+    const p = a?.toPdf(this.toBuilt(file, Math.floor(line)) + (line % 1));
+    const v = p && this.pages[p.page - 1];
+    if (!p || !v) return null;
+    const s = this.scroller;
+    const top = v.div.offsetTop + toView(v, v.pw / 2, p.y).y * this.scale - s.clientHeight * 0.3;
+    return Math.max(0, Math.min(s.scrollHeight - s.clientHeight, top));
+  }
+
+  private glide: { file: string; line: number } | null = null;
+  private glideFrame = 0;
+
+  /**
+   * Latching when the source is in another process (the native app): its targets come over two
+   * process hops, unevenly, two in one frame and none in the next. Jumping to each one stutters,
+   * so the pages ease toward the newest target once a frame, as the editor does for the PDF.
+   */
+  glideFollow(file: string, line: number) {
+    if (!this.latched) return;
+    this.glide = { file, line };
+    if (this.glideFrame) return;
+    const step = () => {
+      this.glideFrame = 0;
+      const g = this.glide;
+      const target = g && performance.now() - this.inputAt > 400 ? this.followTop(g.file, g.line) : null;
+      if (target == null) return void (this.glide = null);
+      const s = this.scroller;
+      const diff = target - s.scrollTop;
+      this.quiet();
+      // close enough, or too far to ease through: go there
+      if (Math.abs(diff) < 2 || Math.abs(diff) > s.clientHeight * 2) {
+        s.scrollTop = target;
+        this.glide = null;
+        return;
+      }
+      s.scrollTop += diff * 0.5;
+      this.glideFrame = requestAnimationFrame(step);
+    };
+    this.glideFrame = requestAnimationFrame(step);
   }
 
   private lineAtView(file: string): number | null {

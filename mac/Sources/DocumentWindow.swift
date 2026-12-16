@@ -14,7 +14,10 @@ import WebKit
     var messageIsError = false
 
     var tab = PreviewTab.pdf
-    var pdf = PdfState()
+    /// The PDF page's state: it changes on every pinch step and page scrolled past.
+    var pdf = PdfState() { didSet { if pdf.pages != pdfPages { pdfPages = pdf.pages } } }
+    /// Just the page count, for views that need no more: reading `pdf` would redraw them with it.
+    private(set) var pdfPages = 0
     var hasPDF = false
     var build = BuildState.none
     var log = ""
@@ -530,8 +533,11 @@ final class KeyWindow: NSWindow {
         switch message {
         case .ready: preview.pageReady()
         case .pdfState(let state):
+            // every set redraws what reads it, equal or not
+            guard state != model.pdf else { return }
+            let leaderChanged = state.leader != model.pdf.leader
             model.pdf = state
-            updateLeader()
+            if leaderChanged { updateLeader() }
         case .message(let text, let isError): say(text, isError)
         case .clipboard(let text): copy(text)
         case .command("focus-editor", _): focusEditor()
