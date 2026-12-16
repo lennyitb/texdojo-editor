@@ -6,7 +6,7 @@
 // come from there. The Claude chat pane is left out on purpose: the native app gives it its
 // own feel. See docs/layout.md.
 
-import { accelLabel, byId, COMMANDS, GROUPS, JUMP_KEYS, shortLabel, WITH_SELECTION, type CommandDef } from "./commands.js";
+import { accelLabel, byId, COMMANDS, GROUPS, JUMP_KEYS, keysOf, shortLabel, WITH_SELECTION, type CommandDef } from "./commands.js";
 import { EFFORTS, MODELS } from "./models.js";
 
 /** Standard items both apps already know: Electron roles and their AppKit actions (docs/layout.md). */
@@ -220,7 +220,20 @@ export function layoutJson(): string {
     }),
   );
   const tips = Object.fromEntries(allBarItems().map((i) => [i.id, tooltip(i)]));
-  return JSON.stringify({ commands, tooltips: tips, ...LAYOUT, leader: leaderTable(), chat: { models: MODELS, efforts: EFFORTS } }, null, 2) + "\n";
+  return JSON.stringify({ commands, tooltips: tips, ...LAYOUT, leader: leaderTable(), palette: paletteTable(), chat: { models: MODELS, efforts: EFFORTS } }, null, 2) + "\n";
+}
+
+/** Every command, in table order, as the native command palette lists them. */
+function paletteTable() {
+  return COMMANDS.filter((c) => !c.hidden).map((c) => ({
+    id: c.id,
+    label: c.label,
+    short: shortLabel(c),
+    group: c.group,
+    ex: (c.ex ?? []).map((n) => `:${n}`),
+    args: c.args ?? null,
+    keys: keysOf(c).map((k) => k.replace(/`/g, "")),
+  }));
 }
 
 /** Every ␣ key with its overlay label, in table order: the native overlay and its panes' keys. */

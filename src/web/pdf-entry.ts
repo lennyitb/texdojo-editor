@@ -5,7 +5,7 @@
 import { PdfPane } from "../renderer/pdf.js";
 import { byLeader } from "../shared/commands.js";
 import type { SnippetBuild } from "../shared/types.js";
-import { followSystemTheme, installPdfBridge, onPdf } from "./bridge.js";
+import { followSystemTheme, installPdfBridge, onPdf, type PdfEvents } from "./bridge.js";
 
 const tell = installPdfBridge();
 /** Every file's text at the build shown, under the texts the editor has sent since. */
@@ -26,6 +26,7 @@ const pdf = new PdfPane(document.getElementById("pdf-host")!, {
   clipboardWrite: (text) => tell({ type: "clipboard", text }),
   onLatchScroll: (file, line) => tell({ type: "latch-scroll", file, line }),
   onStatus: report,
+  onSnippetAction: (action, snippet, arg) => tell({ type: "snippet-action", action, snippet, arg }),
 });
 pdf.onTab = () => tell({ type: "command", id: "preview-tab", args: "" });
 
@@ -40,6 +41,9 @@ function report() {
 /** Loads run one at a time, and only the newest one asked for. */
 let wanted = "";
 let loading: Promise<void> = Promise.resolve();
+/** Where each view (the document, a board, a figure) was last read. */
+const places = new Map<string, { page: number; y: number }>();
+let view = "";
 onPdf("show-build", (b) => {
   wanted = b.base;
   loading = loading.then(() => show(b)).catch((e) => {
@@ -47,7 +51,7 @@ onPdf("show-build", (b) => {
   });
 });
 
-async function show(b: { base: string; synctex: boolean; snippets: boolean; main: string }) {
+async function show(b: PdfEvents["show-build"]) {
   if (wanted !== b.base) return;
   const get = async (name: string) => {
     const r = await fetch(`./${b.base}/${name}`);
@@ -62,12 +66,21 @@ async function show(b: { base: string; synctex: boolean; snippets: boolean; main
   ]);
   if (wanted !== b.base) return;
   built = sources;
-  await pdf.load(new Uint8Array(bytes), synctex, sources, snippets && { build: snippets, file: b.main });
+  if (view && b.view !== view) places.set(view, pdf.position());
+  await pdf.load(new Uint8Array(bytes), synctex, sources, snippets && { build: snippets, file: b.main, board: b.board });
+  if (b.view !== view) {
+    const p = places.get(b.view);
+    if (p) pdf.restorePosition(p);
+    else if (b.view.startsWith("board:")) pdf.scroller.scrollTop = 0; // the bar and the Current tile
+    view = b.view;
+  }
   report();
 }
 
+onPdf("show-page", ({ page }) => pdf.showPage(page));
 onPdf("clear", () => {
-  wanted = "";
+  wanted = view = "";
+  places.clear();
   live.clear();
   built = {};
   pdf.clear();
@@ -98,6 +111,7 @@ const RUN: Record<string, () => void> = {
   copy: () => void pdf.copySelection(),
   "show-in-editor": () => void (pdf.hasSelection() ? pdf.sendSelection() : menuAt && pdf.reverseAt(menuAt)),
   "ask-claude": () => void askClaude(),
+  "copy-source": () => void copySource(),
   // with text selected, ␣e takes it along in visual mode
   "focus-editor": () => void (pdf.hasSelection() ? pdf.sendSelection() : tell({ type: "command", id: "focus-editor", args: "" })),
 };
@@ -108,6 +122,19 @@ async function askClaude() {
   const quote = text.split("\n").map((l) => (l.trim() ? `> ${l}` : ">")).join("\n");
   const lines = t && (t.to.line > t.from.line ? `lines ${t.from.line}–${t.to.line}` : `line ${t.from.line}`);
   tell({ type: "ask", text: `${quote}${t ? `\n(${t.file}, ${lines})` : ""}\n\n` });
+}
+
+/** Copy as LaTeX Source: what the selection was typeset from. */
+async function copySource() {
+  const t = await pdf.selectionToSource();
+  const lines = t && (live.get(t.file) ?? built[t.file])?.split("\n").slice(t.from.line - 1, t.to.line);
+  if (!t || !lines?.length) return tell({ type: "message", text: "Couldn't place the selection in the source", kind: "error" });
+  if (t.mode !== "visual-line") {
+    lines[lines.length - 1] = lines[lines.length - 1].slice(0, t.to.col + 1);
+    lines[0] = lines[0].slice(t.from.col);
+  }
+  tell({ type: "clipboard", text: lines.join("\n") });
+  tell({ type: "message", text: `Copied the LaTeX source ${t.approximate ? "(approximate) " : ""}from ${t.file}:${t.from.line}`, kind: "info" });
 }
 
 /** For Swift: the page a source line is on in the build shown, or null. */

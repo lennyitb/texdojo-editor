@@ -367,10 +367,11 @@ func firstLine(_ message: String) -> String {
     return line.count > 80 ? line.prefix(79) + "…" : line
 }
 
+func date(_ iso: String) -> Date? { (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(iso)) ?? (try? Date.ISO8601FormatStyle().parse(iso)) }
+
 /// "3 min", "2 h", or a date.
 func age(_ iso: String) -> String {
-    let fraction = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
-    guard let date = (try? fraction.parse(iso)) ?? (try? Date.ISO8601FormatStyle().parse(iso)) else { return "" }
+    guard let date = date(iso) else { return "" }
     let s = -date.timeIntervalSinceNow
     if s < 45 { return "just now" }
     if s < 3600 { return "\(Int((s / 60).rounded())) min" }

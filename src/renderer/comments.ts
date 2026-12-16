@@ -5,6 +5,8 @@
 // anchors (the app maps them through each change), and the quote keeps what the lines said
 // when the thread began.
 
+import type { ChangeSet, Text } from "@codemirror/state";
+
 export const COMMENTS_PATH = ".texdojo/comments.json";
 
 export interface Message {
@@ -28,6 +30,20 @@ export class Comments {
   threads: Thread[] = [];
   /** JSON as last saved to the server; dirty when it differs. */
   saved = "";
+  /** The server is too old to take comments. They would hold back the text saved with them. */
+  refused = false;
+  static readonly REFUSED = "This server is too old to keep comments: your text is saved, but comments are not. Update the server to keep them";
+
+  /** Whether a save should carry the threads. */
+  get unsent(): boolean {
+    return this.dirty && !this.refused;
+  }
+
+  /** A failed save: true when the threads were why, so the text can go again without them. */
+  refusedBy(error: string): boolean {
+    if (!error.includes(`${COMMENTS_PATH}: invalid path`)) return false;
+    return (this.refused = true);
+  }
 
   load(text: string | undefined) {
     this.threads = [];
@@ -83,5 +99,29 @@ export class Comments {
       t.from = a;
       t.to = b;
     }
+  }
+
+  /** Moves anchors in `file` through an edit made in the editor. */
+  edited(file: string, changes: ChangeSet, before: Text) {
+    const after = changes.apply(before);
+    this.remap(file, (line, end) => {
+      if (line > before.lines) return after.lines;
+      const l = before.line(Math.max(1, line));
+      return after.lineAt(changes.mapPos(end ? l.to : l.from, end ? -1 : 1)).number;
+    });
+  }
+
+  /** The open thread after (or before) a line, going round; null without any in a file `has` knows. */
+  next(here: { file: string; line: number }, dir: 1 | -1, has: (file: string) => boolean): Thread | null {
+    const all = this.open().filter((t) => has(t.file));
+    const cmp = (t: Thread) => (t.file === here.file ? t.from - here.line : t.file < here.file ? -1e9 : 1e9);
+    return (dir > 0 ? (all.find((t) => cmp(t) > 0) ?? all[0]) : (all.filter((t) => cmp(t) < 0).at(-1) ?? all.at(-1))) ?? null;
+  }
+
+  /** The line marks of `file`'s open threads, as SourceEditor.comments takes them (from 0). */
+  marks(file: string, active: Thread | undefined): { from: number; to: number; active: boolean }[] {
+    return this.in(file)
+      .filter((t) => t.status === "open")
+      .map((t) => ({ from: t.from - 1, to: t.to - 1, active: t === active }));
   }
 }

@@ -10,14 +10,6 @@ struct ServerError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// What the native document list shows; the page gets the server's JSON as it came.
-struct DocumentSummary: Codable, Identifiable, Equatable, Sendable {
-    var id: String
-    var slug: String
-    var title: String
-    var updated_at: String
-}
-
 /// A build's stream (StreamEvent in src/shared/types.ts).
 enum BuildEvent: Decodable, Equatable, Sendable {
     case log(String), done(exit: Int?), error(String), other
@@ -54,16 +46,19 @@ enum DocEvent: Decodable, Equatable, Sendable {
     }
     case head(commit: String?, editor: String?)
     case build(Build)
+    /// Someone built a snippet board.
+    case board(name: String)
     case view(page: Int?, board: String?, by: By)
     case other
 
-    private enum Keys: CodingKey { case type, commit, editor, by, page, board }
+    private enum Keys: CodingKey { case type, commit, editor, by, page, board, name }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         switch try c.decode(String.self, forKey: .type) {
         case "head": self = .head(commit: try c.decodeIfPresent(String.self, forKey: .commit), editor: try c.decodeIfPresent(String.self, forKey: .editor))
         case "build": self = .build(try Build(from: decoder))
         case "view": self = .view(page: try c.decodeIfPresent(Int.self, forKey: .page), board: try c.decodeIfPresent(String.self, forKey: .board), by: try c.decode(By.self, forKey: .by))
+        case "board": self = .board(name: try c.decode(String.self, forKey: .name))
         default: self = .other
         }
     }
@@ -95,9 +90,9 @@ struct API: Sendable {
         s.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_.~"))) ?? s
     }
 
-    func request(_ path: String, method: String = "GET", type: String? = nil, body: Data? = nil) async throws -> (Data, HTTPURLResponse) {
+    func request(_ path: String, method: String = "GET", type: String? = nil, body: Data? = nil, timeout: TimeInterval = 60) async throws -> (Data, HTTPURLResponse) {
         guard let url = URL(string: base + path) else { throw ServerError(status: 0, message: "Not a server address: \(base)") }
-        var r = URLRequest(url: url)
+        var r = URLRequest(url: url, timeoutInterval: timeout)
         r.httpMethod = method
         r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let type { r.setValue(type, forHTTPHeaderField: "Content-Type") }
@@ -156,12 +151,15 @@ struct API: Sendable {
     }
 
     func archive(_ id: String) async throws -> (commit: String?, entries: [TarEntry]) {
-        let (data, http) = try await request("/documents/\(Self.escape(id))/archive")
+        try await archive(at: "/documents/\(Self.escape(id))/archive")
+    }
+    func archive(at path: String) async throws -> (commit: String?, entries: [TarEntry]) {
+        let (data, http) = try await request(path)
         return (http.value(forHTTPHeaderField: "x-texdojo-commit"), try Tar.read(Gzip.unpack(data)))
     }
 
     /// One commit on main. `merge` lets the server merge a save from an older version.
-    func putFiles(_ id: String, base: String, files: [TarEntry], deleted: [String], message: String?, autosave: Bool) async throws -> Data {
+    func putFiles(_ id: String, base: String, files: [TarEntry], deleted: [String] = [], message: String?, autosave: Bool = false) async throws -> Data {
         var sync: [String: Any] = ["base": base, "delete": deleted, "autosave": autosave, "merge": true]
         if let message { sync["message"] = message }
         let first = TarEntry(path: ".texdojo/sync.json", data: try JSONSerialization.data(withJSONObject: sync))
@@ -223,7 +221,15 @@ actor Server {
         try JSONDecoder().decode(T.self, from: await send(path, body))
     }
     func send(_ path: String, _ body: [String: any Sendable] = [:], method: String = "POST") async throws -> Data {
-        try await need().request(path, method: method, type: "application/json", body: JSONSerialization.data(withJSONObject: body)).0
+        try await send(path, json: JSONSerialization.data(withJSONObject: body), method: method)
+    }
+    func send(_ path: String, json: Data?, method: String = "POST") async throws -> Data {
+        try await need().request(path, method: method, type: json == nil ? nil : "application/json", body: json).0
+    }
+    func raw(_ path: String) async throws -> Data { try await need().request(path).0 }
+    /// nil where the server has nothing there (yet).
+    func found(_ path: String) async throws -> Data? {
+        do { return try await raw(path) } catch let e as ServerError where e.status == 404 { return nil }
     }
 
     struct Status: Sendable {
@@ -264,10 +270,6 @@ actor Server {
 
     func listDocuments(query: String? = nil, archived: Bool = false) async throws -> Data {
         try await need().listDocuments(query: query, archived: archived)
-    }
-
-    func documents() async throws -> [DocumentSummary] {
-        try JSONDecoder().decode([DocumentSummary].self, from: await listDocuments())
     }
 
     /// OpenedDocument: the document, its commit, its text files and the names of the others.
@@ -316,6 +318,9 @@ actor Server {
 
     func close(_ id: String) { opened[id] = nil }
 
+    /// A file's bytes as the open document has them, for what the editor does not hold.
+    func file(_ id: String, _ path: String) -> Data? { opened[id]?.files[path] }
+
     /// The text files as the server has them, which is what a build starting now reads.
     func sources(_ id: String) -> Data {
         var text: [String: String] = [:]
@@ -323,9 +328,10 @@ actor Server {
         return (try? JSONSerialization.data(withJSONObject: text)) ?? Data("{}".utf8)
     }
 
-    /// Builds main and reports the log as it comes.
-    func build(_ id: String, _ event: @Sendable (BuildEvent) async -> Void) async throws {
-        try await need().lines("/documents/\(API.escape(id))/builds", post: Data("{}".utf8), silence: 900) { line in
+    /// Builds main, or one snippet board, and reports the log as it comes.
+    func build(_ id: String, board: String? = nil, _ event: @Sendable (BuildEvent) async -> Void) async throws {
+        let doc = "/documents/\(API.escape(id))"
+        try await need().lines(board.map { "\(doc)/boards/\(API.escape($0))/build" } ?? "\(doc)/builds", post: Data("{}".utf8), silence: 900) { line in
             await event(try JSONDecoder().decode(BuildEvent.self, from: line))
         }
     }
@@ -342,7 +348,7 @@ actor Server {
 
     /// The PDF of any version that still has one.
     func pdf(_ id: String, rev: String) async throws -> Data? {
-        do { return try await need().request("/documents/\(API.escape(id))/pdf?rev=\(API.escape(rev))").0 } catch let e as ServerError where e.status == 404 { return nil }
+        try await found("/documents/\(API.escape(id))/pdf?rev=\(API.escape(rev))")
     }
 
     /// Follows a document's change feed until the task is cancelled, reconnecting with backoff.

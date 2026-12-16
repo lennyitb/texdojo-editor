@@ -74,11 +74,15 @@ struct ChatPane: View {
 
 /// The chat's title in the toolbar, over the pane, with what can be done to the chat.
 struct ChatTitle: View {
+    let model: WindowModel
     let chats: Chats
     let run: (String) -> Void
 
     var body: some View {
-        if let chat = chats.current {
+        if model.side == .comments {
+            let open = model.threads.count { $0.status == "open" }
+            Text("Comments" + (open > 0 ? " (\(open))" : "")).fontWeight(.semibold).padding(.horizontal, 6)
+        } else if let chat = chats.current {
             Menu {
                 Button("Rename…") { run("rename-chat") }
                 Button(chat.options.auto ? "Switch to Manual" : "Accept Edits") { run("accept") }

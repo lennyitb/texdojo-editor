@@ -15,6 +15,7 @@ import WebKit
         let env = ProcessInfo.processInfo.environment
         guard let document = env["TEXDOJO_GATE"], !document.isEmpty else { return false }
         let window = app.openWindow()
+        _ = lastDocument
         Task {
             let shots = env["TEXDOJO_GATE_OUT"].flatMap { $0.isEmpty ? nil : $0 }
             do {
@@ -23,6 +24,9 @@ import WebKit
                     finish(true)
                 } else if env["TEXDOJO_GATE_LOOK"] == "build" {
                     try await build(window, document, shots: shots)
+                    finish(true)
+                } else if env["TEXDOJO_GATE_LOOK"] == "parity" {
+                    try await parity(window, document, shots: shots)
                     finish(true)
                 } else if env["TEXDOJO_GATE_LOOK"] == "chat" {
                     try await chat(window, document, shots: shots)
@@ -34,14 +38,19 @@ import WebKit
                     try await run(window, app, document, shots: shots) // ends in willTerminate
                 }
             } catch {
-                print("FAIL \(error)")
+                print("FAIL \(error)\n     it says: \(window.model.message) | \(window.model.page.unsaved)")
                 finish(false)
             }
         }
         return true
     }
 
+    /// What the home screen offers to resume is the user's own.
+    private static let lastDocument = Prefs.lastDocument
+
     private static func finish(_ ok: Bool) -> Never {
+        Prefs.lastDocument = lastDocument
+        UserDefaults.standard.synchronize()
         print(ok ? "GATE PASSED" : "GATE FAILED")
         fflush(stdout)
         exit(ok ? 0 : 1)
@@ -123,10 +132,9 @@ import WebKit
     /// Opens a document and its other files, and changes nothing.
     private static func look(_ w: DocumentWindow, _ document: String, shots: String?) async throws {
         let model = w.model
-        w.showDocuments()
+        w.showHome(.all)
         try await Task.sleep(for: .seconds(2))
-        guard let sheet = w.window?.attachedSheet, !model.page.tabs.contains(where: \.dirty) else { throw Failure(description: "no documents sheet") }
-        w.window?.endSheet(sheet)
+        guard w.showsHome, !w.home.docs.isEmpty else { throw Failure(description: "no documents on the home screen") }
         w.showSignIn()
         try await Task.sleep(for: .seconds(1))
         if let login = w.window?.attachedSheet, let view = login.contentView {
@@ -377,6 +385,207 @@ import WebKit
         pass("the text is as it was")
     }
 
+    /// The stage 4 gate: the rest of the app on a scratch document, whose text, comments, boards
+    /// and files end as they were. The home screen and a class (if there is one) are only read.
+    private static func parity(_ w: DocumentWindow, _ document: String, shots: String?) async throws {
+        let model = w.model, home = w.home
+        func shot(_ name: String) async throws { if let shots { try await snapshot(w, to: "\(shots)/\(name).png") } }
+        let missing = Set(Layout.shared.palette.map(\.id)).subtracting(DocumentWindow.all)
+        guard missing.isEmpty else { throw Failure(description: "commands without code: \(missing.sorted())") }
+        pass("all \(Layout.shared.palette.count) commands have code")
+
+        // home
+        w.showHome(.welcome)
+        try await until("the app is in front") { NSApp.isActive && w.window?.isKeyWindow == true }
+        try await until("the home screen loads", 30) { home.isLoaded && !home.docs.isEmpty }
+        try await Task.sleep(for: .seconds(3))
+        try await shot("home")
+        type(w, "j")
+        try await until("j picks a recent document") { home.selection == home.recent.first?.id }
+        type(w, "a")
+        try await until("a lists all documents") { home.place == .all }
+        try await until("one is picked") { home.selection != nil }
+        let was = home.selection
+        type(w, "j")
+        try await until("j moves down the list") { home.selection != was || home.docs.count == 1 }
+        try await Task.sleep(for: .seconds(2))
+        try await shot("documents")
+        type(w, "\u{1b}")
+        try await until("Esc goes back") { home.place == .welcome }
+        type(w, "c")
+        try await until("c shows the classes") { home.place == .classes }
+        try await Task.sleep(for: .seconds(3))
+        try await shot("classes")
+        type(w, "\u{1b}n")
+        try await until("n opens the new document form") { w.window?.attachedSheet != nil }
+        try await Task.sleep(for: .milliseconds(600))
+        if let shots { try picture(w.window?.attachedSheet?.contentView, to: shots + "/new.png") }
+        w.endSheet()
+        pass("the home screen lists \(home.docs.count) documents and \(home.classes.count) classes, and its keys work")
+
+        // a document, and autosave
+        w.openDocument(document)
+        try await until("the document opens", 30) { model.page.doc != nil && model.page.current != nil && !w.showsHome }
+        let id = model.page.doc!.id, main = model.page.current!, original = try await text(w), start = model.page.commit
+        try await until("the editor has the keys") { w.window?.firstResponder === w.bridge.webView }
+        let word = "% parity \(UUID().uuidString.prefix(6))"
+        type(w, "Go\(word)\u{1b}")
+        try await until("typing") { try await text(w).contains(word) }
+        try await until("autosave sends it", 15) { model.page.commit != start && !model.page.dirty }
+        guard try await serverText(document, main).contains(word) else { throw Failure(description: "autosave did not reach the server") }
+        pass("autosave sent the edit on its own")
+
+        // comments
+        type(w, "gg m")
+        try await until("␣m asks for a comment") { model.side == .comments && !w.inspector.isCollapsed && model.compose != nil }
+        try await Task.sleep(for: .milliseconds(500))
+        type(w, "A gate comment")
+        try await Task.sleep(for: .milliseconds(300))
+        try await shot("comment")
+        command(w, "\r")
+        try await until("⌘⏎ adds it") { model.threads.contains { $0.messages.first?.text == "A gate comment" } }
+        let thread = model.threads.first { $0.messages.first?.text == "A gate comment" }!
+        w.bridge.send("comment", ["action": "reply", "id": thread.id, "text": "and a reply"])
+        w.bridge.send("comment", ["action": "resolve", "id": thread.id])
+        try await until("a reply, and resolved") { model.threads.first { $0.id == thread.id }.map { $0.messages.count == 2 && $0.status != "open" } ?? false }
+        try await until("comments are saved", 15) { !model.page.dirty || model.message.contains("too old to keep comments") }
+        if model.page.dirty { print("     this server refuses comments, so they were not saved") } else {
+            guard try await serverText(document, ".texdojo/comments.json").contains("and a reply") else { throw Failure(description: "the comments are not on the server") }
+        }
+        w.bridge.send("comment", ["action": "delete", "id": thread.id])
+        try await until("and deleted") { !model.threads.contains { $0.id == thread.id } }
+        pass("a comment is added, answered, resolved and deleted")
+
+        // the palette
+        func panel() -> NSWindow? { w.window?.childWindows?.first { $0.isVisible && $0.title == "Palette" } }
+        func into(_ text: String) { if let p = panel() { for c in text { key(p, String(c), []) } } }
+        w.focusEditor()
+        command(w, "p")
+        try await until("⌘P opens the palette") { panel()?.isKeyWindow == true }
+        try await Task.sleep(for: .milliseconds(400))
+        if let shots { try save(photograph(panel()), to: shots + "/palette-files.png") }
+        into(">outl")
+        try await until("> finds commands") { w.palette.rows.first.map { if case .command = $0.pick { true } else { false } } ?? false }
+        into("\u{1b}")
+        try await until("Esc closes it") { panel() == nil && w.window?.isKeyWindow == true }
+        w.run("palette-commands")
+        try await until("commands") { w.palette.rows.count > 40 }
+        try await Task.sleep(for: .milliseconds(400))
+        if let shots { try save(photograph(panel()), to: shots + "/palette-commands.png") }
+        w.palette.query = "/\(word.suffix(6))"
+        try await until("/ finds text in the files") { w.palette.rows.contains { if case .line(let h) = $0.pick { h.file == main } else { false } } }
+        w.palette.choose(keepOpen: false)
+        try await until("and goes there") { panel() == nil && model.page.line > 1 }
+        w.focusEditor()
+        type(w, ":Ex")
+        try await until("vim's line shows in the panel") { model.page.ex?.text == "Ex" && panel() != nil && panel()?.isKeyWindow == false }
+        try await Task.sleep(for: .milliseconds(400))
+        if let shots { try save(photograph(panel()), to: shots + "/palette-ex.png") }
+        type(w, "\u{1b}")
+        try await until("and goes with it") { model.page.ex == nil && panel() == nil }
+        pass("the palette finds files, commands and text, and shows vim's command line")
+
+        // the sidebar
+        w.run("outline", "outline")
+        try await until("the outline has the keys") { w.sidebarHasKeys && !w.sidebarItem.isCollapsed }
+        type(w, "\t")
+        try await until("Tab shows the files") { w.sidebar.tab == .files && w.sidebar.rows.first?.id == model.page.doc?.main }
+        try await Task.sleep(for: .milliseconds(500))
+        try await shot("files")
+        type(w, "\t")
+        try await until("and the outline again") { w.sidebar.tab == .outline }
+        type(w, "jj")
+        try await Task.sleep(for: .milliseconds(500))
+        try await shot("outline")
+        type(w, "\u{1b}")
+        try await until("Esc goes to the editor") { w.window?.firstResponder === w.bridge.webView }
+        pass("the sidebar lists \(model.outline.count) outline entries and \(w.sidebar.rows.count) rows, with vim's keys")
+
+        // history
+        w.run("history")
+        try await until("the history loads", 20) { model.tab == .history && !w.history.rows.isEmpty }
+        try await Task.sleep(for: .milliseconds(500))
+        try await shot("history")
+        let newest = w.history.rows.lazy.compactMap { if case .commit(let v) = $0 { v } else { nil } }.first!
+        w.showChanges(newest)
+        try await until("a version's changes", 20) { w.window?.attachedSheet != nil }
+        w.endSheet()
+        w.show(.history)
+        pass("the history lists \(w.history.rows.count) versions and opens one's changes")
+
+        // files in, a folder attached, files out
+        let folder = FileManager.default.temporaryDirectory.appending(path: "gate-\(UUID().uuidString.prefix(6).lowercased())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("1,2\n".utf8).write(to: folder.appending(path: "gate.csv"))
+        guard w.dropped([folder.appending(path: "gate.csv")], attach: false, onChat: false) else { throw Failure(description: "the window refused a file") }
+        try await until("a dropped file joins the document", 20) { (model.page.files + model.binary).contains { $0.hasSuffix("gate.csv") } }
+        let added = (model.page.files + model.binary).first { $0.hasSuffix("gate.csv") }!
+        guard w.dropped([folder], attach: true, onChat: false) else { throw Failure(description: "the window refused a folder") }
+        try await until("⌥-drop attaches a folder", 20) { !w.volumes.list.isEmpty }
+        try Data("3,4\n".utf8).write(to: folder.appending(path: "more.csv"))
+        try await until("the folder stays in step", 20) { w.volumes.list.first?.files == 2 }
+        w.eject(w.volumes.list[0].name)
+        try await until("eject", 20) { w.volumes.list.isEmpty }
+        try FileManager.default.removeItem(at: folder)
+        let zip = try Zip.write(try await Server.shared.source(id, unsaved: await w.bridge.unsavedTexts()))
+        guard zip.prefix(2) == Data("PK".utf8), zip.count > 200 else { throw Failure(description: "the zip is not one") }
+        pass("files drop in, a folder attaches, follows its changes and ejects, and the source zips (\(zip.count) bytes)")
+
+        // a snippet board
+        w.focusEditor()
+        type(w, "G?end{doc\rO\\begin{figure}\r$a=b$\r\\caption{Gate}\r\\end{figure}\u{1b}kk")
+        try await until("a figure") { try await text(w).contains("\\end{figure}") && model.page.mode == "NORMAL" }
+        w.run("snippet-this", "gate")
+        try await until("a snippet board opens", 20) { model.board != nil }
+        try await until("it builds", 90) { w.model.pdf.pages > 0 && model.build != .running && model.hasPDF }
+        try await Task.sleep(for: .seconds(6))
+        try await shot("board")
+        let board = model.board!
+        w.run("board-back")
+        try await until("and leads back", 20) { model.board == nil }
+        pass("a snippet goes on the board “\(board)” and builds there")
+
+        // settings and menus that open something
+        w.run("settings")
+        try await until("settings open") { NSApp.windows.contains { $0.isVisible && $0 !== w.window && $0.canBecomeKey && $0.title != "Palette" } }
+        let settings = NSApp.windows.first { $0.isVisible && $0 !== w.window && $0.canBecomeKey && $0.title != "Palette" }
+        try await Task.sleep(for: .milliseconds(600))
+        if let shots { try save(photograph(settings), to: shots + "/settings.png") }
+        settings?.close()
+        w.window?.makeKeyAndOrderFront(nil)
+        pass("the Settings window opens")
+
+        // everything as it was
+        w.openFile(main)
+        try await until("the main file") { model.page.current == main && model.page.mode == "NORMAL" }
+        let now = try await Server.shared.source(id, unsaved: [:])
+        let extra = now.map(\.path).filter { $0.hasPrefix(".snippets/") } + [added]
+        _ = try await Server.shared.save(id, files: [main: original], deleted: extra, message: "Gate: as it was", autosave: false)
+        try await until("the text is as it was", 20) { try await text(w) == original && !model.page.dirty }
+        pass("the text is as it was")
+
+        // a class, read only
+        if let c = home.classes.first {
+            w.openDocument(c.document_id)
+            try await until("a class opens", 30) { model.page.doc?.kind == "class" }
+            w.run("specimen")
+            try await until("its specimen shows", 60) { model.tab == .specimen && w.preview.workshop.info != nil }
+            try await Task.sleep(for: .seconds(5))
+            try await shot("class")
+            w.run("compare")
+            try await Task.sleep(for: .seconds(5))
+            if let shots, let sheet = w.window?.attachedSheet { try save(photograph(sheet), to: shots + "/compare.png") }
+            w.endSheet()
+            pass("the class \(c.name) shows its specimens")
+        }
+    }
+
+    private static func save(_ image: CGImage?, to path: String) throws {
+        guard let image else { return print("     no picture for \(path)") }
+        try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(filePath: path))
+        print("     screenshot \(path)")
+    }
+
     private static func run(_ w: DocumentWindow, _ id: String) { w.run(id) }
 
     private static func picture(_ view: NSView?, to path: String) throws {
@@ -442,9 +651,9 @@ import WebKit
 
     /// Posted to the event queue, where a keyboard's events come from: WebKit hands a key the page
     /// did not take back to the menu only for the event the app is handling.
-    private static func key(_ w: DocumentWindow, _ s: String, _ flags: NSEvent.ModifierFlags) {
-        guard let window = w.window else { return }
-        let (code, shifted) = s == "\r" ? (36, false) : keyCodes[s] ?? (0, false)
+    private static func key(_ w: DocumentWindow, _ s: String, _ flags: NSEvent.ModifierFlags) { if let window = w.window { key(window, s, flags) } }
+    private static func key(_ window: NSWindow, _ s: String, _ flags: NSEvent.ModifierFlags) {
+        let (code, shifted) = ["\r": (UInt16(36), false), "\t": (48, false), "\u{1b}": (53, false)][s] ?? keyCodes[s] ?? (0, false)
         for kind in [NSEvent.EventType.keyDown, .keyUp] {
             if let e = NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: shifted ? flags.union(.shift) : flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code) { NSApp.postEvent(e, atStart: false) }
         }

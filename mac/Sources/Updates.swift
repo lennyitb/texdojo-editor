@@ -14,12 +14,18 @@ import Sparkle
     }
 
     var canCheck: Bool { controller?.updater.canCheckForUpdates ?? false }
+    /// Installs an update that is already here and starts the new version; false without one.
+    private var installNow: (() -> Void)?
+    func restart() -> Bool {
+        installNow?()
+        return installNow != nil
+    }
     func check() { controller?.checkForUpdates(nil) }
 
     /// Test builds (v0.3.0-beta.1) reach installs that are one, or that asked for them with
     /// `defaults write zone.lenny.texdojo.native updateChannel test`. Full releases reach all.
     nonisolated static func channels(version: String, chosen: String?) -> Set<String> {
-        chosen == "test" || chosen == nil && version.contains("-") ? ["test"] : []
+        chosen == "test" || (chosen ?? "auto") == "auto" && version.contains("-") ? ["test"] : []
     }
 
     nonisolated func allowedChannels(for updater: SPUUpdater) -> Set<String> {
@@ -40,6 +46,15 @@ import Sparkle
         MainActor.assumeIsolated { NSApp.terminate(nil) }
         return false
     }
+    #else
+    nonisolated func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock: @escaping () -> Void) -> Bool {
+        nonisolated(unsafe) let install = immediateInstallationBlock // Sparkle calls this on the main thread, and so do we
+        MainActor.assumeIsolated { installNow = install }
+        return true
+    }
+    #endif
+
+    #if DEBUG
     nonisolated func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
         print("FAIL \(error.localizedDescription)")
         fflush(stdout)

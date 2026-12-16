@@ -1144,6 +1144,1148 @@
       }
     ]
   },
+  "palette": [
+    {
+      "id": "focus-editor",
+      "label": "Go to the editor (from the PDF with text selected: that text, in visual mode)",
+      "short": "Editor",
+      "group": "Panes",
+      "ex": [
+        ":Editor"
+      ],
+      "args": null,
+      "keys": [
+        "␣e",
+        "⌘E"
+      ]
+    },
+    {
+      "id": "focus-pdf",
+      "label": "Go to the PDF",
+      "short": "PDF",
+      "group": "Panes",
+      "ex": [
+        ":Pdf",
+        ":PDF"
+      ],
+      "args": null,
+      "keys": [
+        "␣p"
+      ]
+    },
+    {
+      "id": "focus-chat",
+      "label": "Go to the Claude chat",
+      "short": "Claude Chat",
+      "group": "Panes",
+      "ex": [
+        ":Chat"
+      ],
+      "args": null,
+      "keys": [
+        "⌘K"
+      ]
+    },
+    {
+      "id": "normal-mode",
+      "label": "Normal mode (leave insert mode)",
+      "short": "Normal Mode",
+      "group": "Panes",
+      "ex": [],
+      "args": null,
+      "keys": [
+        "⌘N"
+      ]
+    },
+    {
+      "id": "claude",
+      "label": "Claude sidebar: open and move into it, or close it",
+      "short": "Claude",
+      "group": "Panes",
+      "ex": [
+        ":Claude"
+      ],
+      "args": null,
+      "keys": [
+        "␣c"
+      ]
+    },
+    {
+      "id": "comments",
+      "label": "Comments sidebar: open and move into it, or close it",
+      "short": "Comments",
+      "group": "Panes",
+      "ex": [
+        ":Comments"
+      ],
+      "args": null,
+      "keys": [
+        "␣C"
+      ]
+    },
+    {
+      "id": "sidebar",
+      "label": "Show or hide the sidebar",
+      "short": "Toggle Sidebar",
+      "group": "Panes",
+      "ex": [
+        ":Sidebar"
+      ],
+      "args": null,
+      "keys": [
+        "⌘B"
+      ]
+    },
+    {
+      "id": "home",
+      "label": "Welcome screen",
+      "short": "Welcome screen",
+      "group": "Documents",
+      "ex": [
+        ":Home",
+        ":Welcome"
+      ],
+      "args": null,
+      "keys": [
+        "␣w",
+        "⌘⇧H"
+      ]
+    },
+    {
+      "id": "documents",
+      "label": "All documents",
+      "short": "All documents",
+      "group": "Documents",
+      "ex": [
+        ":Docs",
+        ":Documents"
+      ],
+      "args": null,
+      "keys": [
+        "␣d",
+        "⌘O"
+      ]
+    },
+    {
+      "id": "new-document",
+      "label": "New document",
+      "short": "New Document",
+      "group": "Documents",
+      "ex": [
+        ":New"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "new-snippets",
+      "label": "New snippet document (equations and figures, each its own small page)",
+      "short": "New Snippet Document",
+      "group": "Documents",
+      "ex": [
+        ":NewSnippets"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "classes",
+      "label": "Document classes: the explorer of your classes (thumbnails or a list)",
+      "short": "Document Classes",
+      "group": "Classes",
+      "ex": [
+        ":Classes"
+      ],
+      "args": "thumbs | list",
+      "keys": []
+    },
+    {
+      "id": "new-from-folder",
+      "label": "New document from a local folder",
+      "short": "New Document from Folder",
+      "group": "Documents",
+      "ex": [
+        ":NewFromFolder"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "rename-document",
+      "label": "Rename the document (its name and short name)",
+      "short": "Rename Document",
+      "group": "Documents",
+      "ex": [
+        ":Rename"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "export-pdf",
+      "label": "Export the PDF",
+      "short": "Export PDF",
+      "group": "Documents",
+      "ex": [
+        ":Export"
+      ],
+      "args": "pdf | zip | folder",
+      "keys": [
+        "⌘⇧E"
+      ]
+    },
+    {
+      "id": "print",
+      "label": "Print the PDF",
+      "short": "Print",
+      "group": "Documents",
+      "ex": [
+        ":Print",
+        ":hardcopy",
+        ":ha"
+      ],
+      "args": null,
+      "keys": [
+        "␣P",
+        "⌘⌥P"
+      ]
+    },
+    {
+      "id": "export-zip",
+      "label": "Export the source as a zip",
+      "short": "Export Source as Zip",
+      "group": "Documents",
+      "ex": [
+        ":ExportZip"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "export-folder",
+      "label": "Export the source to a folder",
+      "short": "Export Source to Folder",
+      "group": "Documents",
+      "ex": [
+        ":ExportFolder"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "close",
+      "label": "Close the tab; with one tab left, go to the welcome screen; there, close the window (⌘⇧W closes it at once)",
+      "short": "Close Tab",
+      "group": "Files",
+      "ex": [],
+      "args": null,
+      "keys": [
+        "⌘W"
+      ]
+    },
+    {
+      "id": "close-tab",
+      "label": "Close the file's tab (! drops unsaved edits)",
+      "short": "Close the file's tab",
+      "group": "Files",
+      "ex": [
+        ":q",
+        ":quit",
+        ":clo",
+        ":close",
+        ":bd",
+        ":bdelete"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "next-tab",
+      "label": "Next tab (in the editor or the preview; {count}gt goes to tab count)",
+      "short": "Next tab",
+      "group": "Files",
+      "ex": [
+        ":tabn",
+        ":tabnext"
+      ],
+      "args": null,
+      "keys": [
+        "gt"
+      ]
+    },
+    {
+      "id": "prev-tab",
+      "label": "Previous tab (in the editor or the preview)",
+      "short": "Previous tab",
+      "group": "Files",
+      "ex": [
+        ":tabp",
+        ":tabprevious",
+        ":tabN"
+      ],
+      "args": null,
+      "keys": [
+        "gT"
+      ]
+    },
+    {
+      "id": "save-build",
+      "label": "Save to the server and build",
+      "short": "Save and build",
+      "group": "Build",
+      "ex": [
+        ":w",
+        ":write",
+        ":up",
+        ":update",
+        ":wa",
+        ":wall",
+        ":x",
+        ":wq"
+      ],
+      "args": null,
+      "keys": [
+        "␣b",
+        "⌘S"
+      ]
+    },
+    {
+      "id": "build",
+      "label": "Build without saving",
+      "short": "Build without saving",
+      "group": "Build",
+      "ex": [
+        ":Build",
+        ":make"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "pull",
+      "label": "Reload the files and PDF from the server (unsaved edits are merged in)",
+      "short": "Reload from server",
+      "group": "Build",
+      "ex": [
+        ":Reload",
+        ":Pull",
+        ":pull"
+      ],
+      "args": null,
+      "keys": [
+        "␣r",
+        "⌘⇧R"
+      ]
+    },
+    {
+      "id": "forward-sync",
+      "label": "Highlight the cursor's word in the PDF",
+      "short": "Highlight in PDF",
+      "group": "Build",
+      "ex": [
+        ":Highlight"
+      ],
+      "args": null,
+      "keys": [
+        "␣j",
+        "⌘J"
+      ]
+    },
+    {
+      "id": "pdf-back",
+      "label": "Back to where the last followed PDF link was clicked",
+      "short": "Back in PDF",
+      "group": "Build",
+      "ex": [
+        ":Back"
+      ],
+      "args": null,
+      "keys": [
+        "␣["
+      ]
+    },
+    {
+      "id": "pdf-forward",
+      "label": "Forward again after going back in the PDF",
+      "short": "Forward in PDF",
+      "group": "Build",
+      "ex": [
+        ":Forward"
+      ],
+      "args": null,
+      "keys": [
+        "␣]"
+      ]
+    },
+    {
+      "id": "latch",
+      "label": "Scroll latching on or off",
+      "short": "Scroll latching",
+      "group": "Build",
+      "ex": [
+        ":Latch"
+      ],
+      "args": null,
+      "keys": [
+        "␣L"
+      ]
+    },
+    {
+      "id": "log",
+      "label": "Build log",
+      "short": "Build Log",
+      "group": "Build",
+      "ex": [
+        ":Log"
+      ],
+      "args": null,
+      "keys": [
+        "␣l",
+        "⌘L"
+      ]
+    },
+    {
+      "id": "follow-claude",
+      "label": "Follow Claude: the preview shows Claude's builds and scrolls to the page it looks at (on or off)",
+      "short": "Follow Claude",
+      "group": "Build",
+      "ex": [
+        ":FollowClaude"
+      ],
+      "args": null,
+      "keys": [
+        "␣F"
+      ]
+    },
+    {
+      "id": "claude-page",
+      "label": "Go to the page Claude last looked at",
+      "short": "Claude's page",
+      "group": "Build",
+      "ex": [
+        ":ClaudePage"
+      ],
+      "args": null,
+      "keys": [
+        "␣g"
+      ]
+    },
+    {
+      "id": "history",
+      "label": "History",
+      "short": "History",
+      "group": "Build",
+      "ex": [
+        ":History"
+      ],
+      "args": null,
+      "keys": [
+        "␣h"
+      ]
+    },
+    {
+      "id": "problems",
+      "label": "Problems list",
+      "short": "Problems",
+      "group": "Problems",
+      "ex": [
+        ":Problems",
+        ":copen"
+      ],
+      "args": null,
+      "keys": [
+        "␣q"
+      ]
+    },
+    {
+      "id": "next-problem",
+      "label": "Next problem",
+      "short": "Next Problem",
+      "group": "Problems",
+      "ex": [
+        ":cn",
+        ":cnext"
+      ],
+      "args": null,
+      "keys": [
+        "]q"
+      ]
+    },
+    {
+      "id": "prev-problem",
+      "label": "Previous problem",
+      "short": "Previous Problem",
+      "group": "Problems",
+      "ex": [
+        ":cp",
+        ":cprevious"
+      ],
+      "args": null,
+      "keys": [
+        "[q"
+      ]
+    },
+    {
+      "id": "new-chat",
+      "label": "New Claude chat",
+      "short": "New chat",
+      "group": "Claude",
+      "ex": [
+        ":NewChat"
+      ],
+      "args": null,
+      "keys": [
+        "␣n"
+      ]
+    },
+    {
+      "id": "chats",
+      "label": "Past chats of this document (the menu under the chat's title)",
+      "short": "Past chats of this document",
+      "group": "Claude",
+      "ex": [
+        ":Chats"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "rename-chat",
+      "label": "Rename the chat on screen",
+      "short": "Rename the chat on screen",
+      "group": "Claude",
+      "ex": [
+        ":RenameChat"
+      ],
+      "args": "[title]",
+      "keys": []
+    },
+    {
+      "id": "accept",
+      "label": "Accept edits or manual, for the chat on screen",
+      "short": "Accept edits / manual",
+      "group": "Claude",
+      "ex": [
+        ":Accept"
+      ],
+      "args": null,
+      "keys": [
+        "␣a"
+      ]
+    },
+    {
+      "id": "review-resolution",
+      "label": "Review Claude's latest merge of your edits with its clashing turn",
+      "short": "Review Claude's merge",
+      "group": "Claude",
+      "ex": [
+        ":ReviewResolution"
+      ],
+      "args": null,
+      "keys": [
+        "␣R"
+      ]
+    },
+    {
+      "id": "undo-resolution",
+      "label": "Undo Claude's latest resolution: your text comes back",
+      "short": "Undo Claude's latest resolution",
+      "group": "Claude",
+      "ex": [
+        ":UndoResolve"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "resolve-with-claude",
+      "label": "Ask Claude (in the chat on screen) to resolve the conflict markers in this file",
+      "short": "Ask Claude",
+      "group": "Claude",
+      "ex": [
+        ":Resolve"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "conflict-ours",
+      "label": "Conflict under the cursor: keep your edits",
+      "short": "Conflict under the cursor",
+      "group": "Files",
+      "ex": [
+        ":Ours"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "conflict-theirs",
+      "label": "Conflict under the cursor: keep the server's version",
+      "short": "Conflict under the cursor",
+      "group": "Files",
+      "ex": [
+        ":Theirs"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "conflict-both",
+      "label": "Conflict under the cursor: keep both, yours first",
+      "short": "Conflict under the cursor",
+      "group": "Files",
+      "ex": [
+        ":Both"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "files",
+      "label": "Open a file (palette)",
+      "short": "Open file",
+      "group": "Files",
+      "ex": [
+        ":Files"
+      ],
+      "args": null,
+      "keys": [
+        "␣f",
+        "⌘P"
+      ]
+    },
+    {
+      "id": "palette-commands",
+      "label": "Search commands (palette)",
+      "short": "Search commands",
+      "group": "Files",
+      "ex": [
+        ":Commands"
+      ],
+      "args": null,
+      "keys": [
+        "␣:",
+        "⌘⇧P"
+      ]
+    },
+    {
+      "id": "palette-outline",
+      "label": "Go to a section, figure, table or label (palette)",
+      "short": "Go to Section",
+      "group": "Files",
+      "ex": [
+        ":Goto"
+      ],
+      "args": null,
+      "keys": [
+        "⌘R"
+      ]
+    },
+    {
+      "id": "palette-ex",
+      "label": "Ex command line",
+      "short": "Ex Command",
+      "group": "Files",
+      "ex": [],
+      "args": null,
+      "keys": [
+        "⌘;"
+      ]
+    },
+    {
+      "id": "outline",
+      "label": "Outline and files panel (Tab switches between them)",
+      "short": "Outline and files",
+      "group": "Files",
+      "ex": [
+        ":Outline"
+      ],
+      "args": "[files | outline]",
+      "keys": [
+        "␣o"
+      ]
+    },
+    {
+      "id": "unwrap",
+      "label": "Join hard-wrapped prose lines in the file (:'<,'>Unwrap for a range or the selection; the PDF stays the same)",
+      "short": "Join hard-wrapped prose lines in the file",
+      "group": "Files",
+      "ex": [
+        ":Unwrap"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "find",
+      "label": "Find and replace",
+      "short": "Find and Replace",
+      "group": "Files",
+      "ex": [
+        ":Find"
+      ],
+      "args": null,
+      "keys": [
+        "⌘F"
+      ]
+    },
+    {
+      "id": "add-files",
+      "label": "Add files to the document",
+      "short": "Add Files",
+      "group": "Files",
+      "ex": [
+        ":AddFiles"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "attach",
+      "label": "Attach a folder read-only",
+      "short": "Attach a folder",
+      "group": "Files",
+      "ex": [
+        ":Attach"
+      ],
+      "args": null,
+      "keys": [
+        "␣v",
+        "⌘⇧O"
+      ]
+    },
+    {
+      "id": "comment",
+      "label": "Comment on the line or selection",
+      "short": "Comment",
+      "group": "Comments",
+      "ex": [
+        ":Comment"
+      ],
+      "args": "text",
+      "keys": [
+        "␣m"
+      ]
+    },
+    {
+      "id": "next-comment",
+      "label": "Next comment",
+      "short": "Next comment",
+      "group": "Comments",
+      "ex": [
+        ":NextComment"
+      ],
+      "args": null,
+      "keys": [
+        "]t"
+      ]
+    },
+    {
+      "id": "prev-comment",
+      "label": "Previous comment",
+      "short": "Previous comment",
+      "group": "Comments",
+      "ex": [
+        ":PrevComment"
+      ],
+      "args": null,
+      "keys": [
+        "[t"
+      ]
+    },
+    {
+      "id": "new-snippet",
+      "label": "New snippet after this one (in a document: open its last snippet board)",
+      "short": "New snippet / last board",
+      "group": "Snippets",
+      "ex": [
+        ":Snippet"
+      ],
+      "args": "title",
+      "keys": [
+        "␣s"
+      ]
+    },
+    {
+      "id": "copy-snippet",
+      "label": "Copy the snippet's LaTeX",
+      "short": "Copy snippet LaTeX",
+      "group": "Snippets",
+      "ex": [
+        ":CopySnippet"
+      ],
+      "args": null,
+      "keys": [
+        "␣y"
+      ]
+    },
+    {
+      "id": "copy-snippet-image",
+      "label": "Copy the snippet as an image",
+      "short": "Copy snippet image",
+      "group": "Snippets",
+      "ex": [
+        ":CopySnippetImage"
+      ],
+      "args": null,
+      "keys": [
+        "␣Y"
+      ]
+    },
+    {
+      "id": "export-snippet",
+      "label": "Export the snippet as a PDF",
+      "short": "Export the snippet as a PDF",
+      "group": "Snippets",
+      "ex": [
+        ":ExportSnippet"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "send-snippet",
+      "label": "Add the snippet to another document",
+      "short": "Add the snippet to another document",
+      "group": "Snippets",
+      "ex": [
+        ":SendSnippet"
+      ],
+      "args": "document [file]",
+      "keys": []
+    },
+    {
+      "id": "snippet-this",
+      "label": "Try variants of the figure at the cursor on a snippet board (on a board: back to the figure)",
+      "short": "Snippet board for figure",
+      "group": "Snippets",
+      "ex": [
+        ":SnippetThis"
+      ],
+      "args": "[board name]",
+      "keys": [
+        "␣S"
+      ]
+    },
+    {
+      "id": "boards",
+      "label": "List the document's snippet boards (pick one to open)",
+      "short": "List the document's snippet boards",
+      "group": "Snippets",
+      "ex": [
+        ":Boards"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "board",
+      "label": "Open a snippet board by name",
+      "short": "Open a snippet board by name",
+      "group": "Snippets",
+      "ex": [
+        ":Board"
+      ],
+      "args": "name",
+      "keys": []
+    },
+    {
+      "id": "board-back",
+      "label": "Back from a snippet board to its figure",
+      "short": "Back from a snippet board to its figure",
+      "group": "Snippets",
+      "ex": [
+        ":BoardBack"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "dup-snippet",
+      "label": "Duplicate the variant (on a board)",
+      "short": "Duplicate the variant",
+      "group": "Snippets",
+      "ex": [
+        ":Dup"
+      ],
+      "args": "[title]",
+      "keys": []
+    },
+    {
+      "id": "promote",
+      "label": "Put the variant into the board's figure (! replaces a figure changed since; in a class: ask Claude to make the variant the default)",
+      "short": "Put the variant into the board's figure",
+      "group": "Snippets",
+      "ex": [
+        ":Promote"
+      ],
+      "args": "[title]",
+      "keys": []
+    },
+    {
+      "id": "keep-only",
+      "label": "Keep only this variant on the board",
+      "short": "Keep only this variant on the board",
+      "group": "Snippets",
+      "ex": [
+        ":KeepOnly"
+      ],
+      "args": "[title]",
+      "keys": []
+    },
+    {
+      "id": "delete-snippet",
+      "label": "Delete the variant from the board",
+      "short": "Delete the variant from the board",
+      "group": "Snippets",
+      "ex": [
+        ":DeleteSnippet"
+      ],
+      "args": "[title]",
+      "keys": []
+    },
+    {
+      "id": "board-delete",
+      "label": "Delete the snippet board (its history keeps it)",
+      "short": "Delete the snippet board",
+      "group": "Snippets",
+      "ex": [
+        ":BoardDelete"
+      ],
+      "args": "[name]",
+      "keys": []
+    },
+    {
+      "id": "edit-in-place",
+      "label": "Edit the figure at the cursor in place, with a preview of just that figure that rebuilds in about a second (again: stop)",
+      "short": "Edit figure in place",
+      "group": "Snippets",
+      "ex": [
+        ":EditInPlace",
+        ":Live"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "variants",
+      "label": "Ask Claude for variants of the board's figure (in a class: list its variants)",
+      "short": "Ask Claude for variants of the board's figure",
+      "group": "Snippets",
+      "ex": [
+        ":Variants"
+      ],
+      "args": "[n] [what to try]",
+      "keys": []
+    },
+    {
+      "id": "next-snippet",
+      "label": "Next snippet",
+      "short": "Next snippet",
+      "group": "Snippets",
+      "ex": [
+        ":NextSnippet"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "prev-snippet",
+      "label": "Previous snippet",
+      "short": "Previous snippet",
+      "group": "Snippets",
+      "ex": [
+        ":PrevSnippet"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "new-class",
+      "label": "New document class",
+      "short": "New Document Class",
+      "group": "Classes",
+      "ex": [
+        ":NewClass"
+      ],
+      "args": "[name]",
+      "keys": []
+    },
+    {
+      "id": "link-class",
+      "label": "Import a class from a GitHub repo and keep it in sync",
+      "short": "Import a class from a GitHub repo and keep it in sync",
+      "group": "Classes",
+      "ex": [
+        ":LinkClass"
+      ],
+      "args": "owner/repo | url",
+      "keys": []
+    },
+    {
+      "id": "specimen",
+      "label": "Show a specimen of the class in the preview (add: put it in the class's list)",
+      "short": "Show a specimen of the class in the preview",
+      "group": "Classes",
+      "ex": [
+        ":Specimen"
+      ],
+      "args": "[name] | add name",
+      "keys": []
+    },
+    {
+      "id": "build-specimens",
+      "label": "Build all the class's specimens (all: in every variant)",
+      "short": "Build all the class's specimens",
+      "group": "Classes",
+      "ex": [
+        ":Specimens"
+      ],
+      "args": "[all]",
+      "keys": []
+    },
+    {
+      "id": "class-variant",
+      "label": "Show the specimen in a variant of the class (:Variants lists them in a class)",
+      "short": "Show the specimen in a variant of the class",
+      "group": "Classes",
+      "ex": [
+        ":Variant"
+      ],
+      "args": "name",
+      "keys": []
+    },
+    {
+      "id": "compare",
+      "label": "Compare the specimen's first page in every variant",
+      "short": "Compare the specimen's first page in every variant",
+      "group": "Classes",
+      "ex": [
+        ":Compare"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "class-problem",
+      "label": "Go to the specimen's first problem in the class",
+      "short": "Go to the specimen's first problem in the class",
+      "group": "Classes",
+      "ex": [
+        ":ClassProblem"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "class-github",
+      "label": "The class's GitHub repo: make or link one, sync, or settle a conflict",
+      "short": "The class's GitHub repo",
+      "group": "Classes",
+      "ex": [
+        ":GitHub"
+      ],
+      "args": "[owner/repo | sync | ours | theirs | markers | unlink]",
+      "keys": []
+    },
+    {
+      "id": "class-release",
+      "label": "Tag a release of the class (vX.Y), pushed to GitHub when linked",
+      "short": "Tag a release of the class",
+      "group": "Classes",
+      "ex": [
+        ":ClassRelease"
+      ],
+      "args": "version",
+      "keys": []
+    },
+    {
+      "id": "use-class",
+      "label": "Classes this document uses; with a name, use that class (pinned; ref live follows it)",
+      "short": "Classes this document uses; with a name",
+      "group": "Classes",
+      "ex": [
+        ":Class"
+      ],
+      "args": "[name [main | vX.Y | live]]",
+      "keys": []
+    },
+    {
+      "id": "class-update",
+      "label": "Move the document's class pins to the newest commit",
+      "short": "Move the document's class pins to the newest commit",
+      "group": "Classes",
+      "ex": [
+        ":ClassUpdate"
+      ],
+      "args": "[name]",
+      "keys": []
+    },
+    {
+      "id": "class-usage",
+      "label": "Which documents use this class, at which commit",
+      "short": "Which documents use this class",
+      "group": "Classes",
+      "ex": [
+        ":ClassUsage"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "theme",
+      "label": "Switch between the light and dark theme",
+      "short": "Light / dark theme",
+      "group": "View",
+      "ex": [
+        ":Theme"
+      ],
+      "args": "light | dark | system",
+      "keys": [
+        "␣t",
+        "⌘⇧T"
+      ]
+    },
+    {
+      "id": "check-updates",
+      "label": "Check for updates",
+      "short": "Check for updates",
+      "group": "View",
+      "ex": [
+        ":Update",
+        ":CheckUpdates"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "restart-update",
+      "label": "Restart to install the downloaded update",
+      "short": "Restart to install the downloaded update",
+      "group": "View",
+      "ex": [
+        ":Restart"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "settings",
+      "label": "Settings",
+      "short": "Settings",
+      "group": "View",
+      "ex": [
+        ":Settings",
+        ":Prefs"
+      ],
+      "args": null,
+      "keys": [
+        "␣,",
+        "⌘,"
+      ]
+    }
+  ],
   "chat": {
     "models": [
       {
