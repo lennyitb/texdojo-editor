@@ -48,7 +48,8 @@ import Sparkle
     }
     #else
     nonisolated func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock: @escaping () -> Void) -> Bool {
-        MainActor.assumeIsolated { installNow = immediateInstallationBlock }
+        nonisolated(unsafe) let install = immediateInstallationBlock // Sparkle calls this on the main thread, and so do we
+        MainActor.assumeIsolated { installNow = install }
         return true
     }
     #endif
