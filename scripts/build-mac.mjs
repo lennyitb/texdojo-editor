@@ -30,3 +30,6 @@ copyFileSync("node_modules/pdfjs-dist/build/pdf.worker.min.mjs", `${out}/pdf.wor
 copyFileSync("src/web/editor.html", `${out}/editor.html`);
 copyFileSync("src/web/chat.html", `${out}/chat.html`);
 copyFileSync("src/renderer/app.css", `${out}/app.css`);
+// the welcome title's face: app.css finds it at ./fonts/, the app registers it at launch
+mkdirSync(`${out}/fonts`, { recursive: true });
+copyFileSync("src/renderer/fonts/Rosarivo-Regular.ttf", `${out}/fonts/Rosarivo-Regular.ttf`);

@@ -1,6 +1,7 @@
 // The app: its windows (one per document), the menu bar, the theme and quitting.
 
 import AppKit
+import CoreText
 import SwiftUI
 import UserNotifications
 
@@ -17,6 +18,8 @@ import UserNotifications
     func applicationDidFinishLaunching(_ note: Notification) {
         Prefs.register()
         applyTheme()
+        // the welcome title's face, from the web app (scripts/build-mac.mjs puts it there)
+        if let font = Bundle.main.url(forResource: "Rosarivo-Regular", withExtension: "ttf", subdirectory: "Web/fonts") { CTFontManagerRegisterFontsForURL(font as CFURL, .process, nil) }
         let scene = NSHostingSceneRepresentation { Settings { SettingsView { [weak self] in self?.showSignIn(nil) } } }
         NSApp.addSceneRepresentation(scene)
         settings = scene

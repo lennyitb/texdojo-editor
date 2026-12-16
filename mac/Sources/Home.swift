@@ -264,7 +264,7 @@ private struct Welcome: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("TeX dojo").font(.largeTitle.bold())
+                    Text("TeX dojo").font(.custom("Rosarivo", size: 40)) // the web app's welcome title
                     Text("\(home.docs.count) document\(home.docs.count == 1 ? "" : "s")" + (home.server.isEmpty ? "" : " on \(home.server)")).foregroundStyle(.secondary)
                 }
                 HStack(spacing: 10) {

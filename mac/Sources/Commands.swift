@@ -190,6 +190,8 @@ extension DocumentWindow {
     func updateTitle() {
         let page = model.page
         window?.title = showsHome ? "TeX dojo" : page.doc?.title ?? "TeX dojo"
+        // the welcome screen says it in large type; the Window menu still has the name
+        window?.titleVisibility = showsHome ? .hidden : .visible
         window?.subtitle = showsHome ? "" : page.doc.map { ([$0.kind == "class" ? "Class \($0.slug)" : $0.slug, String(page.commit.prefix(7)), page.unsaved].filter { !$0.isEmpty }).joined(separator: " · ") } ?? ""
         window?.isDocumentEdited = page.tabs.contains(where: \.dirty)
     }
