@@ -6,7 +6,7 @@ Push a version tag and GitHub Actions builds the app on a macOS runner and publi
 release (`.github/workflows/release.yml`). The update files (.zip, blockmap, `latest-mac.yml`) go
 up first, about a minute after the tag, so **Check for updates** in the app finds the new version
 right away. Notarization (2 to 3 minutes at Apple) and `TeX-dojo-<version>-arm64.dmg` follow in
-the same run:
+the same run. The same tag adds the native app (`docs/native.md`):
 
 ```
 git tag v0.2.0 && git push origin v0.2.0

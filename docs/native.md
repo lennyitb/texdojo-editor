@@ -46,6 +46,22 @@ It signs in with, in this order, `TEXDOJO_URL` and `TEXDOJO_TOKEN`, the login ty
 - The palette is a panel of its own, so it takes the keys while the window stays the main one. vim's `:` line shows in the same panel without taking them: it is still the editor's.
 - The comment threads belong to the editor page, where they move with the text. Servers before the `.texdojo/comments.json` fix refuse them; both apps then save the text without them and say so.
 
+## Keeping both apps
+
+Electron and the native app are both kept, from one copy of the TypeScript.
+
+| Change | Reaches |
+| --- | --- |
+| `src/vim`, `src/shared`, and from `src/renderer` the editor, PDF pane, comments, snippets and autosave | both |
+| `src/main`, and the rest of `src/renderer` (`app.ts`, `home.ts`, `classes.ts`, `chat.ts`, the CSS) | Electron |
+| `src/web`, `mac` | native |
+
+- Menus, toolbar, keys and tooltips come from `src/shared/layout.ts` and `commands.ts`. Run `npm run layout` after changing them; a test fails until you do.
+- Something only one app needs goes behind its host interface (`SnippetHost`, `AutosaveHost`, the bridge), not behind a check for which app it is.
+- What both apps show but build apart (the chat's transcript, home, classes, the palette) has to be changed twice. The Swift file names its Electron counterpart at the top.
+- Pull requests run `npm test` and the Electron bundle (`ci.yml`), and the native build and Swift tests when its sources change (`native-release.yml`). The gates below run only by hand: they need a server and a screen.
+- One `v*` tag releases both, into one GitHub release. `release.yml` tests, makes the release and adds `TeX-dojo-<version>-arm64-mac.zip`, its blockmap, `latest-mac.yml` and the `.dmg`; `native-release.yml` waits for it and adds `TeX-dojo-native-<version>.zip`. Each app updates only from its own feed, `latest-mac.yml` or the appcast.
+
 ## Updates and releases
 
 `.github/workflows/native-release.yml` builds, tests, signs and notarizes the app on pull requests that touch it, and on `v*` tags adds `TeX-dojo-native-<version>.zip` to the release that `release.yml` makes for the Electron app. It then writes `native/appcast.xml` in `lennyitb/texdojo-homepage`, whose `main` is texdojo.lenny.zone. A tag publishes nothing native until the owner has run `mac/setup-updates.sh` once, which makes the update key and the homepage key and stores both as repository secrets.
