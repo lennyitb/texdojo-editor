@@ -92,7 +92,9 @@ struct ChatTitle: View {
                 Button("Past Chats…") { run("chats") }
             } label: { Text(chat.title).fontWeight(.semibold).lineLimit(1) }
                 .menuStyle(.button).buttonStyle(.borderless)
-                .frame(maxWidth: 230).fixedSize()
+                // shrinks (truncating) before the toolbar would push New Chat or Past Chats into
+                // its overflow menu
+                .frame(minWidth: 48, maxWidth: 230)
         } else { Text("New Chat").fontWeight(.semibold).padding(.horizontal, 6) }
     }
 }

@@ -981,14 +981,19 @@ final class KeyWindow: NSWindow {
         if id == .chatTitle {
             item.label = "Chat"
             let view = NSHostingView(rootView: ChatTitle(model: model, chats: chats) { [weak self] in self?.run($0) })
-            view.sizingOptions = [.intrinsicContentSize]
+            view.sizingOptions = [.minSize, .intrinsicContentSize]
+            // a narrow inspector truncates the title rather than overflowing the buttons
+            view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             item.view = view
             item.isBordered = false
+            item.visibilityPriority = .low
             return item
         }
         let (name, symbol, command) = id == .newChat ? ("New Chat", "plus", "new-chat") : ("Past Chats", "clock", "chats")
         item.label = name
         item.toolTip = command == "new-chat" ? "New Chat (␣ n)" : "Past Chats (:Chats)"
+        // never in the toolbar's overflow (») menu: the title gives way first
+        item.visibilityPriority = .user
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)
         item.isBordered = true
         item.target = self
