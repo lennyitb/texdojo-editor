@@ -28,6 +28,9 @@ import WebKit
     var version: ShownVersion?
     var claude: ClaudeActivity?
     var chatBox = ChatBoxState()
+    /// Which of the two vim editors had the keys last: the chat box or the document's editor.
+    /// The other one's mode badge is gray.
+    var chatBoxActive = false
     /// The ␣ overlay, once it shows.
     var overlay: Leader?
 
@@ -154,7 +157,12 @@ final class KeyWindow: NSWindow {
         sidebar.eject = { [weak self] in self?.eject($0) }
         sidebar.drag = { [weak self] in self?.dragOut($0) ?? NSItemProvider() }
         window.keyDown = { [weak self] in self?.leaderKey($0) ?? false }
-        responder = window.observe(\.firstResponder) { [weak self] _, _ in Task { @MainActor in self?.updateLeader() } }
+        responder = window.observe(\.firstResponder) { [weak self] _, _ in
+            Task { @MainActor in
+                self?.updateLeader()
+                self?.followActiveEditor()
+            }
+        }
 
         // its own identifier: toolbars that share one copy each other's items, and each window
         // puts in and takes out its own (updateToolbar)
@@ -778,6 +786,13 @@ final class KeyWindow: NSWindow {
     }
 
     /// Shows the overlay a while after ␣, and follows or hides it from then on.
+    /// The editor or the chat box, whichever took the keys last, keeps its mode badge in color.
+    private func followActiveEditor() {
+        let at = window?.firstResponder
+        if at === chatBox.webView, !model.chatBoxActive { model.chatBoxActive = true }
+        if at === bridge.webView, model.chatBoxActive { model.chatBoxActive = false }
+    }
+
     private func updateLeader() {
         let pane = focusedPane
         let next: Leader? = switch window?.firstResponder {

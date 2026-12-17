@@ -457,7 +457,7 @@ private struct Composer: View {
                 WebBox(view: input).frame(height: min(max(model.chatBox.height, 36), 200))
                 HStack(spacing: 6) {
                     // the mode keeps its whole name; a long : line gives way from its start
-                    ModeBadge(mode: model.chatBox.mode, text: model.chatBox.cmdline.isEmpty ? nil : model.chatBox.cmdline)
+                    ModeBadge(mode: model.chatBox.mode, text: model.chatBox.cmdline.isEmpty ? nil : model.chatBox.cmdline, active: model.chatBoxActive)
                         .lineLimit(1).truncationMode(.head)
                         .fixedSize(horizontal: model.chatBox.cmdline.isEmpty, vertical: false)
                         .layoutPriority(2)
