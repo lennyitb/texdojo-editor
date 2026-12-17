@@ -96,7 +96,7 @@ final class KeyWindow: NSWindow {
     }
 }
 
-@MainActor final class DocumentWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSToolbarItemValidation, EditorBridgeDelegate, ChatHost, HomeHost, PaletteHost, WorkshopHost {
+@MainActor final class DocumentWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSToolbarItemValidation, NSSplitViewDelegate, EditorBridgeDelegate, ChatHost, HomeHost, PaletteHost, WorkshopHost {
     let model = WindowModel()
     let bridge = EditorBridge()
     let preview: Preview
@@ -192,6 +192,7 @@ final class KeyWindow: NSWindow {
         }
         split.isVertical = true
         split.dividerStyle = .thin
+        split.delegate = self // only for the divider's wider grab area
         let left = column(tabs, bridge.webView)
         split.addArrangedSubview(left)
         let right = column(bar, preview.pane.webView)
@@ -885,6 +886,14 @@ final class KeyWindow: NSWindow {
     }
 
     func windowDidResignKey(_ note: Notification) { bridge.send("flush") }
+
+    /// The editor/preview divider stays a thin line, but it can be grabbed this far either side of it.
+    static let dividerGrab: CGFloat = 12
+
+    func splitView(_ splitView: NSSplitView, effectiveRect proposed: NSRect, forDrawnRect drawn: NSRect, ofDividerAt index: Int) -> NSRect {
+        guard splitView === split else { return proposed }
+        return drawn.insetBy(dx: -Self.dividerGrab, dy: 0).union(proposed)
+    }
 
     // ------------------------------------------------------------------ toolbar
 
