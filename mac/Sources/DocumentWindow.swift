@@ -906,16 +906,19 @@ final class KeyWindow: NSWindow {
     /// leave its glass behind, and hidden ones still kept the trailing group off the edge.
     private var toolbarNow: [NSToolbarItem.Identifier] {
         let home = showsHome
-        // the preview's views sit over the preview, from the editor's edge, as Finder's view
-        // picker sits in its toolbar
-        let main: [NSToolbarItem.Identifier] = home ? [] : [.home, .sidebarTrackingSeparator, .previewSeparator, .previewTabs] + Self.toolbarItems.map(\.id).filter { ![.home, .documents].contains($0) }
+        // the preview's views are parked on the trailing side, right before the next group (the
+        // build status and buttons), wherever the editor/preview divider is: dragging the preview
+        // narrower than the picker leaves the picker where it is
+        var commands = Self.toolbarItems.map(\.id).filter { ![.home, .documents].contains($0) }
+        commands.insert(.previewTabs, at: (commands.firstIndex(of: .flexibleSpace) ?? -1) + 1)
+        let main: [NSToolbarItem.Identifier] = home ? [] : [.home, .sidebarTrackingSeparator] + commands
         let chat: [NSToolbarItem.Identifier] = home || inspector.isCollapsed ? [] : [.inspectorTrackingSeparator] + (model.side == .comments ? [.chatTitle] : Self.chatItems)
         return [.toggleSidebar, .space] + (home ? [.sidebarTrackingSeparator] : []) + main + chat
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarNow }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .space, .flexibleSpace, .home, .sidebarTrackingSeparator, .previewSeparator, .previewTabs, .inspectorTrackingSeparator] + Self.toolbarItems.map(\.id) + Self.chatItems
+        [.toggleSidebar, .space, .flexibleSpace, .home, .sidebarTrackingSeparator, .previewTabs, .inspectorTrackingSeparator] + Self.toolbarItems.map(\.id) + Self.chatItems
     }
 
     /// Makes the toolbar hold `toolbarNow`: what differs after the shared start goes and comes back.
@@ -995,7 +998,6 @@ final class KeyWindow: NSWindow {
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar: Bool) -> NSToolbarItem? {
         if [.chatTitle, .newChat, .pastChats].contains(id) { return chatItem(id) }
-        if id == .previewSeparator { return NSTrackingSeparatorToolbarItem(identifier: id, splitView: split, dividerIndex: 0) }
         if id == .previewTabs { return previewTabsItem() }
         guard let spec = Self.toolbarItems.first(where: { $0.id == id })?.item else { return nil }
         let item = NSToolbarItem(itemIdentifier: id)
@@ -1026,5 +1028,5 @@ extension NSHostingView: SizedByWindow {}
 private extension NSToolbarItem.Identifier {
     static let chatTitle = Self("chat-title"), newChat = Self("new-chat"), pastChats = Self("past-chats")
     static let home = Self("home"), documents = Self("documents")
-    static let previewSeparator = Self("preview-separator"), previewTabs = Self("preview-tabs")
+    static let previewTabs = Self("preview-tabs")
 }
