@@ -269,13 +269,21 @@ private struct ToolsRow: View {
                             if let r = t.result, !r.isEmpty { block(r.count > 6000 ? r.prefix(6000) + "\n…" : r) }
                         }
                     } label: {
-                        Text("\(Text(t.name).fontWeight(.semibold)) \(t.summary)").font(.caption.monospaced()).lineLimit(1).foregroundStyle(t.failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        HStack(spacing: 5) {
+                            Text("\(Text(t.name).fontWeight(.semibold)) \(t.summary)").font(.caption.monospaced()).lineLimit(1).foregroundStyle(.secondary)
+                            if t.failed { FailedMark(help: "This call reported an error") }
+                        }
                     }
                 }
             }
             .padding(.top, 4)
         } label: {
-            Text(activitySummary(tools)).font(.callout).foregroundStyle(tools.contains(where: \.failed) ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary)).lineLimit(1)
+            // A failed command is routine for an agent (a grep with no match, a probe), so it gets a
+            // quiet mark, not a red line; the web version mutes it the same way.
+            HStack(spacing: 5) {
+                Text(activitySummary(tools)).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                if tools.contains(where: \.failed) { FailedMark(help: "A call in here reported an error; Claude usually carries on") }
+            }
         }
     }
 
@@ -284,6 +292,18 @@ private struct ToolsRow: View {
             .frame(maxWidth: .infinity, maxHeight: 240, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
             .background(.primary.opacity(0.05), in: .rect(cornerRadius: 6))
+    }
+}
+
+/// The small, quiet sign on a tool call that exited with an error.
+private struct FailedMark: View {
+    let help: String
+    var body: some View {
+        Image(systemName: "exclamationmark.circle")
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(.tertiary)
+            .help(help)
+            .accessibilityLabel("Reported an error")
     }
 }
 
