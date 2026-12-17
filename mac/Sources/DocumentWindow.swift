@@ -28,6 +28,9 @@ import WebKit
     var version: ShownVersion?
     var claude: ClaudeActivity?
     var chatBox = ChatBoxState()
+    /// Which of the two vim editors had the keys last: the chat box or the document's editor.
+    /// The other one's mode badge is gray.
+    var chatBoxActive = false
     /// The ␣ overlay, once it shows.
     var overlay: Leader?
 
@@ -96,7 +99,7 @@ final class KeyWindow: NSWindow {
     }
 }
 
-@MainActor final class DocumentWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSToolbarItemValidation, EditorBridgeDelegate, ChatHost, HomeHost, PaletteHost, WorkshopHost {
+@MainActor final class DocumentWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSToolbarItemValidation, NSSplitViewDelegate, EditorBridgeDelegate, ChatHost, HomeHost, PaletteHost, WorkshopHost {
     let model = WindowModel()
     let bridge = EditorBridge()
     let preview: Preview
@@ -154,7 +157,12 @@ final class KeyWindow: NSWindow {
         sidebar.eject = { [weak self] in self?.eject($0) }
         sidebar.drag = { [weak self] in self?.dragOut($0) ?? NSItemProvider() }
         window.keyDown = { [weak self] in self?.leaderKey($0) ?? false }
-        responder = window.observe(\.firstResponder) { [weak self] _, _ in Task { @MainActor in self?.updateLeader() } }
+        responder = window.observe(\.firstResponder) { [weak self] _, _ in
+            Task { @MainActor in
+                self?.updateLeader()
+                self?.followActiveEditor()
+            }
+        }
 
         // its own identifier: toolbars that share one copy each other's items, and each window
         // puts in and takes out its own (updateToolbar)
@@ -192,6 +200,7 @@ final class KeyWindow: NSWindow {
         }
         split.isVertical = true
         split.dividerStyle = .thin
+        split.delegate = self // only for the divider's wider grab area
         let left = column(tabs, bridge.webView)
         split.addArrangedSubview(left)
         let right = column(bar, preview.pane.webView)
@@ -777,6 +786,13 @@ final class KeyWindow: NSWindow {
     }
 
     /// Shows the overlay a while after ␣, and follows or hides it from then on.
+    /// The editor or the chat box, whichever took the keys last, keeps its mode badge in color.
+    private func followActiveEditor() {
+        let at = window?.firstResponder
+        if at === chatBox.webView, !model.chatBoxActive { model.chatBoxActive = true }
+        if at === bridge.webView, model.chatBoxActive { model.chatBoxActive = false }
+    }
+
     private func updateLeader() {
         let pane = focusedPane
         let next: Leader? = switch window?.firstResponder {
@@ -886,6 +902,14 @@ final class KeyWindow: NSWindow {
 
     func windowDidResignKey(_ note: Notification) { bridge.send("flush") }
 
+    /// The editor/preview divider stays a thin line, but it can be grabbed this far either side of it.
+    static let dividerGrab: CGFloat = 12
+
+    func splitView(_ splitView: NSSplitView, effectiveRect proposed: NSRect, forDrawnRect drawn: NSRect, ofDividerAt index: Int) -> NSRect {
+        guard splitView === split else { return proposed }
+        return drawn.insetBy(dx: -Self.dividerGrab, dy: 0).union(proposed)
+    }
+
     // ------------------------------------------------------------------ toolbar
 
     /// The toolbar's commands in LAYOUT.toolbar's order, and the build status. Its other status
@@ -906,16 +930,19 @@ final class KeyWindow: NSWindow {
     /// leave its glass behind, and hidden ones still kept the trailing group off the edge.
     private var toolbarNow: [NSToolbarItem.Identifier] {
         let home = showsHome
-        // the preview's views sit over the preview, from the editor's edge, as Finder's view
-        // picker sits in its toolbar
-        let main: [NSToolbarItem.Identifier] = home ? [] : [.home, .sidebarTrackingSeparator, .previewSeparator, .previewTabs] + Self.toolbarItems.map(\.id).filter { ![.home, .documents].contains($0) }
+        // the preview's views are parked on the trailing side, right before the next group (the
+        // build status and buttons), wherever the editor/preview divider is: dragging the preview
+        // narrower than the picker leaves the picker where it is
+        var commands = Self.toolbarItems.map(\.id).filter { ![.home, .documents].contains($0) }
+        commands.insert(.previewTabs, at: (commands.firstIndex(of: .flexibleSpace) ?? -1) + 1)
+        let main: [NSToolbarItem.Identifier] = home ? [] : [.home, .sidebarTrackingSeparator] + commands
         let chat: [NSToolbarItem.Identifier] = home || inspector.isCollapsed ? [] : [.inspectorTrackingSeparator] + (model.side == .comments ? [.chatTitle] : Self.chatItems)
         return [.toggleSidebar, .space] + (home ? [.sidebarTrackingSeparator] : []) + main + chat
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarNow }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .space, .flexibleSpace, .home, .sidebarTrackingSeparator, .previewSeparator, .previewTabs, .inspectorTrackingSeparator] + Self.toolbarItems.map(\.id) + Self.chatItems
+        [.toggleSidebar, .space, .flexibleSpace, .home, .sidebarTrackingSeparator, .previewTabs, .inspectorTrackingSeparator] + Self.toolbarItems.map(\.id) + Self.chatItems
     }
 
     /// Makes the toolbar hold `toolbarNow`: what differs after the shared start goes and comes back.
@@ -978,14 +1005,19 @@ final class KeyWindow: NSWindow {
         if id == .chatTitle {
             item.label = "Chat"
             let view = NSHostingView(rootView: ChatTitle(model: model, chats: chats) { [weak self] in self?.run($0) })
-            view.sizingOptions = [.intrinsicContentSize]
+            view.sizingOptions = [.minSize, .intrinsicContentSize]
+            // a narrow inspector truncates the title rather than overflowing the buttons
+            view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             item.view = view
             item.isBordered = false
+            item.visibilityPriority = .low
             return item
         }
         let (name, symbol, command) = id == .newChat ? ("New Chat", "plus", "new-chat") : ("Past Chats", "clock", "chats")
         item.label = name
         item.toolTip = command == "new-chat" ? "New Chat (␣ n)" : "Past Chats (:Chats)"
+        // never in the toolbar's overflow (») menu: the title gives way first
+        item.visibilityPriority = .user
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)
         item.isBordered = true
         item.target = self
@@ -995,7 +1027,6 @@ final class KeyWindow: NSWindow {
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar: Bool) -> NSToolbarItem? {
         if [.chatTitle, .newChat, .pastChats].contains(id) { return chatItem(id) }
-        if id == .previewSeparator { return NSTrackingSeparatorToolbarItem(identifier: id, splitView: split, dividerIndex: 0) }
         if id == .previewTabs { return previewTabsItem() }
         guard let spec = Self.toolbarItems.first(where: { $0.id == id })?.item else { return nil }
         let item = NSToolbarItem(itemIdentifier: id)
@@ -1026,5 +1057,5 @@ extension NSHostingView: SizedByWindow {}
 private extension NSToolbarItem.Identifier {
     static let chatTitle = Self("chat-title"), newChat = Self("new-chat"), pastChats = Self("past-chats")
     static let home = Self("home"), documents = Self("documents")
-    static let previewSeparator = Self("preview-separator"), previewTabs = Self("preview-tabs")
+    static let previewTabs = Self("preview-tabs")
 }

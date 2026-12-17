@@ -64,7 +64,7 @@ struct StatusBar: View {
     var body: some View {
         HStack(spacing: 12) {
             if !model.page.mode.isEmpty {
-                ModeBadge(mode: model.page.mode)
+                ModeBadge(mode: model.page.mode, active: !model.chatBoxActive)
                 Text("\(model.page.line):\(model.page.col)").foregroundStyle(.secondary)
             }
             if model.page.cmdline.isEmpty {
@@ -89,18 +89,21 @@ struct StatusBar: View {
 }
 
 /// The vim mode in the colors the web app gives it: normal in the accent, insert green,
-/// visual in the comments' orange, replace red.
+/// visual in the comments' orange, replace red. The badge of the editor that doesn't have the
+/// keys (the document's editor or the chat box) is gray, still naming its mode.
 struct ModeBadge: View {
     let mode: String
     var text: String?
+    var active = true
 
     var body: some View {
         Text(text ?? mode)
             .font(.system(size: 11, weight: .semibold, design: .monospaced))
-            .foregroundStyle(Self.ink(mode))
+            .foregroundStyle(active ? AnyShapeStyle(Self.ink(mode)) : AnyShapeStyle(.secondary))
             .padding(.horizontal, 6).padding(.vertical, 1)
-            .background(Self.color(mode), in: .rect(cornerRadius: 4))
-            .accessibilityLabel("Vim mode \(mode)")
+            .background(active ? AnyShapeStyle(Self.color(mode)) : AnyShapeStyle(.quaternary), in: .rect(cornerRadius: 4))
+            .animation(.easeOut(duration: 0.15), value: active)
+            .accessibilityLabel("Vim mode \(mode)" + (active ? "" : ", not the editor with the keys"))
     }
 
     static func color(_ mode: String) -> Color {

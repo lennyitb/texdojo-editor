@@ -81,7 +81,9 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 #source-pane { flex: 1; background: var(--panel); }
 /* sized by the window, not the panes: opening a sidebar narrows the source, not the pages */
 #pdf-pane { width: min(46vw, calc(100% - 300px)); flex: none; background: var(--room); }
-.split { width: 5px; flex: none; cursor: col-resize; background: var(--line); border-left: 2px solid var(--bg); border-right: 2px solid var(--bg); }
+.split { width: 5px; flex: none; cursor: col-resize; position: relative; z-index: 4; background: var(--line); border-left: 2px solid var(--bg); border-right: 2px solid var(--bg); }
+/* the bar stays 5px, but it can be grabbed 12px either side of it */
+.split::before { content: ""; position: absolute; top: 0; bottom: 0; left: -14px; right: -14px; cursor: col-resize; }
 .pane-head { height: 34px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .pane-title { font-weight: 600; }
 .pane.focused .pane-title { color: var(--accent); }

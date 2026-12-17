@@ -1,6 +1,7 @@
 // The floating sidebar: where to go in the home screen, and the outline and files of an open
 // document (src/renderer/outline.ts). Its keys are vim's.
 
+import AppKit
 import SwiftUI
 
 @MainActor @Observable final class Sidebar {
@@ -153,6 +154,7 @@ private struct DocumentSidebar: View {
                         .contentShape(.rect)
                         .simultaneousGesture(TapGesture().onEnded { sidebar.tapped(row) })
                         .modifier(Dragged(file: file(row), provider: sidebar.drag))
+                        .contextMenu { RowMenu(row: row, sidebar: sidebar) }
                 }
                 .listStyle(.sidebar)
                 .onChange(of: sidebar.selection) { _, id in if let id { scroller.scrollTo(id) } }
@@ -203,6 +205,58 @@ private struct DocumentSidebar: View {
         let file: String?
         let provider: (String) -> NSItemProvider
         func body(content: Content) -> some View { if let file { content.onDrag { provider(file) } } else { content } }
+    }
+}
+
+/// A file's, folder's or volume's right-click menu.
+private struct RowMenu: View {
+    let row: Sidebar.Row
+    let sidebar: Sidebar
+
+    var body: some View {
+        switch row.kind {
+        case .entry: EmptyView()
+        case .file(let isBinary):
+            let inVolume = row.id.hasPrefix("/volumes/")
+            if !isBinary { Button("Open") { sidebar.open(row) } }
+            copy(row.id)
+            if !inVolume, let tex = Self.reference(row.id) { Button("Copy \(tex.kind)") { Self.paste(tex.text) } }
+            Divider()
+            if !inVolume { files() }
+        case .folder(let isOpen):
+            Button(isOpen ? "Close Folder" : "Open Folder") { sidebar.toggle(row.id) }
+            copy(String(row.id.dropLast()))
+            Divider()
+            files()
+        case .volume(let v):
+            Button(sidebar.opened.contains(row.id) ? "Close Folder" : "Open Folder") { sidebar.toggle(row.id) }
+            copy(row.id)
+            Divider()
+            Button("Eject \(v.name)") { sidebar.eject(v.name) }
+        }
+    }
+
+    private func copy(_ path: String) -> some View { Button("Copy Path") { Self.paste(path) } }
+
+    @ViewBuilder private func files() -> some View {
+        Button("Add Files…") { sidebar.run("add-files") }
+        Button("Attach Folder Read-Only…") { sidebar.run("attach") }
+    }
+
+    /// How a document would use the file: \input for TeX, \includegraphics for a picture.
+    static func reference(_ path: String) -> (kind: String, text: String)? {
+        let ext = (path as NSString).pathExtension.lowercased(), bare = (path as NSString).deletingPathExtension
+        switch ext {
+        case "tex": return ("\\input", "\\input{\(bare)}")
+        case "pdf", "png", "jpg", "jpeg", "eps": return ("\\includegraphics", "\\includegraphics{\(path)}")
+        case "bib": return ("\\addbibresource", "\\addbibresource{\(path)}")
+        default: return nil
+        }
+    }
+
+    private static func paste(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 }
 
