@@ -36,6 +36,8 @@ import WebKit
     var chatBoxActive = false
     /// The ␣ overlay, once it shows.
     var overlay: Leader?
+    /// ␣x file mode: the files list has the keys and the overlay lists them.
+    var fileMode = false
 
     /// The snippet board on screen in the editor.
     var board: String?
@@ -158,6 +160,7 @@ final class KeyWindow: NSWindow {
         history.showChanges = { [weak self] v in self?.showChanges(v) }
         history.showPDF = { [weak self] v in Task { await self?.preview.show(version: v.commit, label: age(v.time)) } }
         sidebar.run = { [weak self] in self?.run($0) }
+        sidebar.command = { [weak self] id, args, bang in self?.run(id, args, bang: bang) }
         sidebar.openFile = { [weak self] in self?.openFile($0) }
         sidebar.go = { [weak self] in self?.go(to: $0, line: $1) }
         sidebar.leave = { [weak self] in self?.focusEditor() }
@@ -168,6 +171,8 @@ final class KeyWindow: NSWindow {
             Task { @MainActor in
                 self?.updateLeader()
                 self?.followActiveEditor()
+                // file mode ends once the files list gives up the keys
+                if let self, self.model.fileMode, !self.sidebarHasKeys { self.model.fileMode = false }
             }
         }
 
@@ -415,6 +420,7 @@ final class KeyWindow: NSWindow {
 
     /// Two steps: the web view takes the keys, then the page puts the caret in CodeMirror.
     func focusEditor() {
+        model.fileMode = false
         guard !showsHome else { return focusHome() }
         window?.makeFirstResponder(bridge.webView)
         bridge.send("focus")

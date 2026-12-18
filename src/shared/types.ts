@@ -105,6 +105,39 @@ export interface PromoteResult {
   message: string;
 }
 
+/** One step of POST /documents/{id}/files/ops. A path ending in / is a folder. */
+export type FileOp =
+  | { op: "move"; from: string; to: string }
+  | { op: "delete"; path: string }
+  | { op: "create"; path: string; text?: string }
+  | { op: "restore"; path: string; rev: string };
+
+export interface FileOpsRequest {
+  ops: FileOp[];
+  /** Rewrite \input, \includegraphics and the like that name a renamed file (the server's default). */
+  update_refs?: boolean;
+  /** The main file afterwards: needed to delete the main file. */
+  main?: string;
+  message?: string;
+}
+
+/** What one file operation did: one commit on main. */
+export interface FileOpsResult {
+  commit: string;
+  committed: boolean;
+  renamed: [string, string][];
+  deleted: string[];
+  created: string[];
+  main: string;
+  refs: { file: string; count: number }[];
+}
+
+/** GET /documents/{id}/files?since=: what happened to files between two versions. */
+export interface FileChanges {
+  renamed: [string, string][];
+  deleted: string[];
+}
+
 /** POST /documents/{id}/unwrap: the joined text and how many line breaks went. */
 export interface UnwrapResult {
   text: string;
@@ -426,6 +459,10 @@ export interface Bridge {
   promote(id: string, name: string, snippet: string, force?: boolean): Promise<PromoteResult>;
   /** Joins hard-wrapped prose lines of a .tex file's text (lines from..to, 1-based; all when left out). Saves nothing. */
   unwrap(id: string, path: string, text: string, from?: number, to?: number): Promise<UnwrapResult>;
+  /** Renames, deletes and creates files as one commit on main (the server works on its own copy). */
+  fileOps(id: string, req: FileOpsRequest): Promise<FileOpsResult>;
+  /** Files renamed and deleted on main since `since` (a commit). */
+  fileChanges(id: string, since: string): Promise<FileChanges>;
   /** Opens the system print dialog for pages drawn by the renderer; false if cancelled. */
   print(title: string, pages: PrintPage[]): Promise<boolean>;
   /** Starts dragging document files out of the window (call from dragstart). */

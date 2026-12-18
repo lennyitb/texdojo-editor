@@ -2,7 +2,7 @@
 // never leaves this process.
 
 import { gunzipSync, gzipSync } from "node:zlib";
-import type { AcceptMode, AgentRun, Board, BoardCreated, NewBoard, PromoteResult, SnippetBuild, DocEvent, DocumentInfo, RunEvent, RunTurn, SaveResult, Session, UnwrapResult, StartRun, StreamEvent, Version, Volume } from "../shared/types.js";
+import type { AcceptMode, AgentRun, Board, BoardCreated, NewBoard, PromoteResult, SnippetBuild, DocEvent, DocumentInfo, RunEvent, RunTurn, FileChanges, FileOpsRequest, FileOpsResult, SaveResult, Session, UnwrapResult, StartRun, StreamEvent, Version, Volume } from "../shared/types.js";
 import { readTar, writeTar, type TarEntry } from "./tar.js";
 
 export class ApiError extends Error {
@@ -214,6 +214,15 @@ export class Api {
 
   unwrap(id: string, path: string, text: string, from?: number, to?: number) {
     return this.post<UnwrapResult>(`/documents/${enc(id)}/unwrap`, { path, text, from, to });
+  }
+
+  fileOps(id: string, req: FileOpsRequest) {
+    return this.post<FileOpsResult>(`/documents/${enc(id)}/files/ops`, req);
+  }
+
+  async fileChanges(id: string, since: string): Promise<FileChanges> {
+    const r = await this.json<{ renamed?: [string, string][]; deleted?: string[] }>(`/documents/${enc(id)}/files?since=${enc(since)}`);
+    return { renamed: r.renamed ?? [], deleted: r.deleted ?? [] };
   }
 
   versions(id: string, limit = 50) {

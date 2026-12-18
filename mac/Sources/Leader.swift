@@ -55,8 +55,28 @@ struct LeaderOverlay: View {
     let model: WindowModel
     private static let places = ["source": "Editor", "pdf": "PDF", "agent": "Sidebar"]
 
+    /// File mode's keys (␣x), as FILE_KEYS in src/renderer/outline.ts lists them.
+    static let fileKeys: [Leader.Entry] = [("r", "Rename"), ("dd", "Delete"), ("n", "New file"), ("N", "New folder"), ("a", "Add files"), ("esc", "Leave file mode")]
+        .map { Leader.Entry(key: $0.0, label: $0.1, group: "File mode") }
+
     var body: some View {
-        if let leader = model.overlay {
+        if model.overlay == nil, model.fileMode {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("␣x").font(.body.monospaced().bold())
+                    Text("Files").foregroundStyle(.secondary)
+                    Spacer()
+                    Text("j k move").foregroundStyle(.secondary)
+                }
+                Group(entries: Self.fileKeys)
+            }
+            .padding(16)
+            .frame(maxWidth: 320, alignment: .leading)
+            .background(.regularMaterial, in: .rect(cornerRadius: 18))
+            .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.separator) }
+            .shadow(color: .black.opacity(0.2), radius: 16, y: 4)
+            .padding(12)
+        } else if let leader = model.overlay {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text("␣" + leader.prefix.replacing(" ", with: "␣")).font(.body.monospaced().bold())

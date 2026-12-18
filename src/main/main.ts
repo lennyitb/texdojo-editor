@@ -7,7 +7,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, normalize, sep } from "node:path";
 import { gunzipSync } from "node:zlib";
-import type { AcceptMode, BuildOutputs, ClassCall, NewBoard, Connection, OpenedDocument, Prefs, PreviewMenu, PreviewMenuItem, PrintPage, RunEvent, SaveOptions, SnippetBuild, StartRun, StreamEvent } from "../shared/types.js";
+import type { AcceptMode, BuildOutputs, ClassCall, FileOpsRequest, NewBoard, Connection, OpenedDocument, Prefs, PreviewMenu, PreviewMenuItem, PrintPage, RunEvent, SaveOptions, SnippetBuild, StartRun, StreamEvent } from "../shared/types.js";
 import { Api } from "./api.js";
 import { byId } from "../shared/commands.js";
 import { LAYOUT, type MenuEntry } from "../shared/layout.js";
@@ -552,6 +552,8 @@ function setupIpc() {
   handle("boardOutputs", boardOutputs);
   handle("promote", (id: string, name: string, snippet: string, force?: boolean) => need().promote(id, name, snippet, force));
   handle("unwrap", (id: string, path: string, text: string, from?: number, to?: number) => need().unwrap(id, path, text, from, to));
+  handle("fileOps", (id: string, req: FileOpsRequest) => need().fileOps(id, req));
+  handle("fileChanges", (id: string, since: string) => need().fileChanges(id, since));
   handle("versions", (id: string) => need().versions(id));
   handle("diff", (id: string, from: string, to: string) => need().diff(id, from, to));
   handle("sessions", (id: string) => need().sessions(id));

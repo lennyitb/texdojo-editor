@@ -22,6 +22,16 @@ import SwiftUI
     let model: WindowModel
     let volumes: Volumes
     @ObservationIgnored var run: (String) -> Void = { _ in }
+    /// A command for the editor page with its arguments (and !): the file operations.
+    @ObservationIgnored var command: (String, String, Bool) -> Void = { _, _, _ in }
+    /// The row being renamed in place, and the name typed so far.
+    var renaming: String?
+    var renameText = ""
+    /// New File… / New Folder…: the name asked for, and the folder it goes in.
+    var askingName = false
+    var newIn = ""
+    var newIsFolder = false
+    var newName = ""
     @ObservationIgnored var openFile: (String) -> Void = { _ in }
     @ObservationIgnored var go: (String, Int) -> Void = { _, _ in }
     @ObservationIgnored var eject: (String) -> Void = { _ in }
@@ -97,9 +107,15 @@ import SwiftUI
         let rows = rows, at = rows.firstIndex { $0.id == selection }
         func move(_ to: Int) { if !rows.isEmpty { selection = rows[min(max(to, 0), rows.count - 1)].id } }
         let before = pressed
-        pressed = k == "g" && before != "g" ? "g" : ""
+        pressed = (k == "g" || k == "d") && before != k ? k : ""
+        let files = tab == .files
         switch (before, k) {
         case ("g", "g"): move(0)
+        case ("d", "d") where files: if let selection { delete(selection) }
+        case (_, "d") where files: break
+        case (_, "r") where files: if let selection { startRename(selection) }
+        case (_, "n") where files: startNew(folder: false, at: selection)
+        case (_, "N") where files: startNew(folder: true, at: selection)
         case ("g", "t"), ("g", "T"), (_, "tab"): tab = tab == .outline ? .files : .outline
         case (_, "g"): break
         case (_, "G"): move(rows.count - 1)
@@ -122,6 +138,79 @@ import SwiftUI
         }
         return true
     }
+    // ------------------------------------------------------------------ rename, delete, new
+
+    /// The document's own files and folders, not an attached folder's.
+    nonisolated static func isOwn(_ id: String) -> Bool { !id.hasPrefix("/volumes/") }
+
+    func startRename(_ id: String) {
+        guard Self.isOwn(id), id != "" else { return }
+        renameText = Self.baseName(id)
+        renaming = id
+    }
+
+    /// Return in the rename field: the page asks the server (:Move from to).
+    func commitRename() {
+        guard let from = renaming else { return }
+        renaming = nil
+        let name = renameText.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, name != Self.baseName(from) else { return }
+        command("move-file", "\(Self.quote(from)) \(Self.quote(Self.target(from, name)))", false)
+    }
+
+    func delete(_ id: String) {
+        guard Self.isOwn(id) else { return }
+        let inside = id.hasSuffix("/") ? (model.page.files + model.binary).filter { $0.hasPrefix(id) }.count : 0
+        if inside > 10 {
+            let alert = NSAlert()
+            alert.messageText = "Delete \(id) and its \(inside) files?"
+            alert.informativeText = ":UndoFile brings them back."
+            alert.addButton(withTitle: "Delete")
+            alert.addButton(withTitle: "Cancel")
+            alert.buttons[0].hasDestructiveAction = true
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        command("delete-file", Self.quote(id), inside > 10)
+    }
+
+    /// New File… or New Folder…, in the selected folder or the selected file's folder.
+    func startNew(folder: Bool, at id: String?) {
+        newIn = id.map { Self.isOwn($0) ? Self.folder(of: $0) : "" } ?? ""
+        newIsFolder = folder
+        newName = ""
+        askingName = true
+    }
+
+    func commitNew() {
+        let name = newName.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !name.isEmpty else { return }
+        let path = newIn + name
+        if newIsFolder {
+            // git keeps no empty folder: ask for its first file
+            opened.insert(path + "/")
+            Task { @MainActor in self.startNew(folder: false, at: path + "/") }
+        } else {
+            command("new-file", Self.quote(path), false)
+        }
+    }
+
+    nonisolated static func baseName(_ id: String) -> String {
+        let bare = id.hasSuffix("/") ? String(id.dropLast()) : id
+        return bare.split(separator: "/").last.map(String.init) ?? bare
+    }
+    /// Where a typed name goes: a bare name stays in the folder `from` is in (renameTarget in src/renderer/fileops.ts).
+    nonisolated static func target(_ from: String, _ name: String) -> String {
+        if name.contains("/") { return name }
+        let bare = from.hasSuffix("/") ? String(from.dropLast()) : from
+        let dir = bare.lastIndex(of: "/").map { String(bare[...$0]) } ?? ""
+        return dir + name + (from.hasSuffix("/") ? "/" : "")
+    }
+    nonisolated static func folder(of id: String) -> String {
+        if id.hasSuffix("/") { return id }
+        return id.lastIndex(of: "/").map { String(id[...$0]) } ?? ""
+    }
+    nonisolated static func quote(_ path: String) -> String { path.contains(" ") ? "\"\(path)\"" : path }
+
     private func isFold(_ r: Row) -> Bool {
         switch r.kind { case .folder, .volume: true; default: false }
     }
@@ -149,7 +238,9 @@ private struct DocumentSidebar: View {
             PillPicker(selection: $sidebar.tab, label: \.rawValue).padding(.horizontal, 10)
             ScrollViewReader { scroller in
                 List(rows, selection: Binding(get: { sidebar.selection }, set: { sidebar.clicked($0) })) { row in
-                    SidebarRow(row: row, model: model, isOpen: sidebar.opened.contains(row.id), eject: sidebar.eject)
+                    Group {
+                        if sidebar.renaming == row.id { RenameField(sidebar: sidebar) } else { SidebarRow(row: row, model: model, isOpen: sidebar.opened.contains(row.id), eject: sidebar.eject) }
+                    }
                         .padding(.leading, CGFloat(row.depth) * 12)
                         .contentShape(.rect)
                         .simultaneousGesture(TapGesture().onEnded { sidebar.tapped(row) })
@@ -196,6 +287,13 @@ private struct DocumentSidebar: View {
             .padding(.horizontal, 10).padding(.bottom, 10)
         }
         .padding(.top, 4)
+        .alert(sidebar.newIsFolder ? "New Folder" : "New File", isPresented: $sidebar.askingName) {
+            TextField(sidebar.newIsFolder ? "Folder name" : "File name, like intro.tex", text: $sidebar.newName)
+            Button("Create") { sidebar.commitNew() }.keyboardShortcut(.defaultAction)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(sidebar.newIn.isEmpty ? "In the document's top folder" : "In \(sidebar.newIn)")
+        }
     }
 
     private func file(_ row: Sidebar.Row) -> String? { if case .file = row.kind, !row.id.hasPrefix("/volumes/") { row.id } else { nil } }
@@ -221,11 +319,17 @@ private struct RowMenu: View {
             if !isBinary { Button("Open") { sidebar.open(row) } }
             copy(row.id)
             if !inVolume, let tex = Self.reference(row.id) { Button("Copy \(tex.kind)") { Self.paste(tex.text) } }
-            Divider()
-            if !inVolume { files() }
+            if !inVolume {
+                Divider()
+                edits()
+                Divider()
+                files()
+            }
         case .folder(let isOpen):
             Button(isOpen ? "Close Folder" : "Open Folder") { sidebar.toggle(row.id) }
             copy(String(row.id.dropLast()))
+            Divider()
+            edits()
             Divider()
             files()
         case .volume(let v):
@@ -237,6 +341,14 @@ private struct RowMenu: View {
     }
 
     private func copy(_ path: String) -> some View { Button("Copy Path") { Self.paste(path) } }
+
+    /// Rename, delete and make files: one commit each, which :UndoFile takes back.
+    @ViewBuilder private func edits() -> some View {
+        Button("Rename…") { sidebar.selection = row.id; sidebar.startRename(row.id) }
+        Button("Delete") { sidebar.delete(row.id) }
+        Button("New File…") { sidebar.startNew(folder: false, at: row.id) }
+        Button("New Folder…") { sidebar.startNew(folder: true, at: row.id) }
+    }
 
     @ViewBuilder private func files() -> some View {
         Button("Add Files…") { sidebar.run("add-files") }
@@ -257,6 +369,22 @@ private struct RowMenu: View {
     private static func paste(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+/// A row's name being edited in place, as Finder renames: Return renames, esc keeps the old name.
+private struct RenameField: View {
+    @Bindable var sidebar: Sidebar
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField("Name", text: $sidebar.renameText)
+            .textFieldStyle(.roundedBorder)
+            .focused($focused)
+            .onSubmit { sidebar.commitRename() }
+            .onKeyPress(.escape) { sidebar.renaming = nil; return .handled }
+            .onAppear { focused = true }
+            .onChange(of: focused) { _, now in if !now, sidebar.renaming != nil { sidebar.commitRename() } }
     }
 }
 

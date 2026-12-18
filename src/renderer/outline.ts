@@ -36,6 +36,8 @@ export interface OutlineHost {
   ejectVolume(name: string): void;
   /** Adds files from disk (the open dialog). */
   addFiles(): void;
+  /** File mode's keys on a row (a file, or a folder ending in /; null for none): r, dd, n, N. */
+  fileKey(key: "rename" | "delete" | "new-file" | "new-folder", path: string | null): void;
 }
 
 const h = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: (Node | string | null | false | undefined)[]) => {
@@ -147,6 +149,15 @@ function clean(s: string) {
 
 export type PanelTab = "outline" | "files";
 
+/** The keys of file mode (␣x), as the hint under the files list shows them. */
+export const FILE_KEYS: [string, string][] = [
+  ["r", "rename"],
+  ["dd", "delete"],
+  ["n", "new file"],
+  ["N", "new folder"],
+  ["a", "add files"],
+];
+
 interface FileRow {
   el: HTMLElement;
   /** Enter / l: open the file, or open or close the folder. */
@@ -155,6 +166,8 @@ interface FileRow {
   dir?: string;
   open?: boolean;
   parent?: string;
+  /** The document file or folder (ending in /) the row stands for. */
+  path?: string;
 }
 
 export class OutlinePanel {
@@ -174,6 +187,7 @@ export class OutlinePanel {
   open = false;
   tab: PanelTab = "outline";
   private pendingG = false;
+  private pendingD = false;
 
   constructor(
     parent: HTMLElement,
@@ -204,6 +218,8 @@ export class OutlinePanel {
       { class: "ol-body", hidden: true },
       h("div", { class: "ol-filter-wrap" }, this.fileFilter),
       this.filesEl,
+      // file mode's keys (␣x), always at hand under the list
+      h("div", { class: "ol-keys muted small", "aria-label": "File keys" }, ...FILE_KEYS.flatMap(([k, what]) => [h("kbd", { text: k }), ` ${what}  `])),
       h(
         "div",
         { class: "ol-files-foot" },
@@ -351,7 +367,7 @@ export class OutlinePanel {
       const el = f.text
         ? h("button", { class: "ol-file" + (f.p === cur ? " cur" : ""), style: pad(depth), onclick: () => this.host.openFile(f.p), tabindex: "-1", draggable: "true", title: f.p === main ? "The main file. Drag out to save a copy" : "Drag out to save a copy", ondragstart: (e: DragEvent) => this.drag(e, f.p) }, name, f.p === main ? h("span", { class: "muted small", text: "  main" }) : null, dirty ? h("span", { class: "mod", text: " ●" }) : null)
         : h("div", { class: "ol-file bin", style: pad(depth), text: name, draggable: "true", title: "Drag out to save a copy", ondragstart: (e: DragEvent) => this.drag(e, f.p) });
-      return { el, act: f.text ? () => this.host.openFile(f.p) : undefined, parent };
+      return { el, act: f.text ? () => this.host.openFile(f.p) : undefined, parent, path: f.p };
     };
     const q = this.fileFilter.value.trim().toLowerCase();
     if (q) {
@@ -380,6 +396,7 @@ export class OutlinePanel {
             el: h("button", { class: "ol-file dir" + (open ? " open" : ""), style: pad(i - 1), tabindex: "-1", "aria-expanded": String(open), title: open ? "Collapse (h)" : "Expand (l)", onclick: toggle }, h("span", { class: "twisty", "aria-hidden": "true" }), parts[i - 1]),
             act: toggle,
             dir: d,
+            path: `${d}/`,
             open,
             parent: i > 1 ? parts.slice(0, i - 1).join("/") : undefined,
           });
@@ -468,6 +485,11 @@ export class OutlinePanel {
     this.host.jump(e.file, e.line);
   }
 
+  /** The file or folder under the cursor in the files list. */
+  private filePath(): string | null {
+    return this.fileRows[this.fileSel]?.path ?? null;
+  }
+
   private actFile() {
     this.fileRows[this.fileSel]?.act?.();
   }
@@ -501,11 +523,20 @@ export class OutlinePanel {
     else if (k === "Enter" || k === "l" || k === "ArrowRight") files ? this.actFile() : this.pick();
     else if (files && (k === "h" || k === "ArrowLeft")) this.collapse();
     else if (files && k === "a") this.host.addFiles();
+    else if (files && k === "r") this.host.fileKey("rename", this.filePath());
+    else if (files && k === "d" && this.pendingD) this.host.fileKey("delete", this.filePath());
+    else if (files && k === "d") {
+      this.pendingD = true;
+      e.preventDefault();
+      return;
+    } else if (files && k === "n") this.host.fileKey("new-file", this.filePath());
+    else if (files && k === "N") this.host.fileKey("new-folder", this.filePath());
     else if (files && k === "v") this.host.attachVolume();
     else if (k === "Escape" || k === "q") this.host.close();
     else if (k === "/") (files ? this.fileFilter : this.filter).focus();
     else handled = false;
     this.pendingG = false;
+    this.pendingD = false;
     if (handled) e.preventDefault();
   }
 }

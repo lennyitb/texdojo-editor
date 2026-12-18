@@ -16,7 +16,7 @@ import type { Registers } from "./registers.js";
  * The bridge methods the native app answers so far. mac/Sources/Bridge.swift has the same list
  * (test/native-bridge.test.ts holds them together).
  */
-export const NATIVE_METHODS = ["connection", "listDocuments", "open", "pull", "save", "boards", "newBoard", "deleteBoard", "promote", "unwrap", "appendToDocument", "exportSnippet"] as const;
+export const NATIVE_METHODS = ["connection", "listDocuments", "open", "pull", "save", "boards", "newBoard", "deleteBoard", "promote", "unwrap", "appendToDocument", "exportSnippet", "fileOps", "fileChanges"] as const;
 export type NativeBridge = Pick<Bridge, (typeof NATIVE_METHODS)[number]>;
 
 /** What native sends the page. */
