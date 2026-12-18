@@ -47,7 +47,7 @@ export const COMMANDS: CommandDef[] = [
   { id: "sidebar", title: "Toggle Sidebar", label: "Show or hide the sidebar", group: "Panes", ex: ["Sidebar"], accel: "CmdOrCtrl+B" },
 
   // documents
-  { id: "home", short: "Welcome screen", title: "Home", label: "Welcome screen", group: "Documents", ex: ["Home", "Welcome"], leader: "w", accel: "CmdOrCtrl+Shift+H" },
+  { id: "home", short: "Welcome screen", title: "Home", label: "Welcome screen", group: "Documents", ex: ["Home", "Welcome"], accel: "CmdOrCtrl+Shift+H" },
   { id: "documents", short: "All documents", title: "All Documents", label: "All documents", group: "Documents", ex: ["Docs", "Documents"], leader: "d", accel: "CmdOrCtrl+O" },
   { id: "new-document", title: "New Document…", label: "New document", group: "Documents", ex: ["New"] },
   { id: "new-snippets", title: "New Snippet Document…", label: "New snippet document (equations and figures, each its own small page)", group: "Documents", ex: ["NewSnippets"] },

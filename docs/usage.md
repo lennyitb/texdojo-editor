@@ -30,7 +30,7 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | `␣c` | `:Claude` | Claude sidebar: open and move into it, or close it |
 | `␣C` | `:Comments` | Comments sidebar: open and move into it, or close it |
 | ⌘B | `:Sidebar` | Show or hide the sidebar |
-| `␣w`, ⌘⇧H | `:Home` `:Welcome` | Welcome screen |
+| ⌘⇧H | `:Home` `:Welcome` | Welcome screen |
 | `␣d`, ⌘O | `:Docs` `:Documents` | All documents |
 |  | `:New` | New document |
 |  | `:NewSnippets` | New snippet document (equations and figures, each its own small page) |
