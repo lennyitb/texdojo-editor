@@ -42,7 +42,8 @@ extension DocumentWindow {
     }
 
     func run(_ id: String) { run(id, "") }
-    func run(_ id: String, _ args: String, bang: Bool = false) {
+    func run(_ id: String, _ args: String) { run(id, args, bang: false) }
+    func run(_ id: String, _ args: String, bang: Bool) {
         guard canRun(id) else {
             // a menu item is off then; a ␣ key says why nothing happened
             if window?.attachedSheet == nil { say(model.page.doc == nil ? "Open a document first" : "No PDF yet: ⌘S builds", false) }
