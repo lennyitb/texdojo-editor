@@ -266,6 +266,8 @@ export interface PageState {
   dirty: boolean;
   /** Spell mode's panel over the preview; null when spell mode is off. */
   spell: SpellView | null;
+  /** When the owner last changed text here (ms since 1970, 0 never): Claude's draft shows after that. */
+  editedAt: number;
 }
 
 /** A vim mode as the status line names it. */

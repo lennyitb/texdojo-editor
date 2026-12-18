@@ -1,6 +1,7 @@
 // The app shell: documents from the server, the source and PDF panes, the build drawer,
 // the Claude panel, palettes and the status line.
 
+import { skipDraft } from "../shared/drafts.js";
 import "./chrome-init.js";
 import type { Bridge, BuildBy, DocEvent, DocumentInfo, OpenedDocument, Prefs, Session, StreamEvent, ThemePref, UpdateState, Version, Volume } from "../shared/types.js";
 import { byEx, byLeader, COMMANDS, keysOf, type Pane } from "../shared/commands.js";
@@ -1301,6 +1302,14 @@ function onDocEvent(docId: string, ev: DocEvent) {
 // ------------------------------------------------------------------ Claude's builds, live
 
 /** Who an agent build or view is for, in words: the chat's title, or the connection's name. */
+/** Accept edits on and nothing edited here since the turn began: its draft isn't news (drafts.ts). */
+function draftIsOld(by: BuildBy): boolean {
+  const c = by.session ? chats.bySession(by.session) : null;
+  if (!c) return false;
+  const editedAt = Math.max(0, ...[...S.files.values()].map((f) => f.editor.editedAt));
+  return skipDraft(c.accept, chats.last(c)?.started_at, editedAt);
+}
+
 function agentWho(by: BuildBy): string {
   const c = by.session ? chats.bySession(by.session) : null;
   if (c) return chats.title(c);
@@ -1338,7 +1347,7 @@ function onAgentBuild(ev: Extract<DocEvent, { type: "build" }>) {
     b.ended = Date.now();
     if (ev.status === "ok") setTimeout(renderAgentPill, 3200);
   }
-  if (ev.status === "ok" && !b.onMain && !inBoard() && !S.building && following()) {
+  if (ev.status === "ok" && !b.onMain && !inBoard() && !S.building && following() && !draftIsOld(b.by)) {
     // a chat turn still going built its branch: show that draft beside your PDF
     void showTurnPdf(ev.commit, `Claude's draft · ${agentWho(b.by)}`).then(() => {
       if (S.turnTab?.rev === ev.commit) S.turnTab.draft = true;

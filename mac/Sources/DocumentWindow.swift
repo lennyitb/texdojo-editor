@@ -148,6 +148,10 @@ final class KeyWindow: NSWindow {
         chatBox.webView.setValue(false, forKey: "drawsBackground") // the native frame shows through
         chats.host = self
         preview.chatTitle = { [weak self] in self?.chats.chat(session: $0)?.title }
+        preview.skipDraft = { [weak self] session in
+            guard let self, let chat = self.chats.chat(session: session), chat.options.auto, let began = chat.last.flatMap({ date($0.started_at) }) else { return false }
+            return (self.model.page.editedAt ?? 0) / 1000 < began.timeIntervalSince1970
+        }
         preview.toEditor = { [weak self] in self?.bridge.send($0, $1) }
         home.host = self
         palette.host = self

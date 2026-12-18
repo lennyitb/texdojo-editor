@@ -49,6 +49,8 @@ struct PageState: Decodable, Equatable {
     var dirty = false
     /// Spell mode's panel over the preview; nil when spell mode is off.
     var spell: SpellView?
+    /// When the owner last changed text in the editor (ms since 1970, 0 never).
+    var editedAt: Double?
 }
 
 /// vim's : line and what can follow it.

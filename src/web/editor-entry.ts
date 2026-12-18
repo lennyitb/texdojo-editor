@@ -102,6 +102,7 @@ function pageState(): PageState {
     unsaved: unsaved(),
     dirty: hasUnsaved(),
     spell: spellView,
+    editedAt: Math.max(0, ...[...files.values()].map((f) => f.editor.editedAt)),
   };
 }
 

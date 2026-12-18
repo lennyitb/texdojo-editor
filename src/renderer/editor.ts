@@ -154,6 +154,9 @@ export class SourceEditor implements VimHost, SpellEditor {
   /** Commented line ranges, 0-based inclusive, for the margin marks. */
   comments: { from: number; to: number; active: boolean }[] = [];
   showCommentBg = false;
+  /** When the owner last changed the text here (typing, paste, undo), not a pull or a merge; ms. */
+  editedAt = 0;
+  private fromOutside = false;
 
   constructor(
     parent: HTMLElement,
@@ -241,6 +244,7 @@ export class SourceEditor implements VimHost, SpellEditor {
     return n >= 0 && n < d.lines ? d.line(n + 1).text : "";
   }
   replaceRange(text: string, from: Pos, to: Pos = from) {
+    if (!this.fromOutside) this.editedAt = Date.now();
     const a = this.toOffset(from);
     const b = this.toOffset(to);
     const before = this.view.state.doc;
@@ -262,6 +266,7 @@ export class SourceEditor implements VimHost, SpellEditor {
     this.group = null;
   }
   undo(): number | null {
+    this.editedAt = Date.now();
     this.closeGroup();
     const g = this.undoStack.pop();
     if (!g) return null;
@@ -277,6 +282,7 @@ export class SourceEditor implements VimHost, SpellEditor {
     return line;
   }
   redo(): number | null {
+    this.editedAt = Date.now();
     this.closeGroup();
     const g = this.redoStack.pop();
     if (!g) return null;
@@ -391,6 +397,7 @@ export class SourceEditor implements VimHost, SpellEditor {
     const cursor = { ...this.vim.cursor };
     const line = mapLine(hunks, cursor.line);
     this.vim.startChange();
+    this.fromOutside = true;
     for (const h of [...hunks].reverse()) {
       const ins = b.slice(h.b0, h.b1);
       if (h.a0 === h.a1) {
@@ -404,6 +411,7 @@ export class SourceEditor implements VimHost, SpellEditor {
         else this.replaceRange("", { line: 0, ch: 0 }, { line: h.a1 - 1, ch: a[h.a1 - 1].length });
       } else this.replaceRange(ins.join("\n"), { line: h.a0, ch: 0 }, { line: h.a1 - 1, ch: a[h.a1 - 1].length });
     }
+    this.fromOutside = false;
     this.vim.endChange();
     this.vim.cursor = this.vim.doc.clip({ line, ch: cursor.ch });
     this.render();
