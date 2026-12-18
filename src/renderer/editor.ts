@@ -184,10 +184,15 @@ export class SourceEditor implements VimHost {
       }),
     });
     const sd = this.view.scrollDOM;
-    sd.addEventListener("wheel", () => (this.inputAt = performance.now()), { passive: true });
-    sd.addEventListener("pointerdown", () => (this.inputAt = performance.now()));
+    const scrolled = () => (this.inputAt = this.scrollInputAt = performance.now());
+    sd.addEventListener("wheel", scrolled, { passive: true });
+    sd.addEventListener("pointerdown", scrolled);
+    // only a scroll the user made with the wheel or the scroll bar pulls the cursor along: the
+    // scrolls that follow a jump (n, a search, a goto) can land frames later, while CodeMirror
+    // measures wrapped lines, and pulling the cursor then left it a line short of the jump
     sd.addEventListener("scroll", () => {
-      if (performance.now() - this.inputAt < 400 && !this.keyDriven) this.keepCursorVisible();
+      const now = performance.now();
+      if (now - this.scrollInputAt < 400 && this.scrollInputAt > this.jumpAt && !this.keyDriven) this.keepCursorVisible();
     });
     this.vim = new VimEngine(this, { leader: " ", shiftwidth: 2, expandtab: true, tabstop: 8 });
     installPlugins(this.vim);
@@ -390,6 +395,7 @@ export class SourceEditor implements VimHost {
     this.vim.cursor = this.vim.doc.clip({ line, ch });
     this.vim.curswant = this.vim.cursor.ch;
     if (flash) this.flash = { line, until: Date.now() + 900 };
+    this.glide = null; // a latched glide still under way would pull the view back off the line
     this.render("center");
     if (flash) setTimeout(() => this.decorate(), 950);
   }
@@ -408,6 +414,9 @@ export class SourceEditor implements VimHost {
   /** Last wheel, pointer or key input: scrolls soon after it are the user's. */
   inputAt = 0;
   private keyDriven = false;
+  /** Last wheel or scroll bar input, and the last scroll the editor asked for itself. */
+  private scrollInputAt = 0;
+  private jumpAt = 0;
   userDriven() {
     return performance.now() - this.inputAt < 400;
   }
@@ -666,7 +675,10 @@ export class SourceEditor implements VimHost {
     const effects: StateEffect<unknown>[] = [];
     // scroll only when the cursor or the text moved; otherwise a wheel scroll would snap back
     const moved = head !== this.lastHead || this.view.state.doc.length !== this.lastDocLen;
-    if (scroll === "center" || (scroll === "nearest" && moved)) effects.push(EditorView.scrollIntoView(head, { y: scroll, yMargin: 40 }));
+    if (scroll === "center" || (scroll === "nearest" && moved)) {
+      effects.push(EditorView.scrollIntoView(head, { y: scroll, yMargin: 40 }));
+      this.jumpAt = performance.now();
+    }
     this.lastHead = head;
     this.lastDocLen = this.view.state.doc.length;
     if (v.cursor.line !== this.numberedLine) {
