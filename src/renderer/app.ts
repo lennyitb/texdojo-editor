@@ -3,7 +3,7 @@
 
 import { skipDraft } from "../shared/drafts.js";
 import "./chrome-init.js";
-import type { Bridge, BuildBy, DocEvent, DocumentInfo, OpenedDocument, Prefs, Session, StreamEvent, ThemePref, UpdateState, Version, Volume } from "../shared/types.js";
+import type { Bridge, BuildBy, DocEvent, DocumentInfo, FileOp, FileOpsResult, OpenedDocument, Prefs, Session, StreamEvent, ThemePref, UpdateState, Version, Volume } from "../shared/types.js";
 import { byEx, byLeader, COMMANDS, keysOf, type Pane } from "../shared/commands.js";
 import { SourceEditor } from "./editor.js";
 import { conflictAt, firstConflict, MARK_OURS, MARK_SEP, MARK_THEIRS, merge3, pickSide } from "../shared/merge.js";
@@ -17,6 +17,7 @@ import { SettingsView, updateLine } from "./settings.js";
 import { SearchTab } from "./search.js";
 import { buildOutline, OutlinePanel } from "./outline.js";
 import { Autosave } from "./autosave.js";
+import { canMirror, chatSelection, markOf, rangeText, stillMirrored, type MirrorMark } from "./mirror.js";
 import { completeEx, exDescription } from "../shared/excomplete.js";
 import { Snippets } from "./snippets.js";
 import { withSpecimens } from "../shared/specimens.js";
@@ -24,6 +25,9 @@ import { Comments, COMMENTS_PATH, type Thread } from "./comments.js";
 import { ChatPanel, selectionLabel, withSelection, type EditorSelection } from "./chat.js";
 import { ChatBox } from "./chatbox.js";
 import { LeaderOverlay } from "./leader.js";
+import { cleanPath, describe as describeFileOps, folderOf, moveArgs, renameKeys, renameTarget, splitArgs, undoOps } from "./fileops.js";
+import { Spell } from "./spell.js";
+import { SpellOverlay } from "./spell-overlay.js";
 import { classApi, cone, Workshop } from "./classes.js";
 import type { DocClass } from "../shared/types.js";
 import type { ChangeSet, Text } from "@codemirror/state";
@@ -115,6 +119,8 @@ const S = {
   saveState: "saved" as "saved" | "saving" | "failed",
   /** :set noautosave for one document, by id. */
   autosaveOff: new Set<string>(),
+  /** Open files someone deleted on the server while they had unsaved edits: autosave leaves them, :w brings them back. */
+  goneOnServer: new Set<string>(),
 };
 
 /** A build Claude (or TeX dojo, for Claude) started, as the change feed told it. */
@@ -149,6 +155,7 @@ let settings: SettingsView;
 let search: SearchTab;
 let outline: OutlinePanel;
 let leader: LeaderOverlay;
+let spellOverlay: SpellOverlay | null = null;
 let workshop: Workshop;
 const comments = new Comments();
 let me = "Lenny";
@@ -162,6 +169,7 @@ async function boot() {
   applyTheme();
   leader = new LeaderOverlay(document.getElementById("app")!);
   leader.delay = S.prefs.leaderDelay ?? 1000;
+  spellOverlay = new SpellOverlay(document.getElementById("app")!, () => document.getElementById("pdf-pane"));
   // Match system: the main process sets themeSource, so this fires when macOS switches
   systemDark.addEventListener("change", () => applyTheme());
   settings = new SettingsView(document.getElementById("app")!, {
@@ -172,6 +180,7 @@ async function boot() {
       if (p.leaderDelay !== undefined) leader.delay = p.leaderDelay;
       if (p.labelKeys) for (const v of [chatBox.vim, ...[...S.files.values()].map((f) => f.editor.vim)]) v.labelKeys = p.labelKeys;
       if (p.displayJk !== undefined) for (const v of [chatBox.vim, ...[...S.files.values()].map((f) => f.editor.vim)]) v.displayJk = p.displayJk;
+      if (p.spellComments !== undefined) spell.forget();
       if (p.latch !== undefined && pdf.latched !== p.latch) {
         pdf.latched = p.latch;
         renderPdfInfo();
@@ -206,7 +215,8 @@ async function boot() {
         if (t.approximate) message("Approximate: no word spacing to read here", "info");
       });
     },
-    onSelectSource: (t) => showSelectionInEditor(t),
+    onSelectSource: (t, o) => (o.focus ? showSelectionInEditor(t) : mirrorSelection(t)),
+    onSelectionCleared: () => dropMirror(),
     onContextMenu: (m) => void previewMenu(m),
     clipboardWrite: (t) => td.clipboardWrite(t),
     onLatchScroll: (file, line) => {
@@ -305,6 +315,7 @@ async function boot() {
     attachVolume: () => attachVolume(),
     ejectVolume: (name) => ejectVolume(name),
     addFiles: () => addFilesDialog(),
+    fileKey: (key, path) => fileKey(key, path),
   });
   td.onDocEvent(onDocEvent);
   td.onVolumes((doc, vols) => {
@@ -589,10 +600,15 @@ function loadOpened(o: OpenedDocument, fresh: boolean) {
   const keepCursor = new Map([...S.files].map(([p, f]) => [p, { ...f.editor.vim.cursor }]));
   const current = S.current?.path;
   if (fresh) {
-    for (const f of S.files.values()) f.el.remove();
+    for (const f of S.files.values()) {
+      spell.detach(f.editor);
+      f.el.remove();
+    }
     S.files.clear();
     S.current = null;
   }
+  // another document, or its word list changed: the cached verdicts may be wrong now
+  const wordsChanged = fresh || S.doc?.id !== o.doc.id || S.texts["texdojo.toml"] !== o.text["texdojo.toml"];
   S.doc = o.doc;
   S.commit = o.commit;
   S.texts = o.text;
@@ -610,13 +626,15 @@ function loadOpened(o: OpenedDocument, fresh: boolean) {
     if (m.conflicts) conflicted.push(p);
   }
   S.conflicts = conflicted;
+  if (wordsChanged) spell.forget();
   const main = o.text[o.doc.main] !== undefined ? o.doc.main : Object.keys(o.text).find((p) => p.endsWith(".tex")) ?? Object.keys(o.text).find((p) => !p.startsWith(".texdojo/"));
-  const target = (!fresh && current && o.text[current] !== undefined ? current : main) ?? null;
+  const target = (!fresh && current && (o.text[current] !== undefined || S.files.has(current)) ? current : main) ?? null;
   if (target) openFile(target, keepCursor.get(target));
   render();
 }
 
-async function openFile(path: string, cursor?: { line: number; ch: number }) {
+/** `focus` false: shown without taking the keys (a selection made in the PDF). */
+async function openFile(path: string, cursor?: { line: number; ch: number }, focus = true) {
   path = relPath(path);
   if (S.current && S.current.path !== path) {
     void autosave.flush();
@@ -634,6 +652,7 @@ async function openFile(path: string, cursor?: { line: number; ch: number }) {
     const editor = new SourceEditor(el, editorCallbacks(() => f!), S.prefs.vimrc);
     editor.vim.registers = sharedRegisters;
     editor.setText(text, cursor);
+    if (/\.(tex|ltx|bib)$/.test(path)) spell.attach(editor, path);
     editor.view.scrollDOM.addEventListener("scroll", () => onSourceScroll(f!));
     editor.view.contentDOM.addEventListener("focus", () => setFocus("source", false));
     // a click in the text always takes focus back from the sidebar or the PDF, even when the
@@ -643,7 +662,10 @@ async function openFile(path: string, cursor?: { line: number; ch: number }) {
     S.files.set(path, f);
     installLeaderKeys(f);
   }
-  if (S.current && S.current !== f) S.current.el.hidden = true;
+  if (S.current && S.current !== f) {
+    S.current.el.hidden = true;
+    spell.leave();
+  }
   f.el.hidden = false;
   const viewWas = S.current ? (isBoardPath(S.current.path) ? S.current.path : "doc") : null;
   S.current = f;
@@ -651,7 +673,7 @@ async function openFile(path: string, cursor?: { line: number; ch: number }) {
   if (viewWas !== null && viewWas !== viewNow && !S.turnPdf) void refreshOutputs();
   pdf.latchFile = path;
   applyDiagnostics();
-  f.editor.focus();
+  if (focus) f.editor.focus();
   f.editor.render("center");
   render();
 }
@@ -672,6 +694,14 @@ function editorCallbacks(file: () => OpenFile) {
     onChange: () => {
       renderDirty();
       autosave.schedule();
+      const f = file();
+      if (f) spell.changed(f.editor);
+    },
+    contextMenu: (offset: number) => {
+      const f = file();
+      if (!f || !spell.markAt(f.editor, offset)) return false;
+      void spell.contextMenu(f.editor, offset);
+      return true;
     },
     option: (name: string, on: boolean) => setOption(name, on),
     onCursor: () => {
@@ -722,7 +752,9 @@ const snippets = new Snippets({
   editor: (path) => S.files.get(path)?.editor,
   open: (path) => openFile(path),
   drop: (path) => {
-    S.files.get(path)?.el.remove();
+    const f = S.files.get(path);
+    if (f) spell.detach(f.editor);
+    f?.el.remove();
     S.files.delete(path);
   },
   save: () => save(),
@@ -872,7 +904,7 @@ async function saveNow(auto: boolean): Promise<boolean> {
   if (!S.doc) return false;
   await S.pulling;
   const doc = S.doc;
-  const dirty = dirtyFiles();
+  const dirty = dirtyFiles().filter((f) => !auto || !S.goneOnServer.has(f.path));
   const marked = dirty.filter((f) => firstConflict(f.editor.text) >= 0);
   if (marked.length && !auto) {
     const f = marked[0];
@@ -898,6 +930,7 @@ async function saveNow(auto: boolean): Promise<boolean> {
     for (const f of ready) {
       f.saved = files[f.path];
       S.texts[f.path] = files[f.path];
+      S.goneOnServer.delete(f.path);
     }
     if (cjson !== null) {
       comments.saved = cjson;
@@ -958,6 +991,11 @@ function setOption(name: string, on: boolean): boolean {
     message(on ? "Construction look on for class documents" : "Construction look off");
     return true;
   }
+  if (name === "spell") {
+    if (S.current) spell.setOn(S.current.editor, on);
+    message(on ? "Spell checking on" : "Spell checking off in this file");
+    return true;
+  }
   if (name !== "autosave") return false;
   if (!S.doc) return true;
   if (on) S.autosaveOff.delete(S.doc.id);
@@ -967,6 +1005,25 @@ function setOption(name: string, on: boolean): boolean {
   renderDirty();
   return true;
 }
+
+// ------------------------------------------------------------------ spell checking
+
+const spell = new Spell({
+  check: (words) => (S.doc ? td.spellCheck(S.doc.id, words) : Promise.resolve({ available: true, unknown: [] })),
+  suggest: (word) => (S.doc ? td.spellSuggest(S.doc.id, word) : Promise.resolve({ suggestions: [] })),
+  ask: (word, sentence) => (S.doc ? td.spellAsk(S.doc.id, word, sentence) : Promise.resolve({ word: null })),
+  addWord: async (word, scope, remove) => {
+    if (!S.doc) throw new Error("No document is open");
+    const r = await td.spellWord(S.doc.id, word, scope, remove);
+    // a document word is a commit to texdojo.toml on the server: bring it in
+    if (r.commit) await pull(false, true);
+  },
+  menu: (m) => td.spellMenu(m),
+  message: (t, k) => message(t, k),
+  overlay: (v) => spellOverlay?.show(v),
+  comments: () => S.prefs?.spellComments === true,
+  canAsk: () => !!S.doc && !chatBox.disabled,
+});
 
 let streamSeq = 0;
 const streams = new Map<string, (ev: StreamEvent) => void>();
@@ -1166,6 +1223,8 @@ function pull(auto = false, quiet = false): Promise<void> {
     }
     if (S.doc?.id !== id) return;
     const was = S.commit;
+    const gone = await followGoneFiles(id, o, was);
+    if (S.doc?.id !== id) return;
     loadOpened(o, false);
     if (!auto || o.commit !== was) await refreshOutputs();
     const short = o.commit.slice(0, 7);
@@ -1181,12 +1240,178 @@ function pull(auto = false, quiet = false): Promise<void> {
       /* nothing to say */
     } else if (!auto) message(o.commit === was ? `Up to date at ${short}` : `Reloaded ${short}${dirtyFiles().length ? "; your unsaved edits are merged in" : ""}`);
     else if (o.commit !== was) message(`${who()} changed the document: reloaded ${short}${dirtyFiles().length ? ", your unsaved edits merged in" : ""}`);
+    if (gone && (gone.error || !quiet)) message(gone.text, gone.error ? "error" : "info");
     S.remoteEditor = null;
     loadHistory();
   };
   const next = S.pulling.then(run, run);
   S.pulling = next.catch(() => {});
   return next;
+}
+
+// ------------------------------------------------------------------ renaming, deleting and making files
+
+/** What the last rename, delete or new file did, for :UndoFile. */
+let lastFileOp: { doc: string; r: FileOpsResult } | null = null;
+
+/**
+ * Moves open tabs to new paths: the same editor, so undo history, cursor and marks stay.
+ * Tabs keep their order. Safe to call twice for the same rename.
+ */
+function followRenames(renamed: [string, string][]) {
+  const moved = renamed.filter(([from, to]) => from !== to && S.files.has(from) && !S.files.has(to));
+  if (!moved.length) return;
+  const to = new Map(moved);
+  for (const f of S.files.values()) f.path = to.get(f.path) ?? f.path;
+  S.files = renameKeys(S.files, moved);
+  for (const [a, b] of moved) {
+    if (S.texts[a] !== undefined && S.texts[b] === undefined) S.texts[b] = S.texts[a];
+    delete S.texts[a];
+    if (S.goneOnServer.delete(a)) S.goneOnServer.add(b);
+  }
+  S.conflicts = S.conflicts.map((p) => to.get(p) ?? p);
+  // threads saved on the server moved with the file; these are the ones not saved yet
+  for (const t of comments.threads) t.file = to.get(t.file) ?? t.file;
+}
+
+/** Closes a tab without saving (its file is gone). */
+function dropTab(path: string) {
+  const f = S.files.get(path);
+  if (!f) return;
+  f.editor.view.destroy();
+  f.el.remove();
+  S.files.delete(path);
+  S.goneOnServer.delete(path);
+  if (S.current === f) S.current = null;
+}
+
+/**
+ * Open files that a pull no longer finds: renamed (the tab follows) or deleted (the tab closes,
+ * or stays with its unsaved edits). Returns a message for the deleted ones that stayed.
+ */
+async function followGoneFiles(id: string, o: OpenedDocument, was: string): Promise<{ text: string; error: boolean } | null> {
+  const gone = [...S.files.keys()].filter((p) => o.text[p] === undefined && !S.goneOnServer.has(p) && !isBoardPath(p));
+  if (!gone.length || !was) return null;
+  let renamed: [string, string][] = [];
+  try {
+    const c = await td.fileChanges(id, was);
+    renamed = (c.renamed ?? []).filter(([from, to]) => gone.includes(from) && o.text[to] !== undefined);
+  } catch {
+    // an old server: the files count as deleted
+  }
+  followRenames(renamed);
+  const kept: string[] = [];
+  for (const p of gone) {
+    if (renamed.some(([from]) => from === p)) continue;
+    const f = S.files.get(p);
+    if (!f) continue;
+    if (f.editor.text === f.saved) dropTab(p);
+    else {
+      S.goneOnServer.add(p);
+      kept.push(p);
+    }
+  }
+  if (kept.length) return { text: `${who()} deleted ${kept.join(", ")}: your unsaved edits stay open (:w brings the file back, :q! drops them)`, error: true };
+  if (renamed.length) return { text: `${who()} renamed ${renamed.map(([a, b]) => `${a} to ${b}`).join(", ")}: the tab followed`, error: false };
+  return null;
+}
+
+/** Asks the server to rename, delete or make files (one commit), then brings the editor up to date. */
+async function fileOps(ops: FileOp[], opts: { main?: string; undo?: boolean; quiet?: boolean } = {}): Promise<FileOpsResult | null> {
+  if (!S.doc) {
+    message("Open a document first");
+    return null;
+  }
+  const doc = S.doc;
+  // the server works on its own copy: give it what is on screen first
+  await autosave.flush();
+  await S.pulling;
+  if (S.doc?.id !== doc.id) return null;
+  let r: FileOpsResult;
+  try {
+    r = await td.fileOps(doc.id, { ops, main: opts.main });
+  } catch (e) {
+    message(String((e as Error).message ?? e), "error");
+    return null;
+  }
+  if (S.doc?.id !== doc.id) return r;
+  followRenames(r.renamed);
+  const current = S.current?.path;
+  for (const p of r.deleted) dropTab(p);
+  if (r.committed) lastFileOp = opts.undo ? null : { doc: doc.id, r };
+  await pull(false, true);
+  if (!S.current && current) {
+    const next = [...S.files.keys()][0] ?? S.doc?.main;
+    if (next) await openFile(next);
+  }
+  if (!opts.quiet) message(describeFileOps(r) + (r.committed && !opts.undo ? " (:UndoFile puts it back)" : ""));
+  outline.refreshFiles();
+  render();
+  return r;
+}
+
+/** :Move [from] to — a bare name stays in the folder it was in. */
+async function moveFile(args: string) {
+  const m = moveArgs(args, S.current?.path ?? null);
+  if (typeof m === "string") return message(m, "error");
+  const to = splitArgs(args).length === 2 ? m.to : renameTarget(m.from, m.to);
+  await fileOps([{ op: "move", from: m.from, to }]);
+}
+
+/** :Delete [path] (the current file when left out). */
+async function deleteFile(args: string, bang: boolean) {
+  const path = cleanPath(splitArgs(args)[0] ?? "") || S.current?.path;
+  if (!S.doc || !path) return message("No file to delete");
+  if (path === S.doc.main) return message(`${path} is the main file: make another file the main file before deleting it`, "error");
+  const inside = path.endsWith("/") ? Object.keys(S.texts).concat(S.binary).filter((p) => p.startsWith(path)) : [];
+  if (inside.length > 10 && !bang) return message(`${path} holds ${inside.length} files: :Delete! ${path} deletes them all`, "error");
+  const open = [path, ...inside].map((p) => S.files.get(p)).filter((f): f is OpenFile => !!f);
+  if (!bang && !autosaveOn() && open.some((f) => f.editor.text !== f.saved)) return message(`${path} has unsaved edits: :w saves them first, :Delete! drops them`, "error");
+  if (bang) for (const f of open) f.editor.setText(f.saved);
+  await fileOps([{ op: "delete", path }]);
+}
+
+/** :NewFile path — opens it, ready to type. */
+async function newFile(args: string) {
+  const path = cleanPath(splitArgs(args)[0] ?? "");
+  if (!path || path.endsWith("/")) return startEx(`NewFile ${path || folderOf(S.current?.path ?? null)}`);
+  const r = await fileOps([{ op: "create", path }]);
+  if (r?.created.includes(path) && S.texts[path] !== undefined) {
+    await openFile(path);
+    setFocus("source");
+  }
+}
+
+/** :Mkdir path — git keeps no empty folders, so it asks for the folder's first file. */
+function newFolder(args: string) {
+  const path = cleanPath(splitArgs(args)[0] ?? "");
+  if (!path) return startEx("Mkdir ");
+  startEx(`NewFile ${path.replace(/\/?$/, "/")}`);
+  message("A folder is kept once a file is in it: name its first file");
+}
+
+/** File mode's keys in the files list: a prompt on the ex line, filled in. */
+function fileKey(key: "rename" | "delete" | "new-file" | "new-folder", path: string | null) {
+  const q = (p: string) => (/\s/.test(p) ? `"${p}"` : p);
+  if (key === "rename") {
+    if (!path) return message("No file under the cursor");
+    closeOutline();
+    return startEx(`Move ${q(path)} ${q(path)}`);
+  }
+  if (key === "delete") {
+    if (!path) return message("No file under the cursor");
+    return void deleteFile(path, false);
+  }
+  closeOutline();
+  startEx(`${key === "new-file" ? "NewFile" : "Mkdir"} ${q(folderOf(path))}`);
+}
+
+/** :UndoFile — puts back what the last rename, delete or new file did. */
+async function undoFileOp() {
+  if (!lastFileOp || lastFileOp.doc !== S.doc?.id) return message("No rename, delete or new file to undo");
+  const ops = undoOps(lastFileOp.r);
+  const r = await fileOps(ops, { undo: true, quiet: true });
+  if (r) message(`Undone: ${describeFileOps(r)}`);
 }
 
 /** Keeps one side (or both) of the reload conflict under the cursor, or the next one. */
@@ -1471,6 +1696,11 @@ const RUN: Record<string, (args: string, from: { visual?: boolean; bang?: boolea
   "undo-resolution": () => void chats.undoResolution(),
   "resolve-with-claude": () => void resolveWithClaude(),
   unwrap: (_a, from) => void unwrapLines(from.visual ? visualLines() : null),
+  spell: () => {
+    if (!S.current) return;
+    setFocus("source");
+    void spell.enter(S.current.editor);
+  },
   "conflict-ours": () => pickConflict("ours"),
   "conflict-theirs": () => pickConflict("theirs"),
   "conflict-both": () => pickConflict("both"),
@@ -1497,6 +1727,15 @@ const RUN: Record<string, (args: string, from: { visual?: boolean; bang?: boolea
     if (S.current && !home.visible) search.show(S.current.editor, true);
   },
   "add-files": () => addFilesDialog(),
+  "file-mode": () => {
+    if (!S.doc) return message("Open a document first");
+    if (!(outline.open && outline.tab === "files")) outline.show("files");
+  },
+  "new-file": (args) => void newFile(args),
+  "new-folder": (args) => newFolder(args),
+  "move-file": (args) => void moveFile(args),
+  "delete-file": (args, from) => void deleteFile(args, !!from.bang),
+  "undo-file-op": () => void undoFileOp(),
   attach: () => attachVolume(),
   comment: (args, from) => newComment(!!from.visual, args.trim() || undefined),
   "next-comment": () => nextThread(1),
@@ -1793,13 +2032,20 @@ function leaderInVisual(id: string, takesVisual: boolean, eng: VimEngine, pane: 
 function editorSelection(): EditorSelection | null {
   const f = S.current;
   const v = f?.editor.vim;
+  if (!v?.mode.startsWith("visual") && pdfPending) {
+    const p = S.files.get(pdfPending.file);
+    return chatSelection(pdfPending, p?.editor.text ?? S.texts[pdfPending.file] ?? null, !!p && p.editor.text !== p.saved);
+  }
   if (!f || !v || !v.mode.startsWith("visual")) return null;
+  const rough = stillMirrored(mirror, f.path, v) && mirror.sel.approximate;
   return {
     file: f.path,
     from: Math.min(v.anchor.line, v.cursor.line) + 1,
     to: Math.max(v.anchor.line, v.cursor.line) + 1,
     text: v.rangeText(v.visualRange()).text,
     unsaved: f.editor.text !== f.saved,
+    approximate: rough || undefined,
+    pdfText: rough ? mirror!.sel.pdfText : undefined,
   };
 }
 
@@ -2833,9 +3079,11 @@ async function closeTab(path: string, force = false) {
   if (force && f.editor.text !== f.saved) f.editor.setText(f.saved);
   const list = [...S.files.keys()];
   const at = list.indexOf(path);
+  spell.detach(f.editor);
   f.editor.view.destroy();
   f.el.remove();
   S.files.delete(path);
+  S.goneOnServer.delete(path);
   if (S.current === f) {
     S.current = null;
     const next = list[at + 1] ?? list[at - 1];
@@ -2874,28 +3122,55 @@ async function sessionAction(s: Session, what: "merge" | "end" | "discard") {
 
 // ------------------------------------------------------------------ text selected in the PDF
 
-/** A selection from the PDF, in the editor: its file open, the range in visual mode. */
+/** A selection from the PDF, in the editor: its file open, the range in visual mode, focused. */
 function showSelectionInEditor(t: SourceSelection) {
+  pdfPending = null;
   void openFile(t.file).then(() => {
     const f = S.current;
     if (!f || f.path !== t.file) return;
     f.editor.selectVisual({ line: t.from.line - 1, ch: t.from.col }, { line: t.to.line - 1, ch: t.to.col }, t.mode);
+    mirror = markOf(t.file, f.editor.vim, t);
     setFocus("source");
     if (t.note) message(t.note, "info");
   });
 }
 
+/** The visual selection the PDF put in the editor, to drop it with the PDF's if nobody touched it. */
+let mirror: MirrorMark | null = null;
+/** A PDF selection the editor couldn't show (insert mode, a : line): the chat still sends it. */
+let pdfPending: SourceSelection | null = null;
+
+/** A selection just made in the PDF: the editor shows it in visual mode, the keys stay in the PDF. */
+function mirrorSelection(t: SourceSelection) {
+  const v = S.current?.editor.vim;
+  if (v && !canMirror(v)) {
+    pdfPending = t;
+    mirror = null;
+    return renderStatus();
+  }
+  pdfPending = null;
+  void openFile(t.file, undefined, false).then(() => {
+    const f = S.current;
+    if (!f || f.path !== t.file) return;
+    f.editor.selectVisual({ line: t.from.line - 1, ch: t.from.col }, { line: t.to.line - 1, ch: t.to.col }, t.mode);
+    mirror = markOf(t.file, f.editor.vim, t);
+    renderStatus();
+  });
+}
+
+/** The PDF's selection is gone: so is the editor's, if it is still the one the PDF put there. */
+function dropMirror() {
+  pdfPending = null;
+  const f = S.current;
+  if (f && stillMirrored(mirror, f.path, f.editor.vim)) f.editor.vim.feed("<Esc>");
+  mirror = null;
+  renderStatus();
+}
+
 /** The source text of a range picked from the PDF. */
 function sourceText(t: SourceSelection): string | null {
   const src = S.files.get(t.file)?.editor.text ?? S.texts[t.file];
-  if (src == null) return null;
-  const lines = src.split("\n").slice(t.from.line - 1, t.to.line);
-  if (!lines.length) return null;
-  if (t.mode === "visual-line") return lines.join("\n");
-  if (lines.length === 1) return lines[0].slice(t.from.col, t.to.col + 1);
-  lines[0] = lines[0].slice(t.from.col);
-  lines[lines.length - 1] = lines[lines.length - 1].slice(0, t.to.col + 1);
-  return lines.join("\n");
+  return src == null ? null : rangeText(src, t);
 }
 
 /** Right-click in the PDF: Look Up, Copy, Copy as LaTeX Source, Show in Editor, Ask Claude, Search. */

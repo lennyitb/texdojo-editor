@@ -7,7 +7,7 @@ enum Prefs {
     static let labelKeys = "aoeuidhtnspyfgcrlqjkxbmwvz"
     static let leaderDelays: [(Double, String)] = [(0.3, "0.3 seconds"), (0.6, "0.6 seconds"), (1, "1 second"), (1.5, "1.5 seconds"), (2, "2 seconds"), (0, "Never")]
 
-    static func register() { d.register(defaults: ["theme": "system", "latch": true, "autosave": true, "leaderDelay": 1.0, "displayJk": true, "vimrc": "", "labelKeys": labelKeys, "classList": false]) }
+    static func register() { d.register(defaults: ["theme": "system", "latch": true, "autosave": true, "leaderDelay": 1.0, "displayJk": true, "spellComments": false, "vimrc": "", "labelKeys": labelKeys, "classList": false]) }
 
     /// How long ␣ waits before the overlay lists what can follow; nil for never.
     static var leaderDelay: Double? { let s = d.double(forKey: "leaderDelay"); return s > 0 ? s : nil }
@@ -18,7 +18,7 @@ enum Prefs {
     /// PagePrefs in src/web/bridge.ts.
     static var page: [String: Any] {
         let keys = d.string(forKey: "labelKeys") ?? ""
-        return ["vimrc": d.string(forKey: "vimrc") ?? "", "labelKeys": isLabelKeys(keys) ? keys : labelKeys, "displayJk": d.bool(forKey: "displayJk"), "autosave": d.bool(forKey: "autosave")]
+        return ["vimrc": d.string(forKey: "vimrc") ?? "", "labelKeys": isLabelKeys(keys) ? keys : labelKeys, "displayJk": d.bool(forKey: "displayJk"), "spellComments": d.bool(forKey: "spellComments"), "autosave": d.bool(forKey: "autosave")]
     }
     static func isLabelKeys(_ s: String) -> Bool { s.count >= 2 && Set(s).count == s.count && s.allSatisfy { $0.isASCII && $0.isLowercase } }
 }
@@ -30,6 +30,7 @@ struct SettingsView: View {
     @AppStorage("leaderDelay") private var leaderDelay = 1.0
     @AppStorage("displayJk") private var displayJk = true
     @AppStorage("labelKeys") private var labelKeys = Prefs.labelKeys
+    @AppStorage("spellComments") private var spellComments = false
     @AppStorage("vimrc") private var vimrc = ""
     @AppStorage("updateChannel") private var updateChannel = "auto"
     let signIn: () -> Void
@@ -63,6 +64,7 @@ struct SettingsView: View {
                     Toggle(isOn: $displayJk) { Text("j, k and ↑ ↓ move by lines on screen"); Text("A wrapped paragraph then takes several presses.") }
                     TextField(text: $labelKeys) { Text("Jump labels"); Text(Prefs.isLabelKeys(labelKeys) ? "The keys easymotion labels use, best first." : "Two or more different lower-case letters are needed; until then the usual ones are used.") }
                         .font(.body.monospaced())
+                    Toggle(isOn: $spellComments) { Text("Check spelling in comments"); Text("Words after % get red underlines too.") }
                     Section {
                         TextEditor(text: $vimrc).font(.body.monospaced()).frame(height: 130).accessibilityLabel("Vim settings")
                     } header: { Text("Vim settings") } footer: { Text("Lines of a vimrc: map, noremap, set and let. They take effect in files opened from now on.").foregroundStyle(.secondary) }

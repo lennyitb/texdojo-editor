@@ -36,6 +36,8 @@ import WebKit
     var chatBoxActive = false
     /// The ␣ overlay, once it shows.
     var overlay: Leader?
+    /// ␣x file mode: the files list has the keys and the overlay lists them.
+    var fileMode = false
 
     /// The snippet board on screen in the editor.
     var board: String?
@@ -105,6 +107,7 @@ final class KeyWindow: NSWindow {
 @MainActor final class DocumentWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSToolbarItemValidation, NSSplitViewDelegate, EditorBridgeDelegate, ChatHost, HomeHost, PaletteHost, WorkshopHost {
     let model = WindowModel()
     let bridge = EditorBridge()
+    private let spellMenuHost = SpellMenu()
     let preview: Preview
     let chats = Chats()
     let chatBox = WebPane(page: "chat.html")
@@ -158,6 +161,7 @@ final class KeyWindow: NSWindow {
         history.showChanges = { [weak self] v in self?.showChanges(v) }
         history.showPDF = { [weak self] v in Task { await self?.preview.show(version: v.commit, label: age(v.time)) } }
         sidebar.run = { [weak self] in self?.run($0) }
+        sidebar.command = { [weak self] id, args, bang in self?.run(id, args, bang: bang) }
         sidebar.openFile = { [weak self] in self?.openFile($0) }
         sidebar.go = { [weak self] in self?.go(to: $0, line: $1) }
         sidebar.leave = { [weak self] in self?.focusEditor() }
@@ -168,6 +172,8 @@ final class KeyWindow: NSWindow {
             Task { @MainActor in
                 self?.updateLeader()
                 self?.followActiveEditor()
+                // file mode ends once the files list gives up the keys
+                if let self, self.model.fileMode, !self.sidebarHasKeys { self.model.fileMode = false }
             }
         }
 
@@ -187,9 +193,10 @@ final class KeyWindow: NSWindow {
         let status = NSHostingView(rootView: StatusBar(model: model) { [weak self] in self?.run("class-update", $0) })
         let start = KeyHost(rootView: HomeView(home: home, model: model))
         let overlay = NSHostingView(rootView: LeaderOverlay(model: model))
+        let spellPanel = NSHostingView(rootView: SpellPanel(model: model))
         // the window's size is the user's, never the bars'
         for v in [tabs, bar, cover, status, start] as [any SizedByWindow] { v.sizingOptions = [] }
-        for v in [overlay, pills] as [any SizedByWindow] { v.sizingOptions = [.intrinsicContentSize] }
+        for v in [overlay, pills, spellPanel] as [any SizedByWindow] { v.sizingOptions = [.intrinsicContentSize] }
 
         func column(_ top: NSView, _ main: NSView) -> NSView {
             let v = NSView()
@@ -224,6 +231,14 @@ final class KeyWindow: NSWindow {
             pills.centerXAnchor.constraint(equalTo: right.centerXAnchor),
             pills.bottomAnchor.constraint(equalTo: right.bottomAnchor),
             pills.widthAnchor.constraint(lessThanOrEqualTo: right.widthAnchor),
+        ])
+        // spell mode's panel: over the top of the pages, as wide as they are
+        spellPanel.translatesAutoresizingMaskIntoConstraints = false
+        right.addSubview(spellPanel)
+        NSLayoutConstraint.activate([
+            spellPanel.topAnchor.constraint(equalTo: preview.pane.webView.topAnchor),
+            spellPanel.leadingAnchor.constraint(equalTo: right.leadingAnchor),
+            spellPanel.trailingAnchor.constraint(equalTo: right.trailingAnchor),
         ])
         coverView = cover
         overlayView = overlay
@@ -415,6 +430,7 @@ final class KeyWindow: NSWindow {
 
     /// Two steps: the web view takes the keys, then the page puts the caret in CodeMirror.
     func focusEditor() {
+        model.fileMode = false
         guard !showsHome else { return focusHome() }
         window?.makeFirstResponder(bridge.webView)
         bridge.send("focus")
@@ -467,6 +483,10 @@ final class KeyWindow: NSWindow {
     }
 
     // ------------------------------------------------------------------ from the page
+
+    func spellMenu(word: String, british: String?, suggestions: [String], canAsk: Bool) async -> String? {
+        await spellMenuHost.popUp(in: bridge.webView, word: word, british: british, suggestions: suggestions, canAsk: canAsk && chats.isReady)
+    }
 
     func mayOpen(_ id: String) -> Bool {
         guard let other = app.holder(of: id), other !== self else { return true }
@@ -587,9 +607,15 @@ final class KeyWindow: NSWindow {
             bridge.send("goto", ["file": file, "line": line, "col": col as Any? ?? NSNull()])
             focusEditor()
             if approximate { say("Approximate: no word spacing to read here", false) }
-        case .selectSource:
-            bridge.send("select-source", body["selection"] ?? NSNull())
-            focusEditor()
+        case .selectSource(let focus):
+            // made in the PDF just now: the editor shows it, and the keys stay in the PDF
+            if focus {
+                bridge.send("select-source", body["selection"] ?? NSNull())
+                focusEditor()
+            } else {
+                bridge.send("mirror-source", body["selection"] ?? NSNull())
+            }
+        case .selectionCleared: bridge.send("selection-cleared")
         case .latchScroll(let file, let line): bridge.send("latch-scroll", ["file": file, "line": line])
         case .menu(let text): showPdfMenu(text)
         case .ask(let text):

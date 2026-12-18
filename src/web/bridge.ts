@@ -11,12 +11,13 @@ import type { LiveFigure } from "../renderer/snippets.js";
 import type { Bridge, SnippetBuild, SnippetInfo } from "../shared/types.js";
 import type { VimEngine } from "../vim/engine.js";
 import type { Registers } from "./registers.js";
+import type { SpellView } from "../renderer/spell.js";
 
 /**
  * The bridge methods the native app answers so far. mac/Sources/Bridge.swift has the same list
  * (test/native-bridge.test.ts holds them together).
  */
-export const NATIVE_METHODS = ["connection", "listDocuments", "open", "pull", "save", "boards", "newBoard", "deleteBoard", "promote", "unwrap", "appendToDocument", "exportSnippet"] as const;
+export const NATIVE_METHODS = ["connection", "listDocuments", "open", "pull", "save", "boards", "newBoard", "deleteBoard", "promote", "unwrap", "appendToDocument", "exportSnippet", "fileOps", "fileChanges", "spellCheck", "spellSuggest", "spellAsk", "spellWord", "spellMenu"] as const;
 export type NativeBridge = Pick<Bridge, (typeof NATIVE_METHODS)[number]>;
 
 /** What native sends the page. */
@@ -55,8 +56,12 @@ export interface NativeEvents {
   "build-log": { log: string };
   /** Put the cursor there (1-based line, 0-based column or null), opening the file. */
   goto: { file: string; line: number; col: number | null };
-  /** Select this range in visual mode. */
+  /** Select this range in visual mode (the editor takes focus: native gives it). */
   "select-source": SourceSelection;
+  /** A selection just made in the PDF: show it in visual mode, keys staying in the PDF. */
+  "mirror-source": SourceSelection;
+  /** The PDF's selection sent with mirror-source is gone: drop it here too, if untouched. */
+  "selection-cleared": null;
   /** The PDF was scrolled while latched: show this line, if the file is on screen. */
   "latch-scroll": { file: string; line: number };
   /** Registers written in the chat box. */
@@ -82,6 +87,8 @@ export interface PagePrefs {
   labelKeys: string;
   displayJk: boolean;
   autosave: boolean;
+  /** Spell checking reads % comments too. */
+  spellComments: boolean;
 }
 
 /** Where a comment goes: 1-based lines, both included, and what they say. */
@@ -175,7 +182,9 @@ export type PdfMessage =
   | { type: "clipboard"; text: string }
   | { type: "command"; id: string; args: string }
   | { type: "goto"; file: string; line: number; col: number | null; approximate: boolean }
-  | { type: "select-source"; selection: SourceSelection }
+  /** focus false: just selected, the keys stay in the PDF; true: clicked, the editor takes them. */
+  | { type: "select-source"; selection: SourceSelection; focus: boolean }
+  | { type: "selection-cleared" }
   | { type: "latch-scroll"; file: string; line: number }
   | { type: "menu"; text: string }
   /** Ask Claude About This: the selection quoted, with its place in the source. */
@@ -255,12 +264,14 @@ export interface PageState {
   leader: string | null;
   visual: boolean;
   /** The lines selected in visual mode, which the next message to Claude takes along. */
-  selection: { file: string; from: number; to: number } | null;
+  selection: { file: string; from: number; to: number; approximate?: boolean } | null;
   saving: boolean;
   /** Why edits are still here, when that is news: no autosave, a failed save, conflict markers. */
   unsaved: string;
   /** Something is not on the server yet, the comments included. */
   dirty: boolean;
+  /** Spell mode's panel over the preview; null when spell mode is off. */
+  spell: SpellView | null;
   /** When the owner last changed text here (ms since 1970, 0 never): Claude's draft shows after that. */
   editedAt: number;
 }

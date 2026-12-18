@@ -37,6 +37,8 @@ export interface SourceSelection {
   approximate: boolean;
   /** Why it is approximate, for the status line. */
   note: string;
+  /** The text selected in the PDF, as it would be copied. */
+  pdfText?: string;
 }
 
 /** A right-click in the preview: what is selected there, and where. */
@@ -54,8 +56,14 @@ export interface PdfCallbacks {
   /** Source text of a file as it is now, for word checks. */
   sourceOf(file: string): string | null;
   onReverse(t: ReverseTarget): void;
-  /** ⌘-click on a selection (or ␣e with one): show this range in the editor, in visual mode. */
-  onSelectSource?(t: SourceSelection): void;
+  /**
+   * A selection in the PDF, for the editor in visual mode. With focus false it was just made
+   * (mouse up), and the editor shows it without taking focus, so the chat can send it; with
+   * focus true it was clicked (or ␣e, Show in Editor), and the editor takes focus.
+   */
+  onSelectSource?(t: SourceSelection, o: { focus: boolean }): void;
+  /** The selection given to onSelectSource is gone from the PDF (a click off it, ⎋). */
+  onSelectionCleared?(): void;
   /** Right-click on the pages. */
   onContextMenu?(m: PdfContextMenu): void;
   /** PDF scrolled by the user while latched: the source should follow. */
@@ -196,11 +204,16 @@ export class PdfPane {
     // always has; one held down (or dragged) keeps the word selected, as in any Mac app.
     this.scroller.addEventListener("mousedown", (e) => this.onDown(e), true);
     this.scroller.addEventListener("mouseup", (e) => this.onUp(e));
-    this.scroller.addEventListener("click", (e) => (e.metaKey || e.ctrlKey) && this.onCmdClick(e));
-    this.scroller.addEventListener("dragstart", (e) => this.cmdOnSelection && e.preventDefault());
+    this.scroller.addEventListener("click", (e) => this.onClickUp(e));
+    this.scroller.addEventListener("dragstart", (e) => this.downOnSelection && e.preventDefault());
     this.scroller.addEventListener("contextmenu", (e) => this.onContextMenu(e));
     window.addEventListener("mouseup", () => {
       for (const l of this.pagesEl.querySelectorAll(".textLayer.selecting")) l.classList.remove("selecting");
+      // a press in the pages that may have made, changed or dropped the selection: once it settles,
+      // the editor shows the same range (after this event, so the selection is final)
+      if (!this.pressed) return;
+      this.pressed = false;
+      setTimeout(() => void this.settle(), 0);
     });
     this.scroller.addEventListener("copy", (e) => this.onCopy(e));
     this.scroller.addEventListener("keydown", (e) => this.onKey(e));
@@ -1075,19 +1088,26 @@ export class PdfPane {
   }
 
   private dbl: { t: number; x: number; y: number } | null = null;
-  /** A ⌘-mousedown landed on the selection: the click that follows sends it to the editor. */
-  private cmdOnSelection = false;
+  /** A mousedown (plain or ⌘) landed on the selection: the click that follows focuses the editor on it. */
+  private downOnSelection: { x: number; y: number } | null = null;
+  /** A press in the pages that can change the selection, until the mouse comes up. */
+  private pressed = false;
+  /** The editor shows the selection (onSelectSource), so dropping it here must say so. */
+  private mirrored = false;
+  private mirroredRange: Range | null = null;
+  private settleSeq = 0;
 
   private onDown(e: MouseEvent) {
     if (e.button !== 0) return;
-    this.cmdOnSelection = false;
-    if ((e.metaKey || e.ctrlKey) && this.inSelection(e.clientX, e.clientY)) {
+    this.downOnSelection = null;
+    if (e.detail === 1 && !e.shiftKey && !e.altKey && this.inSelection(e.clientX, e.clientY)) {
       // keep the selection: no collapse, no drag
-      this.cmdOnSelection = true;
+      this.downOnSelection = { x: e.clientX, y: e.clientY };
       e.preventDefault();
       this.scroller.focus({ preventScroll: true });
       return;
     }
+    this.pressed = true;
     ((e.target as HTMLElement).closest?.(".textLayer") as HTMLElement | null)?.classList.add("selecting");
     this.dbl = e.detail === 2 ? { t: performance.now(), x: e.clientX, y: e.clientY } : null;
   }
@@ -1103,15 +1123,55 @@ export class PdfPane {
     void this.onClick(e);
   }
 
-  private onCmdClick(e: MouseEvent) {
-    if (this.cmdOnSelection) {
-      this.cmdOnSelection = false;
+  private onClickUp(e: MouseEvent) {
+    const d = this.downOnSelection;
+    this.downOnSelection = null;
+    if (d) {
+      // a click on the selection (plain or ⌘): the editor takes focus with it selected
       e.preventDefault();
-      void this.sendSelection();
+      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) <= 4) void this.sendSelection();
       return;
     }
+    if (e.metaKey || e.ctrlKey) this.onCmdClick(e);
+  }
+
+  private onCmdClick(e: MouseEvent) {
     this.clearSelection();
     void this.onClick(e);
+  }
+
+  /**
+   * After a press in the pages: the selection there, if any, goes to the editor without focus;
+   * if there is none now and the editor was showing one, it is told to drop it.
+   */
+  async settle() {
+    const seq = ++this.settleSeq;
+    if (!this.hasSelection()) {
+      if (this.mirrored) {
+        this.mirrored = false;
+        this.cb.onSelectionCleared?.();
+      }
+      return;
+    }
+    // the same selection still (a click on the scroll bar, a press that changed nothing): shown already
+    const r = this.selRange()!;
+    const was = this.mirroredRange;
+    if (this.mirrored && was && sameRange(r, was)) return;
+    const t = await this.selectionToSource();
+    // a newer selection, or the selection gone while this one was looked up
+    if (seq !== this.settleSeq || !this.hasSelection()) return;
+    if (!t) {
+      this.message = this.st ? "Couldn't place the selection in the source" : "No SyncTeX in this build";
+      this.cb.onStatus();
+      if (this.mirrored) {
+        this.mirrored = false;
+        this.cb.onSelectionCleared?.();
+      }
+      return;
+    }
+    this.mirrored = true;
+    this.mirroredRange = r.cloneRange();
+    this.cb.onSelectSource?.(t, { focus: false });
   }
 
   private inSelection(x: number, y: number): boolean {
@@ -1279,18 +1339,21 @@ export class PdfPane {
       else if (toEx.line > from.line) to = { line: toEx.line - 1, col: Math.max(0, len(toEx.line - 1) - 1) };
       if (to.line < from.line || (to.line === from.line && to.col < from.col)) to = { ...from };
     }
-    return { file: a.file, from, to, mode, approximate: approximate || !!note, note };
+    return { file: a.file, from, to, mode, approximate: approximate || !!note, note, pdfText: this.selectedText() };
   }
 
-  /** ⌘-click on the selection, or ␣e with one: the range in the editor, in visual mode. */
+  /** A click on the selection, or ␣e with one: the range in the editor, in visual mode, focused. */
   async sendSelection(): Promise<boolean> {
+    this.settleSeq++;
     const t = await this.selectionToSource();
     if (!t) {
       this.message = this.st ? "Couldn't place the selection in the source" : "No SyncTeX in this build";
       this.cb.onStatus();
       return false;
     }
-    this.cb.onSelectSource?.(t);
+    this.mirrored = true;
+    this.mirroredRange = this.selRange()?.cloneRange() ?? null;
+    this.cb.onSelectSource?.(t, { focus: true });
     return true;
   }
 
@@ -1438,7 +1501,10 @@ export class PdfPane {
     const by = (dy: number) => s.scrollBy({ top: dy });
     let handled = true;
     if (k === "y" && !this.pending && this.hasSelection()) this.copySelection();
-    else if (k === "Escape" && this.hasSelection()) this.clearSelection();
+    else if (k === "Escape" && this.hasSelection()) {
+      this.clearSelection();
+      void this.settle();
+    }
     else if (this.pending === "g" && k === "g") s.scrollTop = 0;
     else if (this.pending === "g" && (k === "t" || k === "T")) this.onTab?.(k === "t" ? 1 : -1);
     else if (k === "o" && e.ctrlKey) this.back();
@@ -1517,5 +1583,14 @@ export async function renderThumb(data: Uint8Array, width: number): Promise<HTML
     return c;
   } finally {
     task.destroy();
+  }
+}
+
+/** Whether two ranges start and end at the same places (false once a page's text was redrawn). */
+function sameRange(a: Range, b: Range): boolean {
+  try {
+    return a.compareBoundaryPoints(Range.START_TO_START, b) === 0 && a.compareBoundaryPoints(Range.END_TO_END, b) === 0;
+  } catch {
+    return false;
   }
 }

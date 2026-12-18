@@ -243,7 +243,7 @@ private struct UserBubble: View {
     var body: some View {
         let (selection, text) = SourceSelection.split(message)
         VStack(alignment: .trailing, spacing: 4) {
-            if let s = selection { Text(SourceSelection.label(s.file, s.from, s.to)).font(.caption.monospaced()).foregroundStyle(.secondary).help(s.text) }
+            if let s = selection { Text(SourceSelection.label(s.file, s.from, s.to, approximate: s.approximate == true)).font(.caption.monospaced()).foregroundStyle(.secondary).help(s.text) }
             Text(text)
                 .textSelection(.enabled)
                 .foregroundStyle(.white)
@@ -446,7 +446,7 @@ private struct Composer: View {
         let working = chats.current?.isWorking == true
         VStack(alignment: .leading, spacing: 8) {
             if let s = model.page.selection {
-                Text("Selection: \(SourceSelection.label(s.file, s.from, s.to))")
+                Text("Selection: \(SourceSelection.label(s.file, s.from, s.to, approximate: s.approximate == true))")
                     .font(.caption).lineLimit(1).truncationMode(.middle)
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .foregroundStyle(.tint)

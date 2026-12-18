@@ -7,7 +7,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, normalize, sep } from "node:path";
 import { gunzipSync } from "node:zlib";
-import type { AcceptMode, BuildOutputs, ClassCall, NewBoard, Connection, OpenedDocument, Prefs, PreviewMenu, PreviewMenuItem, PrintPage, RunEvent, SaveOptions, SnippetBuild, StartRun, StreamEvent } from "../shared/types.js";
+import type { AcceptMode, BuildOutputs, ClassCall, FileOpsRequest, NewBoard, Connection, OpenedDocument, Prefs, PreviewMenu, PreviewMenuItem, PrintPage, SpellMenu, SpellMenuItem, WordScope, RunEvent, SaveOptions, SnippetBuild, StartRun, StreamEvent } from "../shared/types.js";
 import { Api } from "./api.js";
 import { byId } from "../shared/commands.js";
 import { LAYOUT, type MenuEntry } from "../shared/layout.js";
@@ -114,7 +114,7 @@ function need(): Api {
 // ------------------------------------------------------------------ prefs
 
 const prefsFile = () => join(app.getPath("userData"), "prefs.json");
-const DEFAULT_PREFS: Prefs = { theme: "system", lastDocument: null, latch: true, vimrc: "", labelKeys: "aoeuidhtnspyfgcrlqjkxbmwvz", autosave: true, updateChannel: "stable", leaderDelay: 1000, displayJk: true };
+const DEFAULT_PREFS: Prefs = { theme: "system", lastDocument: null, latch: true, vimrc: "", labelKeys: "aoeuidhtnspyfgcrlqjkxbmwvz", autosave: true, updateChannel: "stable", leaderDelay: 1000, displayJk: true, spellComments: false };
 function readPrefs(): Prefs {
   let p: Prefs;
   try {
@@ -552,6 +552,12 @@ function setupIpc() {
   handle("boardOutputs", boardOutputs);
   handle("promote", (id: string, name: string, snippet: string, force?: boolean) => need().promote(id, name, snippet, force));
   handle("unwrap", (id: string, path: string, text: string, from?: number, to?: number) => need().unwrap(id, path, text, from, to));
+  handle("fileOps", (id: string, req: FileOpsRequest) => need().fileOps(id, req));
+  handle("fileChanges", (id: string, since: string) => need().fileChanges(id, since));
+  handle("spellCheck", (id: string, words: string[]) => need().spellCheck(id, words));
+  handle("spellSuggest", (id: string, word: string) => need().spellSuggest(id, word));
+  handle("spellAsk", (id: string, word: string, sentence: string) => need().spellAsk(id, word, sentence));
+  handle("spellWord", (id: string, word: string, scope: WordScope, remove?: boolean) => need().spellWord(id, word, scope, remove));
   handle("versions", (id: string) => need().versions(id));
   handle("diff", (id: string, from: string, to: string) => need().diff(id, from, to));
   handle("sessions", (id: string) => need().sessions(id));
@@ -634,6 +640,7 @@ function setupIpc() {
   handle("exportSnippet", (id: string, page: number, name: string, board?: string) => exportSnippet(id, page, name, board));
   handle("copyImage", (png: Uint8Array) => clipboard.write([new ClipboardItem({ "image/png": new Blob([Buffer.from(png)], { type: "image/png" }) })]));
   handle("previewMenu", (m: PreviewMenu) => previewMenu(m));
+  handle("spellMenu", (m: SpellMenu) => spellMenu(m));
   handle("appendToDocument", (id: string, path: string, text: string) => appendToDocument(id, path, text));
   ipcMain.on("dragOut", (e, id: string, paths: string[], texts: Record<string, string>) => dragOut(e, id, paths, texts));
   ipcMain.on("clipboardRead", (e) => (e.returnValue = clipboard.readText()));
@@ -674,6 +681,30 @@ function previewMenu(m: PreviewMenu): Promise<PreviewMenuItem | null> {
       }
     }
     // a click runs after the menu closes; give it a moment before calling it dismissed
+    Menu.buildFromTemplate(tpl).popup({ window: win, callback: () => setTimeout(() => pick(null), 150) });
+  });
+}
+
+/** The right-click menu on a misspelled word: suggestions first, then Claude and the word lists. */
+function spellMenu(m: SpellMenu): Promise<SpellMenuItem | null> {
+  const wc = caller.getStore();
+  const win = wc ? BrowserWindow.fromWebContents(wc) : null;
+  if (!wc || !win) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let done = false;
+    const pick = (id: SpellMenuItem | null) => {
+      if (done) return;
+      done = true;
+      resolve(id);
+    };
+    const item = (label: string, id: SpellMenuItem): MenuItemConstructorOptions => ({ label, click: () => pick(id) });
+    const tpl: MenuItemConstructorOptions[] = [];
+    if (m.british) tpl.push({ label: `British spelling: American is “${m.british}”`, enabled: false });
+    m.suggestions.forEach((s, i) => tpl.push(item(s, `s${i}`)));
+    if (!m.suggestions.length) tpl.push({ label: "No Guesses Found", enabled: false });
+    tpl.push({ type: "separator" });
+    if (m.canAsk) tpl.push(item("Ask Claude for the Word", "ask"), { type: "separator" });
+    tpl.push(item(`Add “${m.word}” to This Document`, "add-document"), item(`Add “${m.word}” to My Words`, "add-personal"), item("Ignore Spelling", "ignore"));
     Menu.buildFromTemplate(tpl).popup({ window: win, callback: () => setTimeout(() => pick(null), 150) });
   });
 }

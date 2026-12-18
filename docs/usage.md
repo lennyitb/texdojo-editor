@@ -75,8 +75,15 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | ⌘; |  | Ex command line |
 | `␣o` | `:Outline [files \| outline]` | Outline and files panel (Tab switches between them) |
 |  | `:Unwrap` | Join hard-wrapped prose lines in the file (:'<,'>Unwrap for a range or the selection; the PDF stays the same) |
+| `␣z` | `:Spell` | Spell mode: step through misspelled words (n N), fix with 1-9, ask Claude with c; :set nospell hides the underlines |
 | ⌘F | `:Find` | Find and replace |
 |  | `:AddFiles` | Add files to the document |
+| `␣x` | `:FileMode` | File mode: rename, delete and make files from the sidebar (r, dd, n, N) |
+|  | `:NewFile path` | New file (:NewFile path) |
+|  | `:Mkdir path` | New folder (:Mkdir path); it is kept once a file is in it |
+|  | `:Move [from] to` `:Mv` | Rename or move the file (:Move to, or :Move from to; folders end in /) |
+|  | `:Delete [path]` `:Rm` | Delete the file (:Delete, or :Delete path; :Delete! drops unsaved edits) |
+|  | `:UndoFile` | Undo the last rename, delete or new file |
 | `␣v`, ⌘⇧O | `:Attach` | Attach a folder read-only |
 | `␣m` | `:Comment text` | Comment on the line or selection |
 | `]t` | `:NextComment` | Next comment |
@@ -136,7 +143,8 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | Mouse drag | Visual selection; double click a word, triple click a line, shift click extends |
 | double-click or ⌘-click in the PDF | Jump to the source word. A double click held down (or dragged) selects words instead |
 | select text in the PDF | Drag, double click and hold, triple click. ⌘C or `y` copies it as clean text (lines joined, hyphenation undone, ligatures expanded); Esc clears it |
-| ⌘-click the PDF selection, or `␣e` | The editor, with the same source range selected in visual mode (`gv` brings it back later). The status line says when a range is approximate (an end in math, a table or a picture) |
+| select text in the PDF | The editor shows the same source range in visual mode at once, without taking the keys, so the next chat message sends it. The chip over the chat box says when the range is approximate (an end in math, a table or a picture); Claude then also gets the PDF text. A click off the selection or ⎋ drops it from both. In insert mode the editor is left alone and the chat still sends the PDF selection |
+| click the PDF selection (or ⌘-click), or `␣e` | The editor takes the keys, with the range still selected (`gv` brings it back later) |
 | right-click in the PDF | Look Up, Copy, Copy as LaTeX Source, Show in Editor, Ask Claude About This, Search with Google, Speech |
 | click a link in the PDF | Follow it: `\ref`, `\cite` and contents entries jump within the PDF, `\url` and `\href` open in the browser. Back with `␣[`, `⌃o`, `⌘[` or the mouse's back button; forward with `␣]`, `⌃i`, `⌘]`. ⌘-click a link to jump to its source instead |
 | ⏎, ⇧⏎ in the chat box | Send; new line. The box is vim: it opens in insert mode, Esc gives normal mode, a second Esc goes back to the source |

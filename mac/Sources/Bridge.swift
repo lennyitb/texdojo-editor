@@ -6,7 +6,7 @@ import WebKit
 
 /// The methods the page may call: NATIVE_METHODS in src/web/bridge.ts, in the same order.
 enum BridgeMethod: String, CaseIterable {
-    case connection, listDocuments, open, pull, save, boards, newBoard, deleteBoard, promote, unwrap, appendToDocument, exportSnippet
+    case connection, listDocuments, open, pull, save, boards, newBoard, deleteBoard, promote, unwrap, appendToDocument, exportSnippet, fileOps, fileChanges, spellCheck, spellSuggest, spellAsk, spellWord, spellMenu
 }
 
 /// What the native chrome shows: PageState in src/web/bridge.ts.
@@ -28,6 +28,8 @@ struct PageState: Decodable, Equatable {
         var file: String
         var from: Int
         var to: Int
+        /// Picked in the PDF and placed in the source only approximately.
+        var approximate: Bool?
     }
     var doc: Doc?
     var commit = ""
@@ -47,6 +49,8 @@ struct PageState: Decodable, Equatable {
     /// Why edits are still here, when that is news.
     var unsaved = ""
     var dirty = false
+    /// Spell mode's panel over the preview; nil when spell mode is off.
+    var spell: SpellView?
     /// When the owner last changed text in the editor (ms since 1970, 0 never).
     var editedAt: Double?
 }
@@ -147,7 +151,10 @@ enum PageMessage: Decodable {
     case sourceScroll(file: String, line: Double)
     case problems([Problem])
     case goto(file: String, line: Int, col: Int?, approximate: Bool)
-    case selectSource
+    /// A selection in the PDF for the editor (the body has it); focus false keeps focus where it is.
+    case selectSource(focus: Bool)
+    /// The PDF's selection that went to the editor without focus is gone.
+    case selectionCleared
     case latchScroll(file: String, line: Double)
     case menu(String)
     /// Vim registers written in one page, for the other; the body has them.
@@ -173,7 +180,7 @@ enum PageMessage: Decodable {
     /// Where the search is, and the query from the history when ↑ or ↓ picked one.
     case findState(count: String, bad: Bool, query: String?)
 
-    private enum Keys: CodingKey { case type, state, text, kind, id, args, path, file, line, col, approximate, problems, commit, entries, binary, threads, active, at, board, live, page, forward, matchCase, regex, count, bad, query, quiet }
+    private enum Keys: CodingKey { case type, state, text, kind, id, args, path, file, line, col, approximate, problems, commit, entries, binary, threads, active, at, board, live, page, forward, matchCase, regex, count, bad, query, quiet, focus }
     private struct Board: Decodable { var name: String }
 
     init(from decoder: Decoder) throws {
@@ -192,7 +199,8 @@ enum PageMessage: Decodable {
         case "source-scroll": self = .sourceScroll(file: try string(.file), line: try c.decode(Double.self, forKey: .line))
         case "problems": self = .problems(try c.decode([Problem].self, forKey: .problems))
         case "goto": self = .goto(file: try string(.file), line: try c.decode(Int.self, forKey: .line), col: try c.decodeIfPresent(Int.self, forKey: .col), approximate: try c.decode(Bool.self, forKey: .approximate))
-        case "select-source": self = .selectSource
+        case "select-source": self = .selectSource(focus: try c.decodeIfPresent(Bool.self, forKey: .focus) ?? true)
+        case "selection-cleared": self = .selectionCleared
         case "latch-scroll": self = .latchScroll(file: try string(.file), line: try c.decode(Double.self, forKey: .line))
         case "menu": self = .menu(try string(.text))
         case "registers": self = .registers
@@ -303,6 +311,8 @@ enum PageMessage: Decodable {
     func mayOpen(_ id: String) -> Bool
     /// Asks where to save a file; nil when that was cancelled.
     func save(_ data: Data, as name: String) async throws -> URL?
+    /// The right-click menu on a misspelled word (SpellMenu in src/shared/types.ts); the item picked.
+    func spellMenu(word: String, british: String?, suggestions: [String], canAsk: Bool) async -> String?
 }
 
 /// The editor page, which also makes calls that Swift answers.
@@ -382,6 +392,31 @@ final class EditorBridge: WebPane, WKScriptMessageHandlerWithReply {
                 let deleted = args.indices.contains(2) ? args[2] as? [String] ?? [] : []
                 let options = args.indices.contains(4) ? args[4] as? [String: Any] : nil
                 json = try await Server.shared.save(id, files: files, deleted: deleted, message: string(3), autosave: options?["autosave"] as? Bool ?? false)
+            case .fileOps:
+                guard let id = string(0), args.indices.contains(1), let req = args[1] as? [String: Any] else { return (nil, "No file operation") }
+                json = try await Server.shared.send("/documents/\(API.escape(id))/files/ops", json: JSONSerialization.data(withJSONObject: req))
+            case .fileChanges:
+                guard let id = string(0), let since = string(1) else { return (nil, "No version named") }
+                json = try await Server.shared.raw("/documents/\(API.escape(id))/files?since=\(API.escape(since))")
+            case .spellCheck, .spellSuggest, .spellAsk, .spellWord:
+                guard let id = string(0) else { return (nil, "No document named") }
+                let spell = "/documents/\(API.escape(id))/spell"
+                func post(_ path: String, _ body: [String: Any]) async throws -> Data { try await Server.shared.send(path, json: JSONSerialization.data(withJSONObject: body)) }
+                switch method {
+                case .spellCheck:
+                    json = try await post("\(spell)/check", ["words": args.indices.contains(1) ? args[1] as? [String] ?? [] : []])
+                case .spellSuggest:
+                    json = try await post("\(spell)/suggest", ["word": string(1) ?? ""])
+                case .spellAsk:
+                    json = try await post("\(spell)/ask", ["word": string(1) ?? "", "sentence": string(2) ?? ""])
+                default:
+                    json = try await post("\(spell)/words", ["word": string(1) ?? "", "scope": string(2) ?? "document", "remove": flag(3)])
+                }
+            case .spellMenu:
+                guard let m = args.first as? [String: Any] else { return (nil, "No menu") }
+                let picked = await delegate?.spellMenu(word: m["word"] as? String ?? "", british: m["british"] as? String,
+                                                       suggestions: m["suggestions"] as? [String] ?? [], canAsk: m["canAsk"] as? Bool ?? false)
+                json = try JSONEncoder().encode(picked)
             case .boards, .newBoard, .deleteBoard, .promote, .unwrap, .appendToDocument, .exportSnippet:
                 guard let id = string(0) else { return (nil, "No document named") }
                 let doc = "/documents/\(API.escape(id))", board = string(1).map { "\(doc)/boards/\(API.escape($0))" }

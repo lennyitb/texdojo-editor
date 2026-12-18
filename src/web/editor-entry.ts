@@ -8,14 +8,18 @@ import { Comments, COMMENTS_PATH, type Thread } from "../renderer/comments.js";
 import { SourceEditor } from "../renderer/editor.js";
 import { parseLog, relPath, type Diagnostic } from "../renderer/log.js";
 import { buildOutline } from "../renderer/outline.js";
+import { canMirror, chatSelection, markOf, stillMirrored, type MirrorMark } from "../renderer/mirror.js";
+import type { SourceSelection } from "../renderer/pdf.js";
 import { FindSession, type FindStatus } from "../renderer/search.js";
 import { Snippets } from "../renderer/snippets.js";
+import { Spell, type SpellView } from "../renderer/spell.js";
 import { isBoardPath } from "../shared/boards.js";
 import { byEx, byId, COMMANDS, WITH_SELECTION } from "../shared/commands.js";
 import { completeEx, exDescription } from "../shared/excomplete.js";
 import { conflictAt, firstConflict, MARK_OURS, MARK_SEP, MARK_THEIRS, merge3, pickSide } from "../shared/merge.js";
 import { withSpecimens } from "../shared/specimens.js";
-import type { DocumentInfo, OpenedDocument, SnippetBuild } from "../shared/types.js";
+import type { DocumentInfo, FileOp, FileOpsResult, OpenedDocument, SnippetBuild } from "../shared/types.js";
+import { cleanPath, describe as describeFileOps, folderOf, moveArgs, renameKeys, renameTarget, splitArgs, undoOps } from "../renderer/fileops.js";
 import type { VimEngine } from "../vim/engine.js";
 import { followSystemTheme, installBridge, modeName, on, type CommentAction, type ExLine, type PagePrefs, type PageState } from "./bridge.js";
 import { SharedRegisters } from "./registers.js";
@@ -44,9 +48,13 @@ let current: OpenFile | null = null;
 let clipboard = "";
 let savesRunning = 0;
 let saveFailed = false;
-let prefs: PagePrefs = { vimrc: "", labelKeys: "", displayJk: true, autosave: true };
+let prefs: PagePrefs = { vimrc: "", labelKeys: "", displayJk: true, autosave: true, spellComments: false };
+/** Spell mode's panel, drawn by native over the preview. */
+let spellView: SpellView | null = null;
 /** Documents with `:set noautosave`. */
 const autosaveOff = new Set<string>();
+/** Open files someone deleted on the server while they had unsaved edits: autosave leaves them, :w brings them back. */
+const goneOnServer = new Set<string>();
 const comments = new Comments();
 let me = "You";
 void td.connection().then((c) => (me = c.name ?? me), () => {});
@@ -98,6 +106,7 @@ function pageState(): PageState {
     saving: savesRunning > 0,
     unsaved: unsaved(),
     dirty: hasUnsaved(),
+    spell: spellView,
     editedAt: Math.max(0, ...[...files.values()].map((f) => f.editor.editedAt)),
   };
 }
@@ -147,8 +156,12 @@ function tellBoard() {
 
 function selection(): PageState["selection"] {
   const v = current?.editor.vim;
-  if (!current || !v?.mode.startsWith("visual")) return null;
-  return { file: current.path, from: Math.min(v.anchor.line, v.cursor.line) + 1, to: Math.max(v.anchor.line, v.cursor.line) + 1 };
+  if (!current || !v?.mode.startsWith("visual")) {
+    const t = pdfPending;
+    return t && { file: t.file, from: t.from.line, to: t.to.line, approximate: t.approximate || undefined };
+  }
+  const rough = stillMirrored(mirror, current.path, v) && mirror.sel.approximate;
+  return { file: current.path, from: Math.min(v.anchor.line, v.cursor.line) + 1, to: Math.max(v.anchor.line, v.cursor.line) + 1, approximate: rough || undefined };
 }
 
 // ------------------------------------------------------------------ documents and files
@@ -164,6 +177,7 @@ async function openDocument(id: string) {
   }
   for (const f of files.values()) drop(f);
   files.clear();
+  spell.forget();
   current = null;
   problems = [];
   remoteHead = null;
@@ -188,11 +202,13 @@ function take(o: OpenedDocument) {
 }
 
 function drop(f: OpenFile) {
+  spell.detach(f.editor);
   f.editor.view.destroy();
   f.el.remove();
 }
 
-function openFile(name: string) {
+/** `focus` false: shown without taking the keys (a selection made in the PDF). */
+function openFile(name: string, focus = true) {
   const path = relPath(name);
   if (current && current.path !== path) void autosave.flush();
   let f = files.get(path);
@@ -202,10 +218,13 @@ function openFile(name: string) {
     f = makeFile(path, text);
     files.set(path, f);
   }
-  if (current && current !== f) current.el.hidden = true;
+  if (current && current !== f) {
+    current.el.hidden = true;
+    spell.leave();
+  }
   f.el.hidden = false;
   current = f;
-  f.editor.focus();
+  if (focus) f.editor.focus();
   f.editor.render("center");
   tellSource(f);
   tellBoard();
@@ -270,6 +289,12 @@ function makeFile(path: string, text: string): OpenFile {
       tellOutline();
       autosave.schedule();
       report();
+      if (changed) spell.changed(changed.editor);
+    },
+    contextMenu: (offset) => {
+      if (!f || !spell.markAt(f.editor, offset)) return false;
+      void spell.contextMenu(f.editor, offset);
+      return true;
     },
     onSearchJump: () => {
       if (!f || f !== current) return;
@@ -291,6 +316,7 @@ function makeFile(path: string, text: string): OpenFile {
   editor.vim.registers = registers;
   installKeys(editor.vim);
   editor.setText(text);
+  if (/\.(tex|ltx|bib)$/.test(path)) spell.attach(editor, path);
   // ⌘C and ⌘X with a vim selection: the page has no DOM selection of its own to copy
   for (const kind of ["copy", "cut"] as const)
     editor.view.contentDOM.addEventListener(kind, (e) => {
@@ -305,6 +331,28 @@ function makeFile(path: string, text: string): OpenFile {
   showProblems(made);
   return made;
 }
+
+// ------------------------------------------------------------------ spell checking
+
+const spell = new Spell({
+  check: (words) => (doc ? td.spellCheck(doc.id, words) : Promise.resolve({ available: true, unknown: [] })),
+  suggest: (word) => (doc ? td.spellSuggest(doc.id, word) : Promise.resolve({ suggestions: [] })),
+  ask: (word, sentence) => (doc ? td.spellAsk(doc.id, word, sentence) : Promise.resolve({ word: null })),
+  addWord: async (word, scope, remove) => {
+    if (!doc) throw new Error("No document is open");
+    const r = await td.spellWord(doc.id, word, scope, remove);
+    // a document word is a commit to texdojo.toml on the server: bring it in
+    if (r.commit) await pull(true);
+  },
+  menu: (m) => td.spellMenu(m),
+  message: (t, k) => message(t, k),
+  overlay: (v) => {
+    spellView = v;
+    report();
+  },
+  comments: () => prefs.spellComments === true,
+  canAsk: () => !!doc,
+});
 
 /** "/" and "?": the search runs here, and native draws its find and replace panel (mac/Sources/Find.swift). */
 const search = new FindSession(message);
@@ -326,6 +374,7 @@ function closeFile(path: string, force = false) {
   const at = list.indexOf(path);
   drop(f);
   files.delete(path);
+  goneOnServer.delete(path);
   if (current === f) {
     current = null;
     const next = list[at + 1] ?? list[at - 1];
@@ -388,7 +437,7 @@ async function saveAndBuild() {
 async function saveNow(auto: boolean): Promise<boolean> {
   if (!doc) return true;
   const id = doc.id;
-  const dirty = dirtyFiles();
+  const dirty = dirtyFiles().filter((f) => !auto || !goneOnServer.has(f.path));
   const marked = dirty.filter((f) => firstConflict(f.editor.text) >= 0);
   if (marked.length && !auto) {
     const f = marked[0];
@@ -415,6 +464,7 @@ async function saveNow(auto: boolean): Promise<boolean> {
     for (const f of ready) {
       f.saved = texts[f.path] = sent[f.path];
       f.dirty = isDirty(f); // typed on while the save ran
+      goneOnServer.delete(f.path);
     }
     if (threads) comments.saved = texts[COMMENTS_PATH] = threads;
     commit = r.commit;
@@ -450,7 +500,7 @@ async function saveNow(auto: boolean): Promise<boolean> {
 const autosaveOn = () => !!doc && prefs.autosave && !autosaveOff.has(doc.id);
 const autosave = new Autosave({
   on: autosaveOn,
-  unsaved: () => comments.unsent || dirtyFiles().length > 0,
+  unsaved: () => comments.unsent || dirtyFiles().some((f) => !goneOnServer.has(f.path)),
   typing: () => ["insert", "replace"].includes(current?.editor.vim.mode ?? ""),
   save: () => save(true),
   settled: () => queue,
@@ -458,6 +508,11 @@ const autosave = new Autosave({
 
 /** `:set autosave` and `:set noautosave`, for this document. */
 function setOption(name: string, on: boolean): boolean {
+  if (name === "spell") {
+    if (current) spell.setOn(current.editor, on);
+    message(on ? "Spell checking on" : "Spell checking off in this file");
+    return true;
+  }
   if (name !== "autosave") return false;
   if (!doc) return true;
   if (on) autosaveOff.delete(doc.id);
@@ -480,8 +535,12 @@ async function pullNow(quiet: boolean, who?: string): Promise<void> {
     return message(`Reload failed: ${errorText(e)}`, "error");
   }
   if (doc?.id !== id) return;
+  const gone = await followGoneFiles(id, o, was);
+  if (doc?.id !== id) return;
   const threadsWere = comments.saved;
+  const wordsWere = texts["texdojo.toml"];
   take(o);
+  if (texts["texdojo.toml"] !== wordsWere) spell.forget();
   tell({ type: "pulled" });
   tellOutline(0);
   // comments written here and not saved yet stay; the next save sends them
@@ -501,13 +560,149 @@ async function pullNow(quiet: boolean, who?: string): Promise<void> {
   if (current) tellSource(current);
   if (isBoardPath(current?.path)) tellBoard();
   report();
-  if (conflicted.length) {
+  if (!current && files.size) openFile([...files.keys()][0]);
+  else if (!current && doc && texts[doc.main] !== undefined) openFile(doc.main);
+  if (gone && (gone.error || !quiet)) message(gone.text, gone.error ? "error" : "info");
+  else if (conflicted.length) {
     openFile(conflicted[0].path);
     conflicted[0].editor.goto(firstConflict(conflicted[0].editor.text), 0, true);
     message(`Both sides changed the same lines in ${conflicted.map((f) => f.path).join(", ")}: both versions are kept between <<<<<<< and >>>>>>> markers`, "error");
   } else if (who) {
     if (commit !== was) message(`${who} changed the document: reloaded ${commit.slice(0, 7)}${[...files.values()].some(isDirty) ? ", your unsaved edits merged in" : ""}`);
   } else if (!quiet) message(commit === was ? `Up to date at ${commit.slice(0, 7)}` : `Reloaded ${commit.slice(0, 7)}`);
+}
+
+// ------------------------------------------------------------------ renaming, deleting and making files
+
+/** What the last rename, delete or new file did, for :UndoFile. */
+let lastFileOp: { doc: string; r: FileOpsResult } | null = null;
+
+/** Moves open tabs to new paths: the same editor, so undo history, cursor and marks stay. */
+function followRenames(renamed: [string, string][]) {
+  const moved = renamed.filter(([from, to]) => from !== to && files.has(from) && !files.has(to));
+  if (!moved.length) return;
+  const to = new Map(moved);
+  for (const f of files.values()) f.path = to.get(f.path) ?? f.path;
+  const order = [...renameKeys(files, moved)];
+  files.clear();
+  for (const [k, v] of order) files.set(k, v);
+  for (const [a, b] of moved) {
+    if (texts[a] !== undefined && texts[b] === undefined) texts[b] = texts[a];
+    delete texts[a];
+    if (goneOnServer.delete(a)) goneOnServer.add(b);
+  }
+  for (const t of comments.threads) t.file = to.get(t.file) ?? t.file;
+  report();
+}
+
+/** Closes a tab without saving (its file is gone). */
+function dropTab(path: string) {
+  const f = files.get(path);
+  if (!f) return;
+  drop(f);
+  files.delete(path);
+  goneOnServer.delete(path);
+  if (current === f) current = null;
+}
+
+/** Open files a pull no longer finds: renamed (the tab follows) or deleted (it closes, or stays with unsaved edits). */
+async function followGoneFiles(id: string, o: OpenedDocument, was: string): Promise<{ text: string; error: boolean } | null> {
+  const gone = [...files.keys()].filter((p) => o.text[p] === undefined && !goneOnServer.has(p) && !isBoardPath(p));
+  if (!gone.length || !was) return null;
+  let renamed: [string, string][] = [];
+  try {
+    const c = await td.fileChanges(id, was);
+    renamed = (c.renamed ?? []).filter(([from, to]) => gone.includes(from) && o.text[to] !== undefined);
+  } catch {
+    // an old server: the files count as deleted
+  }
+  followRenames(renamed);
+  const kept: string[] = [];
+  for (const p of gone) {
+    if (renamed.some(([from]) => from === p)) continue;
+    const f = files.get(p);
+    if (!f) continue;
+    if (!isDirty(f)) dropTab(p);
+    else {
+      goneOnServer.add(p);
+      kept.push(p);
+    }
+  }
+  if (kept.length) return { text: `${kept.join(", ")} ${kept.length > 1 ? "were" : "was"} deleted on the server: your unsaved edits stay open (:w brings the file back, :q! drops them)`, error: true };
+  if (renamed.length) return { text: `Renamed on the server: ${renamed.map(([a, b]) => `${a} to ${b}`).join(", ")}; the tab followed`, error: false };
+  return null;
+}
+
+/** Asks the server to rename, delete or make files (one commit), then brings the page up to date. */
+async function fileOps(ops: FileOp[], opts: { undo?: boolean; quiet?: boolean } = {}): Promise<FileOpsResult | null> {
+  if (!doc) {
+    message("Open a document first");
+    return null;
+  }
+  const id = doc.id;
+  // the server works on its own copy: give it what is on screen first
+  await autosave.flush();
+  await queue;
+  if (doc?.id !== id) return null;
+  let r: FileOpsResult;
+  try {
+    r = await td.fileOps(id, { ops });
+  } catch (e) {
+    message(errorText(e), "error");
+    return null;
+  }
+  if (doc?.id !== id) return r;
+  followRenames(r.renamed);
+  for (const p of r.deleted) dropTab(p);
+  if (r.committed) lastFileOp = opts.undo ? null : { doc: id, r };
+  await pull(true);
+  if (!opts.quiet) message(describeFileOps(r) + (r.committed && !opts.undo ? " (:UndoFile puts it back)" : ""));
+  report();
+  return r;
+}
+
+/** :Move [from] to — a bare name stays in the folder it was in. */
+async function moveFile(args: string) {
+  const m = moveArgs(args, current?.path ?? null);
+  if (typeof m === "string") return message(m, "error");
+  const to = splitArgs(args).length === 2 ? m.to : renameTarget(m.from, m.to);
+  await fileOps([{ op: "move", from: m.from, to }]);
+}
+
+/** :Delete [path] (the current file when left out). */
+async function deleteFile(args: string, bang: boolean) {
+  const path = cleanPath(splitArgs(args)[0] ?? "") || current?.path;
+  if (!doc || !path) return message("No file to delete");
+  if (path === doc.main) return message(`${path} is the main file: make another file the main file before deleting it`, "error");
+  const inside = path.endsWith("/") ? Object.keys(texts).concat(binary).filter((p) => p.startsWith(path)) : [];
+  if (inside.length > 10 && !bang) return message(`${path} holds ${inside.length} files: :Delete! ${path} deletes them all`, "error");
+  const open = [path, ...inside].map((p) => files.get(p)).filter((f): f is OpenFile => !!f);
+  if (!bang && !autosaveOn() && open.some(isDirty)) return message(`${path} has unsaved edits: :w saves them first, :Delete! drops them`, "error");
+  if (bang) for (const f of open) f.editor.setText(f.saved);
+  await fileOps([{ op: "delete", path }]);
+}
+
+/** :NewFile path — opens it, ready to type. */
+async function newFile(args: string) {
+  const path = cleanPath(splitArgs(args)[0] ?? "");
+  if (!path || path.endsWith("/")) return startEx(`NewFile ${path || folderOf(current?.path ?? null)}`);
+  const r = await fileOps([{ op: "create", path }]);
+  if (r?.created.includes(path) && texts[path] !== undefined) openFile(path);
+}
+
+/** :Mkdir path — git keeps no empty folders, so it asks for the folder's first file. */
+function newFolder(args: string) {
+  const path = cleanPath(splitArgs(args)[0] ?? "");
+  if (!path) return startEx("Mkdir ");
+  startEx(`NewFile ${path.replace(/\/?$/, "/")}`);
+  message("A folder is kept once a file is in it: name its first file");
+}
+
+/** :UndoFile — puts back what the last rename, delete or new file did. */
+async function undoFileOp() {
+  if (!lastFileOp || lastFileOp.doc !== doc?.id) return message("No rename, delete or new file to undo");
+  const r = await fileOps(undoOps(lastFileOp.r), { undo: true, quiet: true });
+  if (r) message(`Undone: ${describeFileOps(r)}`);
 }
 
 // ------------------------------------------------------------------ conflicts
@@ -680,6 +875,11 @@ const RUN: Record<string, (args: string, from: { bang: boolean; visual: boolean 
     tellSource(current);
     tell({ type: "forward-sync", file: current.path, line: c.line + 1, col: c.ch });
   },
+  spell: () => {
+    if (!current) return;
+    current.editor.focus();
+    void spell.enter(current.editor);
+  },
   "next-problem": () => stepProblem(1),
   "prev-problem": () => stepProblem(-1),
   pull: () => void pull(),
@@ -724,6 +924,11 @@ const RUN: Record<string, (args: string, from: { bang: boolean; visual: boolean 
   "resolve-with-claude": resolveWithClaude,
   "next-tab": () => stepTab(1),
   "prev-tab": () => stepTab(-1),
+  "new-file": (args) => void newFile(args),
+  "new-folder": (args) => newFolder(args),
+  "move-file": (args) => void moveFile(args),
+  "delete-file": (args, { bang }) => void deleteFile(args, bang),
+  "undo-file-op": () => void undoFileOp(),
 };
 
 const inClass = () => doc?.kind === "class" && !snippets.onBoard();
@@ -798,7 +1003,9 @@ on("command", ({ id, args, bang, pdfPage: page }) => {
   pdfPage = null;
 });
 on("prefs", (p) => {
+  const commentsWere = prefs.spellComments;
   prefs = p;
+  if (!!p.spellComments !== !!commentsWere) spell.forget();
   for (const f of files.values()) applyPrefs(f.editor.vim);
   autosave.schedule();
   report();
@@ -838,10 +1045,42 @@ on("build-log", ({ log }) => {
 });
 on("goto", ({ file, line, col }) => goTo(file, line, col));
 on("select-source", (t) => {
+  pdfPending = null;
   openFile(t.file);
   if (current?.path !== t.file) return;
   current.editor.selectVisual({ line: t.from.line - 1, ch: t.from.col }, { line: t.to.line - 1, ch: t.to.col }, t.mode);
+  mirror = markOf(t.file, current.editor.vim, t);
   if (t.note) message(t.note);
+  report();
+});
+
+// ------------------------------------------------------------------ a selection made in the PDF
+
+/** The visual selection the PDF put here, to drop it with the PDF's if nobody touched it. */
+let mirror: MirrorMark | null = null;
+/** A PDF selection the editor couldn't show (insert mode, a : line): the chat still sends it. */
+let pdfPending: SourceSelection | null = null;
+
+on("mirror-source", (t) => {
+  const v = current?.editor.vim;
+  if (v && !canMirror(v)) {
+    pdfPending = t;
+    mirror = null;
+    return report();
+  }
+  pdfPending = null;
+  openFile(t.file, false);
+  if (current?.path !== t.file) return report();
+  current.editor.selectVisual({ line: t.from.line - 1, ch: t.from.col }, { line: t.to.line - 1, ch: t.to.col }, t.mode);
+  mirror = markOf(t.file, current.editor.vim, t);
+  report();
+});
+on("selection-cleared", () => {
+  pdfPending = null;
+  const v = current?.editor.vim;
+  if (stillMirrored(mirror, current?.path, v)) v!.feed("<Esc>");
+  mirror = null;
+  report();
 });
 on("find", (op) => {
   if (op.op === "close") return void search.end(op.commit);
@@ -901,9 +1140,15 @@ async function saveAll(auto = false): Promise<string[]> {
 }
 /** The selected text and where it is, for a message to Claude. */
 function selected() {
-  const at = selection();
   const v = current?.editor.vim;
-  return at && v && current ? { ...at, text: v.rangeText(v.visualRange()).text, unsaved: isDirty(current) } : null;
+  if (!v?.mode.startsWith("visual") && pdfPending) {
+    const f = files.get(pdfPending.file);
+    return chatSelection(pdfPending, textOf(pdfPending.file) ?? null, !!f && isDirty(f));
+  }
+  const at = selection();
+  if (!at || !v || !current) return null;
+  const pdfText = at.approximate && stillMirrored(mirror, current.path, v) ? mirror.sel.pdfText : undefined;
+  return { ...at, text: v.rangeText(v.visualRange()).text, unsaved: isDirty(current), pdfText };
 }
 /** `_text` is for mac/Sources/Gate.swift, which checks what typing did. */
 Object.assign((window as unknown as { texdojo: object }).texdojo, { _saveAll: saveAll, _selected: selected, _pull: () => pull(true), _search: searchAll, _excerpt: excerpt, _unsavedTexts: () => Object.fromEntries(dirtyFiles().map((f) => [f.path, f.editor.text])), _text: () => current?.editor.text ?? "" });

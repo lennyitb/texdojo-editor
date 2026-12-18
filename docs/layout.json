@@ -49,6 +49,13 @@
       "key": null,
       "accel": null
     },
+    "delete-file": {
+      "title": "Delete File",
+      "label": "Delete the file (:Delete, or :Delete path; :Delete! drops unsaved edits)",
+      "leader": null,
+      "key": null,
+      "accel": null
+    },
     "documents": {
       "title": "All Documents",
       "label": "All documents",
@@ -74,6 +81,13 @@
       "title": "Export Source as Zip…",
       "label": "Export the source as a zip",
       "leader": null,
+      "key": null,
+      "accel": null
+    },
+    "file-mode": {
+      "title": "File Mode",
+      "label": "File mode: rename, delete and make files from the sidebar (r, dd, n, N)",
+      "leader": "x",
       "key": null,
       "accel": null
     },
@@ -154,6 +168,13 @@
       "key": "⌘L",
       "accel": "CmdOrCtrl+L"
     },
+    "move-file": {
+      "title": "Rename File…",
+      "label": "Rename or move the file (:Move to, or :Move from to; folders end in /)",
+      "leader": null,
+      "key": null,
+      "accel": null
+    },
     "new-class": {
       "title": "New Document Class…",
       "label": "New document class",
@@ -164,6 +185,20 @@
     "new-document": {
       "title": "New Document…",
       "label": "New document",
+      "leader": null,
+      "key": null,
+      "accel": null
+    },
+    "new-file": {
+      "title": "New File…",
+      "label": "New file (:NewFile path)",
+      "leader": null,
+      "key": null,
+      "accel": null
+    },
+    "new-folder": {
+      "title": "New Folder…",
+      "label": "New folder (:Mkdir path); it is kept once a file is in it",
       "leader": null,
       "key": null,
       "accel": null
@@ -294,6 +329,13 @@
       "key": "⌘B",
       "accel": "CmdOrCtrl+B"
     },
+    "spell": {
+      "title": "Check Spelling",
+      "label": "Spell mode: step through misspelled words (n N), fix with 1-9, ask Claude with c; :set nospell hides the underlines",
+      "leader": "z",
+      "key": null,
+      "accel": null
+    },
     "theme": {
       "title": "Toggle Light/Dark Theme",
       "label": "Switch between the light and dark theme",
@@ -404,6 +446,10 @@
         "pull",
         "find",
         "add-files",
+        "new-file",
+        "new-folder",
+        "move-file",
+        "delete-file",
         "attach",
         "new-class",
         "-",
@@ -426,7 +472,9 @@
         },
         {
           "role": "selectAll"
-        }
+        },
+        "-",
+        "spell"
       ]
     },
     {
@@ -441,6 +489,7 @@
         "history",
         "problems",
         "outline",
+        "file-mode",
         "-",
         "theme",
         "-",
@@ -982,6 +1031,24 @@
         "id": "outline",
         "key": "o",
         "label": "Outline and files",
+        "group": "Files",
+        "panes": null,
+        "selection": false
+      },
+      {
+        "id": "spell",
+        "key": "z",
+        "label": "Spelling",
+        "group": "Files",
+        "panes": [
+          "source"
+        ],
+        "selection": false
+      },
+      {
+        "id": "file-mode",
+        "key": "x",
+        "label": "File mode",
         "group": "Files",
         "panes": null,
         "selection": false
@@ -1809,6 +1876,19 @@
       "keys": []
     },
     {
+      "id": "spell",
+      "label": "Spell mode: step through misspelled words (n N), fix with 1-9, ask Claude with c; :set nospell hides the underlines",
+      "short": "Spelling",
+      "group": "Files",
+      "ex": [
+        ":Spell"
+      ],
+      "args": null,
+      "keys": [
+        "␣z"
+      ]
+    },
+    {
       "id": "find",
       "label": "Find and replace",
       "short": "Find and Replace",
@@ -1828,6 +1908,76 @@
       "group": "Files",
       "ex": [
         ":AddFiles"
+      ],
+      "args": null,
+      "keys": []
+    },
+    {
+      "id": "file-mode",
+      "label": "File mode: rename, delete and make files from the sidebar (r, dd, n, N)",
+      "short": "File mode",
+      "group": "Files",
+      "ex": [
+        ":FileMode"
+      ],
+      "args": null,
+      "keys": [
+        "␣x"
+      ]
+    },
+    {
+      "id": "new-file",
+      "label": "New file (:NewFile path)",
+      "short": "New File",
+      "group": "Files",
+      "ex": [
+        ":NewFile"
+      ],
+      "args": "path",
+      "keys": []
+    },
+    {
+      "id": "new-folder",
+      "label": "New folder (:Mkdir path); it is kept once a file is in it",
+      "short": "New Folder",
+      "group": "Files",
+      "ex": [
+        ":Mkdir"
+      ],
+      "args": "path",
+      "keys": []
+    },
+    {
+      "id": "move-file",
+      "label": "Rename or move the file (:Move to, or :Move from to; folders end in /)",
+      "short": "Rename File",
+      "group": "Files",
+      "ex": [
+        ":Move",
+        ":Mv"
+      ],
+      "args": "[from] to",
+      "keys": []
+    },
+    {
+      "id": "delete-file",
+      "label": "Delete the file (:Delete, or :Delete path; :Delete! drops unsaved edits)",
+      "short": "Delete File",
+      "group": "Files",
+      "ex": [
+        ":Delete",
+        ":Rm"
+      ],
+      "args": "[path]",
+      "keys": []
+    },
+    {
+      "id": "undo-file-op",
+      "label": "Undo the last rename, delete or new file",
+      "short": "Undo the last rename",
+      "group": "Files",
+      "ex": [
+        ":UndoFile"
       ],
       "args": null,
       "keys": []

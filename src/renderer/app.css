@@ -136,6 +136,8 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 .cm-vim-visual { background: var(--sel); }
 .cm-vim-visual-line { background: var(--sel); }
 .cm-vim-search { background: var(--search); border-radius: 2px; }
+.cm-spell { text-decoration: underline wavy #d1242f; text-decoration-skip-ink: none; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.cm-spell-current { background: var(--search); border-radius: 2px; text-decoration-thickness: 1.5px; }
 .cm-vim-dim { opacity: .45; }
 .cm-vim-label-at { position: relative; display: inline-block; width: 0; height: 1em; vertical-align: baseline; }
 .cm-vim-label { position: absolute; left: -1px; bottom: 0.55em; z-index: 3; pointer-events: none; white-space: nowrap; background: var(--cmt); color: #fff; font: 600 0.72em/1.15 "IBM Plex Mono", monospace; border-radius: 3px; padding: 0 2px; box-shadow: 0 0 0 1px var(--panel); opacity: 1; }
@@ -748,3 +750,22 @@ body.construction.on-specimen .pdf-page::before { content: "SPECIMEN"; position:
 .agent-pill .pill .txt { overflow: hidden; text-overflow: ellipsis; }
 @keyframes agent-pulse { 50% { opacity: .25; } }
 .msg-note .fix-btn { margin-left: 8px; }
+
+/* file mode's keys under the files list */
+.ol-keys { padding: 4px 10px; line-height: 1.7; }
+.ol-keys kbd { font: 11px var(--mono, ui-monospace, monospace); padding: 0 4px; border-radius: 4px; background: var(--chip, rgba(127,127,127,.15)); }
+/* ------------------------------------------------------------------ spell mode (over the preview) */
+.spell-overlay { position: fixed; z-index: 40; max-height: 70vh; overflow: auto; padding: 12px 16px 14px; border-radius: 12px; border: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 88%, transparent); backdrop-filter: blur(14px); box-shadow: 0 12px 32px var(--shadow); pointer-events: none; font-size: 13px; }
+.so-head { display: flex; gap: 10px; align-items: baseline; font-size: 11px; color: var(--mute); }
+.so-title { text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+.so-file { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.so-word { font-size: 22px; font-weight: 600; margin: 6px 0 0; text-decoration: underline wavy #d1242f; text-decoration-thickness: 1.5px; text-underline-offset: 5px; }
+.so-why { color: var(--mute); margin: 4px 0 10px; }
+.so-list { display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; }
+.so-row, .so-krow { display: flex; gap: 10px; align-items: baseline; line-height: 1.6; white-space: nowrap; }
+.so-key { min-width: 26px; color: var(--accent); font-weight: 600; }
+.so-sugg { font-size: 15px; }
+.so-note { font-size: 11px; color: var(--mute); }
+.so-none { color: var(--mute); }
+.so-keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 16px; border-top: 1px solid var(--line); padding-top: 8px; font-size: 12px; }
+.so-klabel { overflow: hidden; text-overflow: ellipsis; }
