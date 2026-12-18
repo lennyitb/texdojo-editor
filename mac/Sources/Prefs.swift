@@ -60,7 +60,7 @@ struct SettingsView: View {
             Tab("Editor", systemImage: "keyboard") {
                 Form {
                     Picker("Show what follows ␣ after", selection: $leaderDelay) { ForEach(Prefs.leaderDelays, id: \.0) { Text($0.1).tag($0.0) } }
-                    Toggle(isOn: $displayJk) { Text("j and k move by lines on screen"); Text("A wrapped paragraph then takes several presses.") }
+                    Toggle(isOn: $displayJk) { Text("j, k and ↑ ↓ move by lines on screen"); Text("A wrapped paragraph then takes several presses.") }
                     TextField(text: $labelKeys) { Text("Jump labels"); Text(Prefs.isLabelKeys(labelKeys) ? "The keys easymotion labels use, best first." : "Two or more different lower-case letters are needed; until then the usual ones are used.") }
                         .font(.body.monospaced())
                     Section {

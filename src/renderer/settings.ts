@@ -119,8 +119,8 @@ const SETTINGS: Setting[] = [
     section: "Editor",
     kind: "choice",
     key: "displayJk",
-    label: "j and k",
-    help: "Screen lines: j and k move by the lines you see when a long line wraps, and gj and gk move by lines of the file. A count (5j) or an operator (dj) still moves by file lines. File lines: as in vim.",
+    label: "j, k and the arrow keys",
+    help: "Screen lines: j, k and the up and down arrows move by the lines you see when a long line wraps, and gj and gk move by lines of the file. A count (5j) or an operator (dj) still moves by file lines. File lines: as in vim.",
     options: [
       { value: true, label: "Screen lines" },
       { value: false, label: "File lines" },
