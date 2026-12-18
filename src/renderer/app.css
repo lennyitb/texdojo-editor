@@ -143,6 +143,12 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 .cm-sync-flash { animation: flash 900ms ease-out; }
 @keyframes flash { 0% { background: var(--accent-soft); } 100% { background: transparent; } }
 .cm-matchingBracket { background: var(--accent-soft) !important; }
+/* the block cursor on a matched bracket: strong accent, whichever mark is drawn inside the other */
+.cm-focused .cm-vim-cursor:not(.cm-vim-bar):not(.cm-vim-under):not(.cm-vim-half):has(.cm-matchingBracket),
+.cm-focused .cm-vim-cursor:not(.cm-vim-bar):not(.cm-vim-under):not(.cm-vim-half) .cm-matchingBracket,
+.cm-focused .cm-matchingBracket .cm-vim-cursor:not(.cm-vim-bar):not(.cm-vim-under):not(.cm-vim-half) { background: var(--accent) !important; color: var(--on-accent) !important; }
+.cm-focused .cm-vim-cursor:not(.cm-vim-bar):not(.cm-vim-under):not(.cm-vim-half) .cm-matchingBracket *,
+.cm-focused .cm-matchingBracket .cm-vim-cursor:not(.cm-vim-bar):not(.cm-vim-under):not(.cm-vim-half) * { color: var(--on-accent) !important; }
 
 /* PDF */
 #pdf-host { flex: 1; min-height: 0; position: relative; }
