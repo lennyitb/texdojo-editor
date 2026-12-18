@@ -87,6 +87,9 @@ struct ShownVersion: Equatable {
     let workshop: Workshop
     /// The title of the chat a build came from.
     var chatTitle: (String?) -> String? = { _ in nil }
+    /// A turn's draft isn't news: its chat accepts edits and nothing was edited since it began
+    /// (src/shared/drafts.ts has the same rule).
+    var skipDraft: (String?) -> Bool = { _ in false }
 
     init(model: WindowModel) {
         self.model = model
@@ -471,7 +474,7 @@ struct ShownVersion: Equatable {
         case "ok":
             show(activity(.built), for: 3)
             // a turn still going built its branch: that draft shows until the turn lands on main
-            if isDraft, model.followClaude, model.build != .running { Task { await show(version: b.commit, label: "Claude's draft", isDraft: true) } }
+            if isDraft, model.followClaude, model.build != .running, !skipDraft(b.by?.session) { Task { await show(version: b.commit, label: "Claude's draft", isDraft: true) } }
             else if !isDraft, model.version?.isDraft == true { closeVersion() }
         default: show(activity(.failed(b.status == "timeout" ? "timed out" : b.error)), for: 900)
         }
