@@ -426,6 +426,15 @@ export interface Bridge {
   promote(id: string, name: string, snippet: string, force?: boolean): Promise<PromoteResult>;
   /** Joins hard-wrapped prose lines of a .tex file's text (lines from..to, 1-based; all when left out). Saves nothing. */
   unwrap(id: string, path: string, text: string, from?: number, to?: number): Promise<UnwrapResult>;
+  /** The words of `words` that are misspelled (or British) in this document. */
+  spellCheck(id: string, words: string[]): Promise<CheckAnswer>;
+  spellSuggest(id: string, word: string): Promise<SuggestAnswer>;
+  /** Claude's pick for a misspelling in its sentence; null when it has none. */
+  spellAsk(id: string, word: string, sentence: string): Promise<{ word: string | null }>;
+  /** Adds a word to (or with `remove` takes it off) the document's or the person's words. */
+  spellWord(id: string, word: string, scope: WordScope, remove?: boolean): Promise<{ commit?: string | null }>;
+  /** The right-click menu on a misspelled word, at the mouse. */
+  spellMenu(m: SpellMenu): Promise<SpellMenuItem | null>;
   /** Opens the system print dialog for pages drawn by the renderer; false if cancelled. */
   print(title: string, pages: PrintPage[]): Promise<boolean>;
   /** Starts dragging document files out of the window (call from dragstart). */
@@ -537,6 +546,8 @@ export interface Prefs {
   leaderDelay: number;
   /** j/k move by screen lines and gj/gk by file lines (a count or an operator keeps j/k on file lines). */
   displayJk: boolean;
+  /** Spell checking reads the words of % comments too. */
+  spellComments: boolean;
 }
 
 export interface FolderScan {
@@ -559,3 +570,28 @@ export interface PreviewMenu {
 
 /** Items of the preview's menu that the page acts on (Look Up and Speech are done natively). */
 export type PreviewMenuItem = "copy" | "copy-source" | "show" | "ask" | "search";
+
+/** POST /documents/{id}/spell/check: the words the checker doesn't know. */
+export interface CheckAnswer {
+  /** False when the server has no checker (no aspell): nothing gets marked. */
+  available: boolean;
+  /** `british`: a British spelling, with its American one. */
+  unknown: { word: string; british?: string }[];
+}
+/** POST /documents/{id}/spell/suggest. */
+export interface SuggestAnswer {
+  suggestions: string[];
+  british?: string;
+}
+/** The document's words (texdojo.toml [spell] words) or the person's own, for every document. */
+export type WordScope = "document" | "personal";
+
+/** What the right-click menu on a misspelled word offers; it answers with an item's id. */
+export interface SpellMenu {
+  word: string;
+  british?: string;
+  /** The first few suggestions; their ids are "s0", "s1", … */
+  suggestions: string[];
+  canAsk: boolean;
+}
+export type SpellMenuItem = `s${number}` | "ask" | "add-document" | "add-personal" | "ignore";

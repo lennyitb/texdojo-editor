@@ -23,6 +23,8 @@ import { Comments, COMMENTS_PATH, type Thread } from "./comments.js";
 import { ChatPanel, selectionLabel, withSelection, type EditorSelection } from "./chat.js";
 import { ChatBox } from "./chatbox.js";
 import { LeaderOverlay } from "./leader.js";
+import { Spell } from "./spell.js";
+import { SpellOverlay } from "./spell-overlay.js";
 import { classApi, cone, Workshop } from "./classes.js";
 import type { DocClass } from "../shared/types.js";
 import type { ChangeSet, Text } from "@codemirror/state";
@@ -148,6 +150,7 @@ let settings: SettingsView;
 let search: SearchTab;
 let outline: OutlinePanel;
 let leader: LeaderOverlay;
+let spellOverlay: SpellOverlay | null = null;
 let workshop: Workshop;
 const comments = new Comments();
 let me = "Lenny";
@@ -161,6 +164,7 @@ async function boot() {
   applyTheme();
   leader = new LeaderOverlay(document.getElementById("app")!);
   leader.delay = S.prefs.leaderDelay ?? 1000;
+  spellOverlay = new SpellOverlay(document.getElementById("app")!, () => document.getElementById("pdf-pane"));
   // Match system: the main process sets themeSource, so this fires when macOS switches
   systemDark.addEventListener("change", () => applyTheme());
   settings = new SettingsView(document.getElementById("app")!, {
@@ -171,6 +175,7 @@ async function boot() {
       if (p.leaderDelay !== undefined) leader.delay = p.leaderDelay;
       if (p.labelKeys) for (const v of [chatBox.vim, ...[...S.files.values()].map((f) => f.editor.vim)]) v.labelKeys = p.labelKeys;
       if (p.displayJk !== undefined) for (const v of [chatBox.vim, ...[...S.files.values()].map((f) => f.editor.vim)]) v.displayJk = p.displayJk;
+      if (p.spellComments !== undefined) spell.forget();
       if (p.latch !== undefined && pdf.latched !== p.latch) {
         pdf.latched = p.latch;
         renderPdfInfo();
@@ -588,10 +593,15 @@ function loadOpened(o: OpenedDocument, fresh: boolean) {
   const keepCursor = new Map([...S.files].map(([p, f]) => [p, { ...f.editor.vim.cursor }]));
   const current = S.current?.path;
   if (fresh) {
-    for (const f of S.files.values()) f.el.remove();
+    for (const f of S.files.values()) {
+      spell.detach(f.editor);
+      f.el.remove();
+    }
     S.files.clear();
     S.current = null;
   }
+  // another document, or its word list changed: the cached verdicts may be wrong now
+  const wordsChanged = fresh || S.doc?.id !== o.doc.id || S.texts["texdojo.toml"] !== o.text["texdojo.toml"];
   S.doc = o.doc;
   S.commit = o.commit;
   S.texts = o.text;
@@ -609,6 +619,7 @@ function loadOpened(o: OpenedDocument, fresh: boolean) {
     if (m.conflicts) conflicted.push(p);
   }
   S.conflicts = conflicted;
+  if (wordsChanged) spell.forget();
   const main = o.text[o.doc.main] !== undefined ? o.doc.main : Object.keys(o.text).find((p) => p.endsWith(".tex")) ?? Object.keys(o.text).find((p) => !p.startsWith(".texdojo/"));
   const target = (!fresh && current && o.text[current] !== undefined ? current : main) ?? null;
   if (target) openFile(target, keepCursor.get(target));
@@ -633,6 +644,7 @@ async function openFile(path: string, cursor?: { line: number; ch: number }) {
     const editor = new SourceEditor(el, editorCallbacks(() => f!), S.prefs.vimrc);
     editor.vim.registers = sharedRegisters;
     editor.setText(text, cursor);
+    if (/\.(tex|ltx|bib)$/.test(path)) spell.attach(editor, path);
     editor.view.scrollDOM.addEventListener("scroll", () => onSourceScroll(f!));
     editor.view.contentDOM.addEventListener("focus", () => setFocus("source", false));
     // a click in the text always takes focus back from the sidebar or the PDF, even when the
@@ -642,7 +654,10 @@ async function openFile(path: string, cursor?: { line: number; ch: number }) {
     S.files.set(path, f);
     installLeaderKeys(f);
   }
-  if (S.current && S.current !== f) S.current.el.hidden = true;
+  if (S.current && S.current !== f) {
+    S.current.el.hidden = true;
+    spell.leave();
+  }
   f.el.hidden = false;
   const viewWas = S.current ? (isBoardPath(S.current.path) ? S.current.path : "doc") : null;
   S.current = f;
@@ -671,6 +686,14 @@ function editorCallbacks(file: () => OpenFile) {
     onChange: () => {
       renderDirty();
       autosave.schedule();
+      const f = file();
+      if (f) spell.changed(f.editor);
+    },
+    contextMenu: (offset: number) => {
+      const f = file();
+      if (!f || !spell.markAt(f.editor, offset)) return false;
+      void spell.contextMenu(f.editor, offset);
+      return true;
     },
     option: (name: string, on: boolean) => setOption(name, on),
     onCursor: () => {
@@ -721,7 +744,9 @@ const snippets = new Snippets({
   editor: (path) => S.files.get(path)?.editor,
   open: (path) => openFile(path),
   drop: (path) => {
-    S.files.get(path)?.el.remove();
+    const f = S.files.get(path);
+    if (f) spell.detach(f.editor);
+    f?.el.remove();
     S.files.delete(path);
   },
   save: () => save(),
@@ -957,6 +982,11 @@ function setOption(name: string, on: boolean): boolean {
     message(on ? "Construction look on for class documents" : "Construction look off");
     return true;
   }
+  if (name === "spell") {
+    if (S.current) spell.setOn(S.current.editor, on);
+    message(on ? "Spell checking on" : "Spell checking off in this file");
+    return true;
+  }
   if (name !== "autosave") return false;
   if (!S.doc) return true;
   if (on) S.autosaveOff.delete(S.doc.id);
@@ -966,6 +996,25 @@ function setOption(name: string, on: boolean): boolean {
   renderDirty();
   return true;
 }
+
+// ------------------------------------------------------------------ spell checking
+
+const spell = new Spell({
+  check: (words) => (S.doc ? td.spellCheck(S.doc.id, words) : Promise.resolve({ available: true, unknown: [] })),
+  suggest: (word) => (S.doc ? td.spellSuggest(S.doc.id, word) : Promise.resolve({ suggestions: [] })),
+  ask: (word, sentence) => (S.doc ? td.spellAsk(S.doc.id, word, sentence) : Promise.resolve({ word: null })),
+  addWord: async (word, scope, remove) => {
+    if (!S.doc) throw new Error("No document is open");
+    const r = await td.spellWord(S.doc.id, word, scope, remove);
+    // a document word is a commit to texdojo.toml on the server: bring it in
+    if (r.commit) await pull(false, true);
+  },
+  menu: (m) => td.spellMenu(m),
+  message: (t, k) => message(t, k),
+  overlay: (v) => spellOverlay?.show(v),
+  comments: () => S.prefs?.spellComments === true,
+  canAsk: () => !!S.doc && !chatBox.disabled,
+});
 
 let streamSeq = 0;
 const streams = new Map<string, (ev: StreamEvent) => void>();
@@ -1462,6 +1511,11 @@ const RUN: Record<string, (args: string, from: { visual?: boolean; bang?: boolea
   "undo-resolution": () => void chats.undoResolution(),
   "resolve-with-claude": () => void resolveWithClaude(),
   unwrap: (_a, from) => void unwrapLines(from.visual ? visualLines() : null),
+  spell: () => {
+    if (!S.current) return;
+    setFocus("source");
+    void spell.enter(S.current.editor);
+  },
   "conflict-ours": () => pickConflict("ours"),
   "conflict-theirs": () => pickConflict("theirs"),
   "conflict-both": () => pickConflict("both"),
@@ -2824,6 +2878,7 @@ async function closeTab(path: string, force = false) {
   if (force && f.editor.text !== f.saved) f.editor.setText(f.saved);
   const list = [...S.files.keys()];
   const at = list.indexOf(path);
+  spell.detach(f.editor);
   f.editor.view.destroy();
   f.el.remove();
   S.files.delete(path);

@@ -90,7 +90,7 @@ export const LAYOUT: Layout = {
         { special: "close-window" },
       ],
     },
-    { title: "Edit", items: [{ role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
+    { title: "Edit", items: [{ role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }, "-", "spell"] },
     {
       title: "View",
       items: [

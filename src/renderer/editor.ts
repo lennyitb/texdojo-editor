@@ -14,6 +14,7 @@ import { VimEngine } from "../vim/engine.js";
 import { keyFromEvent } from "../vim/keys.js";
 import { installPlugins } from "../vim/plugins/index.js";
 import { cmpPos, type Pos, type VimHost } from "../vim/types.js";
+import type { Mark, SpellEditor } from "./spell.js";
 
 export interface EditorCallbacks {
   /** :w and friends. Return true when handled. */
@@ -33,6 +34,8 @@ export interface EditorCallbacks {
   clipboardWrite(text: string): void;
   /** `:set` options the app owns. True when handled. */
   option?(name: string, on: boolean): boolean;
+  /** A right click at an offset: true when the app shows its own menu there (a misspelling). */
+  contextMenu?(offset: number): boolean;
 }
 
 const setDecos = StateEffect.define<DecorationSet>();
@@ -40,6 +43,17 @@ const decoField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(d, tr) {
     for (const e of tr.effects) if (e.is(setDecos)) return e.value;
+    return d.map(tr.changes);
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+// spell marks live in their own field, so they move with edits between checks
+const setSpell = StateEffect.define<DecorationSet>();
+const spellField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(d, tr) {
+    for (const e of tr.effects) if (e.is(setSpell)) return e.value;
     return d.map(tr.changes);
   },
   provide: (f) => EditorView.decorations.from(f),
@@ -123,7 +137,7 @@ function relativeNumbers(getCursorLine: () => number): Extension {
   });
 }
 
-export class SourceEditor implements VimHost {
+export class SourceEditor implements VimHost, SpellEditor {
   readonly view: EditorView;
   readonly vim: VimEngine;
   private group: { changes: ChangeSet; before: Text; meta: number } | null = null;
@@ -159,6 +173,7 @@ export class SourceEditor implements VimHost {
           bracketMatching(),
           EditorView.lineWrapping,
           decoField,
+          spellField,
           EditorState.tabSize.of(8),
           EditorView.editable.of(true),
           EditorView.contentAttributes.of({ spellcheck: "false", autocorrect: "off", autocapitalize: "off" }),
@@ -166,6 +181,12 @@ export class SourceEditor implements VimHost {
             keydown: (e) => self.onKey(e),
             paste: (e) => self.onPaste(e),
             mousedown: (e, view) => self.onMouseDown(e, view),
+            contextmenu: (e, view) => {
+              const at = view.posAtCoords({ x: e.clientX, y: e.clientY });
+              if (at == null || !self.cb.contextMenu?.(at)) return false;
+              e.preventDefault();
+              return true;
+            },
             beforeinput: (e) => self.onInput(e),
             compositionstart: () => {
               self.composition = { base: self.view.state.doc, changes: null };
@@ -417,6 +438,54 @@ export class SourceEditor implements VimHost {
     this.render("center");
   }
 
+  // ------------------------------------------------------------------ spell checking
+
+  private keyFilter: ((key: string) => boolean) | null = null;
+
+  cursorOffset() {
+    return this.toOffset(this.vim.cursor);
+  }
+  typing() {
+    return this.vim.mode === "insert" || this.vim.mode === "replace";
+  }
+  get mode() {
+    return this.vim.mode;
+  }
+  setSpellMarks(marks: Mark[], current: Mark | null) {
+    const len = this.view.state.doc.length;
+    const set = Decoration.set(
+      marks
+        .filter((m) => m.to <= len && m.to > m.from)
+        .map((m) => {
+          const cur = current && current.from === m.from && current.word === m.word;
+          const title = m.british ? `British spelling: American “${m.british}”` : undefined;
+          return Decoration.mark({ class: cur ? "cm-spell cm-spell-current" : "cm-spell", attributes: title ? { title } : undefined }).range(m.from, m.to);
+        }),
+      true,
+    );
+    this.view.dispatch({ effects: setSpell.of(set) });
+  }
+  replaceText(from: number, to: number, text: string) {
+    if (this.vim.mode !== "normal") this.vim.feed("<Esc>");
+    this.vim.startChange();
+    this.replaceRange(text, this.toPos(from), this.toPos(to));
+    this.vim.endChange();
+    this.vim.cursor = this.vim.doc.clip(this.toPos(from));
+    this.vim.curswant = this.vim.cursor.ch;
+    this.render();
+  }
+  gotoOffset(offset: number) {
+    const p = this.toPos(Math.min(offset, this.view.state.doc.length));
+    this.goto(p.line, p.ch);
+  }
+  setKeyFilter(f: ((key: string) => boolean) | null) {
+    this.keyFilter = f;
+  }
+  feed(keys: string) {
+    this.vim.feed(keys);
+    this.render();
+  }
+
   // ------------------------------------------------------------------ input
 
   private mapTimer: ReturnType<typeof setTimeout> | null = null;
@@ -532,6 +601,9 @@ export class SourceEditor implements VimHost {
     if (!k) return false;
     e.preventDefault();
     e.stopPropagation();
+    // spell mode takes its keys before vim (only in normal mode, so e can edit by hand)
+    if (this.keyFilter && this.vim.mode === "normal" && !this.vim.cmdline && this.keyFilter(k)) return true;
+    if (this.keyFilter && this.vim.mode !== "normal") this.keyFilter(k);
     if (this.mapTimer) clearTimeout(this.mapTimer);
     this.inputAt = performance.now();
     this.keyDriven = true;

@@ -6,7 +6,7 @@ import WebKit
 
 /// The methods the page may call: NATIVE_METHODS in src/web/bridge.ts, in the same order.
 enum BridgeMethod: String, CaseIterable {
-    case connection, listDocuments, open, pull, save, boards, newBoard, deleteBoard, promote, unwrap, appendToDocument, exportSnippet
+    case connection, listDocuments, open, pull, save, boards, newBoard, deleteBoard, promote, unwrap, appendToDocument, exportSnippet, spellCheck, spellSuggest, spellAsk, spellWord, spellMenu
 }
 
 /// What the native chrome shows: PageState in src/web/bridge.ts.
@@ -47,6 +47,8 @@ struct PageState: Decodable, Equatable {
     /// Why edits are still here, when that is news.
     var unsaved = ""
     var dirty = false
+    /// Spell mode's panel over the preview; nil when spell mode is off.
+    var spell: SpellView?
 }
 
 /// vim's : line and what can follow it.
@@ -301,6 +303,8 @@ enum PageMessage: Decodable {
     func mayOpen(_ id: String) -> Bool
     /// Asks where to save a file; nil when that was cancelled.
     func save(_ data: Data, as name: String) async throws -> URL?
+    /// The right-click menu on a misspelled word (SpellMenu in src/shared/types.ts); the item picked.
+    func spellMenu(word: String, british: String?, suggestions: [String], canAsk: Bool) async -> String?
 }
 
 /// The editor page, which also makes calls that Swift answers.
@@ -380,6 +384,25 @@ final class EditorBridge: WebPane, WKScriptMessageHandlerWithReply {
                 let deleted = args.indices.contains(2) ? args[2] as? [String] ?? [] : []
                 let options = args.indices.contains(4) ? args[4] as? [String: Any] : nil
                 json = try await Server.shared.save(id, files: files, deleted: deleted, message: string(3), autosave: options?["autosave"] as? Bool ?? false)
+            case .spellCheck, .spellSuggest, .spellAsk, .spellWord:
+                guard let id = string(0) else { return (nil, "No document named") }
+                let spell = "/documents/\(API.escape(id))/spell"
+                func post(_ path: String, _ body: [String: Any]) async throws -> Data { try await Server.shared.send(path, json: JSONSerialization.data(withJSONObject: body)) }
+                switch method {
+                case .spellCheck:
+                    json = try await post("\(spell)/check", ["words": args.indices.contains(1) ? args[1] as? [String] ?? [] : []])
+                case .spellSuggest:
+                    json = try await post("\(spell)/suggest", ["word": string(1) ?? ""])
+                case .spellAsk:
+                    json = try await post("\(spell)/ask", ["word": string(1) ?? "", "sentence": string(2) ?? ""])
+                default:
+                    json = try await post("\(spell)/words", ["word": string(1) ?? "", "scope": string(2) ?? "document", "remove": flag(3)])
+                }
+            case .spellMenu:
+                guard let m = args.first as? [String: Any] else { return (nil, "No menu") }
+                let picked = await delegate?.spellMenu(word: m["word"] as? String ?? "", british: m["british"] as? String,
+                                                       suggestions: m["suggestions"] as? [String] ?? [], canAsk: m["canAsk"] as? Bool ?? false)
+                json = try JSONEncoder().encode(picked)
             case .boards, .newBoard, .deleteBoard, .promote, .unwrap, .appendToDocument, .exportSnippet:
                 guard let id = string(0) else { return (nil, "No document named") }
                 let doc = "/documents/\(API.escape(id))", board = string(1).map { "\(doc)/boards/\(API.escape($0))" }

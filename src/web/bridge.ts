@@ -11,12 +11,13 @@ import type { LiveFigure } from "../renderer/snippets.js";
 import type { Bridge, SnippetBuild, SnippetInfo } from "../shared/types.js";
 import type { VimEngine } from "../vim/engine.js";
 import type { Registers } from "./registers.js";
+import type { SpellView } from "../renderer/spell.js";
 
 /**
  * The bridge methods the native app answers so far. mac/Sources/Bridge.swift has the same list
  * (test/native-bridge.test.ts holds them together).
  */
-export const NATIVE_METHODS = ["connection", "listDocuments", "open", "pull", "save", "boards", "newBoard", "deleteBoard", "promote", "unwrap", "appendToDocument", "exportSnippet"] as const;
+export const NATIVE_METHODS = ["connection", "listDocuments", "open", "pull", "save", "boards", "newBoard", "deleteBoard", "promote", "unwrap", "appendToDocument", "exportSnippet", "spellCheck", "spellSuggest", "spellAsk", "spellWord", "spellMenu"] as const;
 export type NativeBridge = Pick<Bridge, (typeof NATIVE_METHODS)[number]>;
 
 /** What native sends the page. */
@@ -82,6 +83,8 @@ export interface PagePrefs {
   labelKeys: string;
   displayJk: boolean;
   autosave: boolean;
+  /** Spell checking reads % comments too. */
+  spellComments: boolean;
 }
 
 /** Where a comment goes: 1-based lines, both included, and what they say. */
@@ -261,6 +264,8 @@ export interface PageState {
   unsaved: string;
   /** Something is not on the server yet, the comments included. */
   dirty: boolean;
+  /** Spell mode's panel over the preview; null when spell mode is off. */
+  spell: SpellView | null;
 }
 
 /** A vim mode as the status line names it. */

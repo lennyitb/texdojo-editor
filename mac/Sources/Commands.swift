@@ -9,7 +9,7 @@ extension DocumentWindow {
     /// Commands the editor page runs.
     nonisolated static let inEditor = Set([
         "save-build", "pull", "find", "normal-mode", "close", "forward-sync", "next-problem", "prev-problem", "close-tab", "next-tab", "prev-tab",
-        "conflict-ours", "conflict-theirs", "conflict-both", "resolve-with-claude", "unwrap", "comment", "next-comment", "prev-comment", "palette-ex",
+        "conflict-ours", "conflict-theirs", "conflict-both", "resolve-with-claude", "unwrap", "spell", "comment", "next-comment", "prev-comment", "palette-ex",
     ]).union(snippets)
     private nonisolated static let snippets: Set = [
         "new-snippet", "copy-snippet", "copy-snippet-image", "export-snippet", "send-snippet", "snippet-this", "boards", "board", "board-back", "dup-snippet",

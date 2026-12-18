@@ -101,6 +101,7 @@ export const COMMANDS: CommandDef[] = [
   { id: "palette-ex", title: "Ex Command…", label: "Ex command line", group: "Files", accel: "CmdOrCtrl+;" },
   { id: "outline", short: "Outline and files", title: "Outline", label: "Outline and files panel (Tab switches between them)", group: "Files", ex: ["Outline"], args: "[files | outline]", leader: "o" },
   { id: "unwrap", label: "Join hard-wrapped prose lines in the file (:'<,'>Unwrap for a range or the selection; the PDF stays the same)", group: "Files", ex: ["Unwrap"], panes: ["source"] },
+  { id: "spell", short: "Spelling", title: "Check Spelling", label: "Spell mode: step through misspelled words (n N), fix with 1-9, ask Claude with c; :set nospell hides the underlines", group: "Files", ex: ["Spell"], leader: "z", panes: ["source"] },
   { id: "find", title: "Find and Replace", label: "Find and replace", group: "Files", ex: ["Find"], accel: "CmdOrCtrl+F" },
   { id: "add-files", title: "Add Files…", label: "Add files to the document", group: "Files", ex: ["AddFiles"] },
   { id: "attach", short: "Attach a folder", title: "Attach Folder Read-Only…", label: "Attach a folder read-only", group: "Files", ex: ["Attach"], leader: "v", accel: "CmdOrCtrl+Shift+O" },

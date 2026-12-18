@@ -2,7 +2,7 @@
 // never leaves this process.
 
 import { gunzipSync, gzipSync } from "node:zlib";
-import type { AcceptMode, AgentRun, Board, BoardCreated, NewBoard, PromoteResult, SnippetBuild, DocEvent, DocumentInfo, RunEvent, RunTurn, SaveResult, Session, UnwrapResult, StartRun, StreamEvent, Version, Volume } from "../shared/types.js";
+import type { AcceptMode, AgentRun, Board, BoardCreated, NewBoard, PromoteResult, SnippetBuild, DocEvent, DocumentInfo, RunEvent, RunTurn, SaveResult, Session, UnwrapResult, StartRun, CheckAnswer, SuggestAnswer, WordScope, StreamEvent, Version, Volume } from "../shared/types.js";
 import { readTar, writeTar, type TarEntry } from "./tar.js";
 
 export class ApiError extends Error {
@@ -214,6 +214,19 @@ export class Api {
 
   unwrap(id: string, path: string, text: string, from?: number, to?: number) {
     return this.post<UnwrapResult>(`/documents/${enc(id)}/unwrap`, { path, text, from, to });
+  }
+
+  spellCheck(id: string, words: string[]) {
+    return this.post<CheckAnswer>(`/documents/${enc(id)}/spell/check`, { words });
+  }
+  spellSuggest(id: string, word: string) {
+    return this.post<SuggestAnswer>(`/documents/${enc(id)}/spell/suggest`, { word });
+  }
+  spellAsk(id: string, word: string, sentence: string) {
+    return this.post<{ word: string | null }>(`/documents/${enc(id)}/spell/ask`, { word, sentence });
+  }
+  spellWord(id: string, word: string, scope: WordScope, remove = false) {
+    return this.post<{ commit?: string | null }>(`/documents/${enc(id)}/spell/words`, { word, scope, remove });
   }
 
   versions(id: string, limit = 50) {
