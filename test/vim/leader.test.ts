@@ -52,6 +52,14 @@ describe("editor selection in chat messages", () => {
     expect(m.startsWith('<editor_selection file="a&#34;b.tex" lines="1-1" unsaved="true">')).toBe(true);
     expect(splitSelection(m)).toEqual({ sel: { file: 'a"b.tex', from: 1, to: 1, text: "", unsaved: true }, text: "x" });
   });
+  it("marks an approximate range from the PDF and sends the PDF's text after it", () => {
+    const m = withSelection("Why?", { file: "main.tex", from: 2, to: 2, text: "$x$", approximate: true, pdfText: "x squared\n" });
+    expect(m).toBe('<editor_selection file="main.tex" lines="2-2" approximate="true">\n$x$\n</editor_selection>\n\n<preview_text>\nx squared\n</preview_text>\n\nWhy?');
+    expect(splitSelection(m)).toEqual({ sel: { file: "main.tex", from: 2, to: 2, text: "$x$", unsaved: false, approximate: true, pdfText: "x squared" }, text: "Why?" });
+    expect(firstLine(m)).toBe("Why?");
+    // an exact range keeps the PDF text to itself
+    expect(withSelection("x", { file: "a.tex", from: 1, to: 1, text: "y", pdfText: "y" })).not.toContain("preview_text");
+  });
   it("leaves plain messages alone", () => {
     expect(withSelection("hi", null)).toBe("hi");
     expect(splitSelection("<editor_selection> hi")).toEqual({ sel: null, text: "<editor_selection> hi" });

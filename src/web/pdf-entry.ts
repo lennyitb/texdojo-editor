@@ -18,7 +18,8 @@ let said = "";
 const pdf = new PdfPane(document.getElementById("pdf-host")!, {
   sourceOf: (file) => live.get(file) ?? built[file] ?? null,
   onReverse: (t) => tell({ type: "goto", ...t }),
-  onSelectSource: (selection) => tell({ type: "select-source", selection }),
+  onSelectSource: (selection, o) => tell({ type: "select-source", selection, focus: o.focus }),
+  onSelectionCleared: () => tell({ type: "selection-cleared" }),
   onContextMenu: (m) => {
     menuAt = m.at;
     tell({ type: "menu", text: m.text });

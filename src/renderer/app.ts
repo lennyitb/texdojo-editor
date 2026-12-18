@@ -16,6 +16,7 @@ import { SettingsView, updateLine } from "./settings.js";
 import { SearchTab } from "./search.js";
 import { buildOutline, OutlinePanel } from "./outline.js";
 import { Autosave } from "./autosave.js";
+import { canMirror, chatSelection, markOf, rangeText, stillMirrored, type MirrorMark } from "./mirror.js";
 import { completeEx, exDescription } from "../shared/excomplete.js";
 import { Snippets } from "./snippets.js";
 import { withSpecimens } from "../shared/specimens.js";
@@ -205,7 +206,8 @@ async function boot() {
         if (t.approximate) message("Approximate: no word spacing to read here", "info");
       });
     },
-    onSelectSource: (t) => showSelectionInEditor(t),
+    onSelectSource: (t, o) => (o.focus ? showSelectionInEditor(t) : mirrorSelection(t)),
+    onSelectionCleared: () => dropMirror(),
     onContextMenu: (m) => void previewMenu(m),
     clipboardWrite: (t) => td.clipboardWrite(t),
     onLatchScroll: (file, line) => {
@@ -615,7 +617,8 @@ function loadOpened(o: OpenedDocument, fresh: boolean) {
   render();
 }
 
-async function openFile(path: string, cursor?: { line: number; ch: number }) {
+/** `focus` false: shown without taking the keys (a selection made in the PDF). */
+async function openFile(path: string, cursor?: { line: number; ch: number }, focus = true) {
   path = relPath(path);
   if (S.current && S.current.path !== path) {
     void autosave.flush();
@@ -650,7 +653,7 @@ async function openFile(path: string, cursor?: { line: number; ch: number }) {
   if (viewWas !== null && viewWas !== viewNow && !S.turnPdf) void refreshOutputs();
   pdf.latchFile = path;
   applyDiagnostics();
-  f.editor.focus();
+  if (focus) f.editor.focus();
   f.editor.render("center");
   render();
 }
@@ -1784,13 +1787,20 @@ function leaderInVisual(id: string, takesVisual: boolean, eng: VimEngine, pane: 
 function editorSelection(): EditorSelection | null {
   const f = S.current;
   const v = f?.editor.vim;
+  if (!v?.mode.startsWith("visual") && pdfPending) {
+    const p = S.files.get(pdfPending.file);
+    return chatSelection(pdfPending, p?.editor.text ?? S.texts[pdfPending.file] ?? null, !!p && p.editor.text !== p.saved);
+  }
   if (!f || !v || !v.mode.startsWith("visual")) return null;
+  const rough = stillMirrored(mirror, f.path, v) && mirror.sel.approximate;
   return {
     file: f.path,
     from: Math.min(v.anchor.line, v.cursor.line) + 1,
     to: Math.max(v.anchor.line, v.cursor.line) + 1,
     text: v.rangeText(v.visualRange()).text,
     unsaved: f.editor.text !== f.saved,
+    approximate: rough || undefined,
+    pdfText: rough ? mirror!.sel.pdfText : undefined,
   };
 }
 
@@ -2865,28 +2875,55 @@ async function sessionAction(s: Session, what: "merge" | "end" | "discard") {
 
 // ------------------------------------------------------------------ text selected in the PDF
 
-/** A selection from the PDF, in the editor: its file open, the range in visual mode. */
+/** A selection from the PDF, in the editor: its file open, the range in visual mode, focused. */
 function showSelectionInEditor(t: SourceSelection) {
+  pdfPending = null;
   void openFile(t.file).then(() => {
     const f = S.current;
     if (!f || f.path !== t.file) return;
     f.editor.selectVisual({ line: t.from.line - 1, ch: t.from.col }, { line: t.to.line - 1, ch: t.to.col }, t.mode);
+    mirror = markOf(t.file, f.editor.vim, t);
     setFocus("source");
     if (t.note) message(t.note, "info");
   });
 }
 
+/** The visual selection the PDF put in the editor, to drop it with the PDF's if nobody touched it. */
+let mirror: MirrorMark | null = null;
+/** A PDF selection the editor couldn't show (insert mode, a : line): the chat still sends it. */
+let pdfPending: SourceSelection | null = null;
+
+/** A selection just made in the PDF: the editor shows it in visual mode, the keys stay in the PDF. */
+function mirrorSelection(t: SourceSelection) {
+  const v = S.current?.editor.vim;
+  if (v && !canMirror(v)) {
+    pdfPending = t;
+    mirror = null;
+    return renderStatus();
+  }
+  pdfPending = null;
+  void openFile(t.file, undefined, false).then(() => {
+    const f = S.current;
+    if (!f || f.path !== t.file) return;
+    f.editor.selectVisual({ line: t.from.line - 1, ch: t.from.col }, { line: t.to.line - 1, ch: t.to.col }, t.mode);
+    mirror = markOf(t.file, f.editor.vim, t);
+    renderStatus();
+  });
+}
+
+/** The PDF's selection is gone: so is the editor's, if it is still the one the PDF put there. */
+function dropMirror() {
+  pdfPending = null;
+  const f = S.current;
+  if (f && stillMirrored(mirror, f.path, f.editor.vim)) f.editor.vim.feed("<Esc>");
+  mirror = null;
+  renderStatus();
+}
+
 /** The source text of a range picked from the PDF. */
 function sourceText(t: SourceSelection): string | null {
   const src = S.files.get(t.file)?.editor.text ?? S.texts[t.file];
-  if (src == null) return null;
-  const lines = src.split("\n").slice(t.from.line - 1, t.to.line);
-  if (!lines.length) return null;
-  if (t.mode === "visual-line") return lines.join("\n");
-  if (lines.length === 1) return lines[0].slice(t.from.col, t.to.col + 1);
-  lines[0] = lines[0].slice(t.from.col);
-  lines[lines.length - 1] = lines[lines.length - 1].slice(0, t.to.col + 1);
-  return lines.join("\n");
+  return src == null ? null : rangeText(src, t);
 }
 
 /** Right-click in the PDF: Look Up, Copy, Copy as LaTeX Source, Show in Editor, Ask Claude, Search. */

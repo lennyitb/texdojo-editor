@@ -48,7 +48,8 @@ struct Version: Decodable, Equatable, Sendable, Identifiable {
     var title: String {
         let line = message.split(separator: "\n").first.map(String.init) ?? ""
         guard let mark = line.range(of: "<editor_selection") else { return line }
-        let rest = message.range(of: "</editor_selection>").map { message[$0.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        let end = message.range(of: "</preview_text>") ?? message.range(of: "</editor_selection>")
+        let rest = end.map { message[$0.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
         return line[..<mark.lowerBound] + (rest.split(separator: "\n").first.map(String.init) ?? "about a selection")
     }
     var who: String { agent.map { "\(author) · \($0)" } ?? author }
