@@ -75,6 +75,7 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | ⌘; |  | Ex command line |
 | `␣o` | `:Outline [files \| outline]` | Outline and files panel (Tab switches between them) |
 |  | `:Unwrap` | Join hard-wrapped prose lines in the file (:'<,'>Unwrap for a range or the selection; the PDF stays the same) |
+| `␣z` | `:Spell` | Spell mode: step through misspelled words (n N), fix with 1-9, ask Claude with c; :set nospell hides the underlines |
 | ⌘F | `:Find` | Find and replace |
 |  | `:AddFiles` | Add files to the document |
 | `␣x` | `:FileMode` | File mode: rename, delete and make files from the sidebar (r, dd, n, N) |

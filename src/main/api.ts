@@ -2,7 +2,7 @@
 // never leaves this process.
 
 import { gunzipSync, gzipSync } from "node:zlib";
-import type { AcceptMode, AgentRun, Board, BoardCreated, NewBoard, PromoteResult, SnippetBuild, DocEvent, DocumentInfo, RunEvent, RunTurn, FileChanges, FileOpsRequest, FileOpsResult, SaveResult, Session, UnwrapResult, StartRun, StreamEvent, Version, Volume } from "../shared/types.js";
+import type { AcceptMode, AgentRun, Board, BoardCreated, NewBoard, PromoteResult, SnippetBuild, DocEvent, DocumentInfo, RunEvent, RunTurn, FileChanges, FileOpsRequest, FileOpsResult, SaveResult, Session, UnwrapResult, StartRun, CheckAnswer, SuggestAnswer, WordScope, StreamEvent, Version, Volume } from "../shared/types.js";
 import { readTar, writeTar, type TarEntry } from "./tar.js";
 
 export class ApiError extends Error {
@@ -223,6 +223,19 @@ export class Api {
   async fileChanges(id: string, since: string): Promise<FileChanges> {
     const r = await this.json<{ renamed?: [string, string][]; deleted?: string[] }>(`/documents/${enc(id)}/files?since=${enc(since)}`);
     return { renamed: r.renamed ?? [], deleted: r.deleted ?? [] };
+  }
+
+  spellCheck(id: string, words: string[]) {
+    return this.post<CheckAnswer>(`/documents/${enc(id)}/spell/check`, { words });
+  }
+  spellSuggest(id: string, word: string) {
+    return this.post<SuggestAnswer>(`/documents/${enc(id)}/spell/suggest`, { word });
+  }
+  spellAsk(id: string, word: string, sentence: string) {
+    return this.post<{ word: string | null }>(`/documents/${enc(id)}/spell/ask`, { word, sentence });
+  }
+  spellWord(id: string, word: string, scope: WordScope, remove = false) {
+    return this.post<{ commit?: string | null }>(`/documents/${enc(id)}/spell/words`, { word, scope, remove });
   }
 
   versions(id: string, limit = 50) {

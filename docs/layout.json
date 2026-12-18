@@ -329,6 +329,13 @@
       "key": "⌘B",
       "accel": "CmdOrCtrl+B"
     },
+    "spell": {
+      "title": "Check Spelling",
+      "label": "Spell mode: step through misspelled words (n N), fix with 1-9, ask Claude with c; :set nospell hides the underlines",
+      "leader": "z",
+      "key": null,
+      "accel": null
+    },
     "theme": {
       "title": "Toggle Light/Dark Theme",
       "label": "Switch between the light and dark theme",
@@ -465,7 +472,9 @@
         },
         {
           "role": "selectAll"
-        }
+        },
+        "-",
+        "spell"
       ]
     },
     {
@@ -1024,6 +1033,16 @@
         "label": "Outline and files",
         "group": "Files",
         "panes": null,
+        "selection": false
+      },
+      {
+        "id": "spell",
+        "key": "z",
+        "label": "Spelling",
+        "group": "Files",
+        "panes": [
+          "source"
+        ],
         "selection": false
       },
       {
@@ -1855,6 +1874,19 @@
       ],
       "args": null,
       "keys": []
+    },
+    {
+      "id": "spell",
+      "label": "Spell mode: step through misspelled words (n N), fix with 1-9, ask Claude with c; :set nospell hides the underlines",
+      "short": "Spelling",
+      "group": "Files",
+      "ex": [
+        ":Spell"
+      ],
+      "args": null,
+      "keys": [
+        "␣z"
+      ]
     },
     {
       "id": "find",

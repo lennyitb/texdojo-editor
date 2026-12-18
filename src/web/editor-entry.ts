@@ -12,6 +12,7 @@ import { canMirror, chatSelection, markOf, stillMirrored, type MirrorMark } from
 import type { SourceSelection } from "../renderer/pdf.js";
 import { FindSession, type FindStatus } from "../renderer/search.js";
 import { Snippets } from "../renderer/snippets.js";
+import { Spell, type SpellView } from "../renderer/spell.js";
 import { isBoardPath } from "../shared/boards.js";
 import { byEx, byId, COMMANDS, WITH_SELECTION } from "../shared/commands.js";
 import { completeEx, exDescription } from "../shared/excomplete.js";
@@ -47,7 +48,9 @@ let current: OpenFile | null = null;
 let clipboard = "";
 let savesRunning = 0;
 let saveFailed = false;
-let prefs: PagePrefs = { vimrc: "", labelKeys: "", displayJk: true, autosave: true };
+let prefs: PagePrefs = { vimrc: "", labelKeys: "", displayJk: true, autosave: true, spellComments: false };
+/** Spell mode's panel, drawn by native over the preview. */
+let spellView: SpellView | null = null;
 /** Documents with `:set noautosave`. */
 const autosaveOff = new Set<string>();
 /** Open files someone deleted on the server while they had unsaved edits: autosave leaves them, :w brings them back. */
@@ -103,6 +106,7 @@ function pageState(): PageState {
     saving: savesRunning > 0,
     unsaved: unsaved(),
     dirty: hasUnsaved(),
+    spell: spellView,
     editedAt: Math.max(0, ...[...files.values()].map((f) => f.editor.editedAt)),
   };
 }
@@ -173,6 +177,7 @@ async function openDocument(id: string) {
   }
   for (const f of files.values()) drop(f);
   files.clear();
+  spell.forget();
   current = null;
   problems = [];
   remoteHead = null;
@@ -197,6 +202,7 @@ function take(o: OpenedDocument) {
 }
 
 function drop(f: OpenFile) {
+  spell.detach(f.editor);
   f.editor.view.destroy();
   f.el.remove();
 }
@@ -212,7 +218,10 @@ function openFile(name: string, focus = true) {
     f = makeFile(path, text);
     files.set(path, f);
   }
-  if (current && current !== f) current.el.hidden = true;
+  if (current && current !== f) {
+    current.el.hidden = true;
+    spell.leave();
+  }
   f.el.hidden = false;
   current = f;
   if (focus) f.editor.focus();
@@ -280,6 +289,12 @@ function makeFile(path: string, text: string): OpenFile {
       tellOutline();
       autosave.schedule();
       report();
+      if (changed) spell.changed(changed.editor);
+    },
+    contextMenu: (offset) => {
+      if (!f || !spell.markAt(f.editor, offset)) return false;
+      void spell.contextMenu(f.editor, offset);
+      return true;
     },
     onSearchJump: () => {
       if (!f || f !== current) return;
@@ -301,6 +316,7 @@ function makeFile(path: string, text: string): OpenFile {
   editor.vim.registers = registers;
   installKeys(editor.vim);
   editor.setText(text);
+  if (/\.(tex|ltx|bib)$/.test(path)) spell.attach(editor, path);
   // ⌘C and ⌘X with a vim selection: the page has no DOM selection of its own to copy
   for (const kind of ["copy", "cut"] as const)
     editor.view.contentDOM.addEventListener(kind, (e) => {
@@ -315,6 +331,28 @@ function makeFile(path: string, text: string): OpenFile {
   showProblems(made);
   return made;
 }
+
+// ------------------------------------------------------------------ spell checking
+
+const spell = new Spell({
+  check: (words) => (doc ? td.spellCheck(doc.id, words) : Promise.resolve({ available: true, unknown: [] })),
+  suggest: (word) => (doc ? td.spellSuggest(doc.id, word) : Promise.resolve({ suggestions: [] })),
+  ask: (word, sentence) => (doc ? td.spellAsk(doc.id, word, sentence) : Promise.resolve({ word: null })),
+  addWord: async (word, scope, remove) => {
+    if (!doc) throw new Error("No document is open");
+    const r = await td.spellWord(doc.id, word, scope, remove);
+    // a document word is a commit to texdojo.toml on the server: bring it in
+    if (r.commit) await pull(true);
+  },
+  menu: (m) => td.spellMenu(m),
+  message: (t, k) => message(t, k),
+  overlay: (v) => {
+    spellView = v;
+    report();
+  },
+  comments: () => prefs.spellComments === true,
+  canAsk: () => !!doc,
+});
 
 /** "/" and "?": the search runs here, and native draws its find and replace panel (mac/Sources/Find.swift). */
 const search = new FindSession(message);
@@ -470,6 +508,11 @@ const autosave = new Autosave({
 
 /** `:set autosave` and `:set noautosave`, for this document. */
 function setOption(name: string, on: boolean): boolean {
+  if (name === "spell") {
+    if (current) spell.setOn(current.editor, on);
+    message(on ? "Spell checking on" : "Spell checking off in this file");
+    return true;
+  }
   if (name !== "autosave") return false;
   if (!doc) return true;
   if (on) autosaveOff.delete(doc.id);
@@ -495,7 +538,9 @@ async function pullNow(quiet: boolean, who?: string): Promise<void> {
   const gone = await followGoneFiles(id, o, was);
   if (doc?.id !== id) return;
   const threadsWere = comments.saved;
+  const wordsWere = texts["texdojo.toml"];
   take(o);
+  if (texts["texdojo.toml"] !== wordsWere) spell.forget();
   tell({ type: "pulled" });
   tellOutline(0);
   // comments written here and not saved yet stay; the next save sends them
@@ -830,6 +875,11 @@ const RUN: Record<string, (args: string, from: { bang: boolean; visual: boolean 
     tellSource(current);
     tell({ type: "forward-sync", file: current.path, line: c.line + 1, col: c.ch });
   },
+  spell: () => {
+    if (!current) return;
+    current.editor.focus();
+    void spell.enter(current.editor);
+  },
   "next-problem": () => stepProblem(1),
   "prev-problem": () => stepProblem(-1),
   pull: () => void pull(),
@@ -953,7 +1003,9 @@ on("command", ({ id, args, bang, pdfPage: page }) => {
   pdfPage = null;
 });
 on("prefs", (p) => {
+  const commentsWere = prefs.spellComments;
   prefs = p;
+  if (!!p.spellComments !== !!commentsWere) spell.forget();
   for (const f of files.values()) applyPrefs(f.editor.vim);
   autosave.schedule();
   report();

@@ -128,6 +128,17 @@ const SETTINGS: Setting[] = [
   },
   {
     section: "Editor",
+    kind: "choice",
+    key: "spellComments",
+    label: "Check comments",
+    help: "Spelling is checked in the text a reader sees. On: the words of % comments get red underlines too.",
+    options: [
+      { value: false, label: "Off" },
+      { value: true, label: "On" },
+    ],
+  },
+  {
+    section: "Editor",
     kind: "text",
     key: "vimrc",
     label: "vimrc",
