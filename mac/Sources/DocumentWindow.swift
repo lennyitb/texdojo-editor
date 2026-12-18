@@ -20,6 +20,9 @@ import WebKit
     private(set) var pdfPages = 0
     var hasPDF = false
     var build = BuildState.none
+    /// A build of the main line that this window did not start (a chat's turn landing, an MCP
+    /// edit going quiet) is running on the server: the toolbar says so.
+    var serverBuilding = false
     var log = ""
     var problems: [Problem] = []
     var latch = UserDefaults.standard.object(forKey: "latch") as? Bool ?? true
