@@ -11,6 +11,12 @@ import { actionPage, destPoint, JumpList, pageLinks, type LinkAnnotation, type L
 import { contextAt, locateWord, refineWithWords, runsToWords, sourceContextAt, type PdfWord, type TextRun } from "../synctex/words.js";
 import { agreement, copyText, endColumn, endContext, wordAtCaret, type SelRun } from "../synctex/selection.js";
 
+/**
+ * Where latching holds the PDF: this far down the view. The editor holds its line a third of the
+ * way down; the PDF's spot is near the top, where people keep what they are reading.
+ */
+const LATCH_FRAC = 0.1;
+
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("./pdf.worker.min.mjs", import.meta.url).toString();
 
 export interface ReverseTarget {
@@ -767,7 +773,7 @@ export class PdfPane {
     const a = this.anchorMap(file);
     if (!a) return;
     const p = a.toPdf(this.toBuilt(file, Math.floor(line)) + (line % 1));
-    if (p) this.scrollToPoint(p.page, null, p.y, 0.3);
+    if (p) this.scrollToPoint(p.page, null, p.y, LATCH_FRAC);
   }
 
   /** The scrollTop that latching wants for a source line, or null when it has no place. */
@@ -777,7 +783,7 @@ export class PdfPane {
     const v = p && this.pages[p.page - 1];
     if (!p || !v) return null;
     const s = this.scroller;
-    const top = v.div.offsetTop + toView(v, v.pw / 2, p.y).y * this.scale - s.clientHeight * 0.3;
+    const top = v.div.offsetTop + toView(v, v.pw / 2, p.y).y * this.scale - s.clientHeight * LATCH_FRAC;
     return Math.max(0, Math.min(s.scrollHeight - s.clientHeight, top));
   }
 
@@ -816,7 +822,7 @@ export class PdfPane {
   private lineAtView(file: string): number | null {
     const a = this.anchorMap(file);
     if (!a) return null;
-    const top = this.scroller.scrollTop + this.scroller.clientHeight * 0.3;
+    const top = this.scroller.scrollTop + this.scroller.clientHeight * LATCH_FRAC;
     const v = this.pages.find((pv) => pv.div.offsetTop + pv.div.offsetHeight > top);
     if (!v) return null;
     const l = a.toLine({ page: v.n, y: fromView(v, v.width / 2, (top - v.div.offsetTop) / this.scale).y });
