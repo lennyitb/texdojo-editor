@@ -77,6 +77,12 @@ and the chat box's normal mode, except where a command only makes sense in the e
 |  | `:Unwrap` | Join hard-wrapped prose lines in the file (:'<,'>Unwrap for a range or the selection; the PDF stays the same) |
 | ⌘F | `:Find` | Find and replace |
 |  | `:AddFiles` | Add files to the document |
+| `␣x` | `:FileMode` | File mode: rename, delete and make files from the sidebar (r, dd, n, N) |
+|  | `:NewFile path` | New file (:NewFile path) |
+|  | `:Mkdir path` | New folder (:Mkdir path); it is kept once a file is in it |
+|  | `:Move [from] to` `:Mv` | Rename or move the file (:Move to, or :Move from to; folders end in /) |
+|  | `:Delete [path]` `:Rm` | Delete the file (:Delete, or :Delete path; :Delete! drops unsaved edits) |
+|  | `:UndoFile` | Undo the last rename, delete or new file |
 | `␣v`, ⌘⇧O | `:Attach` | Attach a folder read-only |
 | `␣m` | `:Comment text` | Comment on the line or selection |
 | `]t` | `:NextComment` | Next comment |

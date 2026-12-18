@@ -2,7 +2,7 @@
 // the Claude panel, palettes and the status line.
 
 import "./chrome-init.js";
-import type { Bridge, BuildBy, DocEvent, DocumentInfo, OpenedDocument, Prefs, Session, StreamEvent, ThemePref, UpdateState, Version, Volume } from "../shared/types.js";
+import type { Bridge, BuildBy, DocEvent, DocumentInfo, FileOp, FileOpsResult, OpenedDocument, Prefs, Session, StreamEvent, ThemePref, UpdateState, Version, Volume } from "../shared/types.js";
 import { byEx, byLeader, COMMANDS, keysOf, type Pane } from "../shared/commands.js";
 import { SourceEditor } from "./editor.js";
 import { conflictAt, firstConflict, MARK_OURS, MARK_SEP, MARK_THEIRS, merge3, pickSide } from "../shared/merge.js";
@@ -23,6 +23,7 @@ import { Comments, COMMENTS_PATH, type Thread } from "./comments.js";
 import { ChatPanel, selectionLabel, withSelection, type EditorSelection } from "./chat.js";
 import { ChatBox } from "./chatbox.js";
 import { LeaderOverlay } from "./leader.js";
+import { cleanPath, describe as describeFileOps, folderOf, moveArgs, renameKeys, renameTarget, splitArgs, undoOps } from "./fileops.js";
 import { classApi, cone, Workshop } from "./classes.js";
 import type { DocClass } from "../shared/types.js";
 import type { ChangeSet, Text } from "@codemirror/state";
@@ -114,6 +115,8 @@ const S = {
   saveState: "saved" as "saved" | "saving" | "failed",
   /** :set noautosave for one document, by id. */
   autosaveOff: new Set<string>(),
+  /** Open files someone deleted on the server while they had unsaved edits: autosave leaves them, :w brings them back. */
+  goneOnServer: new Set<string>(),
 };
 
 /** A build Claude (or TeX dojo, for Claude) started, as the change feed told it. */
@@ -304,6 +307,7 @@ async function boot() {
     attachVolume: () => attachVolume(),
     ejectVolume: (name) => ejectVolume(name),
     addFiles: () => addFilesDialog(),
+    fileKey: (key, path) => fileKey(key, path),
   });
   td.onDocEvent(onDocEvent);
   td.onVolumes((doc, vols) => {
@@ -610,7 +614,7 @@ function loadOpened(o: OpenedDocument, fresh: boolean) {
   }
   S.conflicts = conflicted;
   const main = o.text[o.doc.main] !== undefined ? o.doc.main : Object.keys(o.text).find((p) => p.endsWith(".tex")) ?? Object.keys(o.text).find((p) => !p.startsWith(".texdojo/"));
-  const target = (!fresh && current && o.text[current] !== undefined ? current : main) ?? null;
+  const target = (!fresh && current && (o.text[current] !== undefined || S.files.has(current)) ? current : main) ?? null;
   if (target) openFile(target, keepCursor.get(target));
   render();
 }
@@ -871,7 +875,7 @@ async function saveNow(auto: boolean): Promise<boolean> {
   if (!S.doc) return false;
   await S.pulling;
   const doc = S.doc;
-  const dirty = dirtyFiles();
+  const dirty = dirtyFiles().filter((f) => !auto || !S.goneOnServer.has(f.path));
   const marked = dirty.filter((f) => firstConflict(f.editor.text) >= 0);
   if (marked.length && !auto) {
     const f = marked[0];
@@ -897,6 +901,7 @@ async function saveNow(auto: boolean): Promise<boolean> {
     for (const f of ready) {
       f.saved = files[f.path];
       S.texts[f.path] = files[f.path];
+      S.goneOnServer.delete(f.path);
     }
     if (cjson !== null) {
       comments.saved = cjson;
@@ -1165,6 +1170,8 @@ function pull(auto = false, quiet = false): Promise<void> {
     }
     if (S.doc?.id !== id) return;
     const was = S.commit;
+    const gone = await followGoneFiles(id, o, was);
+    if (S.doc?.id !== id) return;
     loadOpened(o, false);
     if (!auto || o.commit !== was) await refreshOutputs();
     const short = o.commit.slice(0, 7);
@@ -1180,12 +1187,178 @@ function pull(auto = false, quiet = false): Promise<void> {
       /* nothing to say */
     } else if (!auto) message(o.commit === was ? `Up to date at ${short}` : `Reloaded ${short}${dirtyFiles().length ? "; your unsaved edits are merged in" : ""}`);
     else if (o.commit !== was) message(`${who()} changed the document: reloaded ${short}${dirtyFiles().length ? ", your unsaved edits merged in" : ""}`);
+    if (gone && (gone.error || !quiet)) message(gone.text, gone.error ? "error" : "info");
     S.remoteEditor = null;
     loadHistory();
   };
   const next = S.pulling.then(run, run);
   S.pulling = next.catch(() => {});
   return next;
+}
+
+// ------------------------------------------------------------------ renaming, deleting and making files
+
+/** What the last rename, delete or new file did, for :UndoFile. */
+let lastFileOp: { doc: string; r: FileOpsResult } | null = null;
+
+/**
+ * Moves open tabs to new paths: the same editor, so undo history, cursor and marks stay.
+ * Tabs keep their order. Safe to call twice for the same rename.
+ */
+function followRenames(renamed: [string, string][]) {
+  const moved = renamed.filter(([from, to]) => from !== to && S.files.has(from) && !S.files.has(to));
+  if (!moved.length) return;
+  const to = new Map(moved);
+  for (const f of S.files.values()) f.path = to.get(f.path) ?? f.path;
+  S.files = renameKeys(S.files, moved);
+  for (const [a, b] of moved) {
+    if (S.texts[a] !== undefined && S.texts[b] === undefined) S.texts[b] = S.texts[a];
+    delete S.texts[a];
+    if (S.goneOnServer.delete(a)) S.goneOnServer.add(b);
+  }
+  S.conflicts = S.conflicts.map((p) => to.get(p) ?? p);
+  // threads saved on the server moved with the file; these are the ones not saved yet
+  for (const t of comments.threads) t.file = to.get(t.file) ?? t.file;
+}
+
+/** Closes a tab without saving (its file is gone). */
+function dropTab(path: string) {
+  const f = S.files.get(path);
+  if (!f) return;
+  f.editor.view.destroy();
+  f.el.remove();
+  S.files.delete(path);
+  S.goneOnServer.delete(path);
+  if (S.current === f) S.current = null;
+}
+
+/**
+ * Open files that a pull no longer finds: renamed (the tab follows) or deleted (the tab closes,
+ * or stays with its unsaved edits). Returns a message for the deleted ones that stayed.
+ */
+async function followGoneFiles(id: string, o: OpenedDocument, was: string): Promise<{ text: string; error: boolean } | null> {
+  const gone = [...S.files.keys()].filter((p) => o.text[p] === undefined && !S.goneOnServer.has(p) && !isBoardPath(p));
+  if (!gone.length || !was) return null;
+  let renamed: [string, string][] = [];
+  try {
+    const c = await td.fileChanges(id, was);
+    renamed = (c.renamed ?? []).filter(([from, to]) => gone.includes(from) && o.text[to] !== undefined);
+  } catch {
+    // an old server: the files count as deleted
+  }
+  followRenames(renamed);
+  const kept: string[] = [];
+  for (const p of gone) {
+    if (renamed.some(([from]) => from === p)) continue;
+    const f = S.files.get(p);
+    if (!f) continue;
+    if (f.editor.text === f.saved) dropTab(p);
+    else {
+      S.goneOnServer.add(p);
+      kept.push(p);
+    }
+  }
+  if (kept.length) return { text: `${who()} deleted ${kept.join(", ")}: your unsaved edits stay open (:w brings the file back, :q! drops them)`, error: true };
+  if (renamed.length) return { text: `${who()} renamed ${renamed.map(([a, b]) => `${a} to ${b}`).join(", ")}: the tab followed`, error: false };
+  return null;
+}
+
+/** Asks the server to rename, delete or make files (one commit), then brings the editor up to date. */
+async function fileOps(ops: FileOp[], opts: { main?: string; undo?: boolean; quiet?: boolean } = {}): Promise<FileOpsResult | null> {
+  if (!S.doc) {
+    message("Open a document first");
+    return null;
+  }
+  const doc = S.doc;
+  // the server works on its own copy: give it what is on screen first
+  await autosave.flush();
+  await S.pulling;
+  if (S.doc?.id !== doc.id) return null;
+  let r: FileOpsResult;
+  try {
+    r = await td.fileOps(doc.id, { ops, main: opts.main });
+  } catch (e) {
+    message(String((e as Error).message ?? e), "error");
+    return null;
+  }
+  if (S.doc?.id !== doc.id) return r;
+  followRenames(r.renamed);
+  const current = S.current?.path;
+  for (const p of r.deleted) dropTab(p);
+  if (r.committed) lastFileOp = opts.undo ? null : { doc: doc.id, r };
+  await pull(false, true);
+  if (!S.current && current) {
+    const next = [...S.files.keys()][0] ?? S.doc?.main;
+    if (next) await openFile(next);
+  }
+  if (!opts.quiet) message(describeFileOps(r) + (r.committed && !opts.undo ? " (:UndoFile puts it back)" : ""));
+  outline.refreshFiles();
+  render();
+  return r;
+}
+
+/** :Move [from] to — a bare name stays in the folder it was in. */
+async function moveFile(args: string) {
+  const m = moveArgs(args, S.current?.path ?? null);
+  if (typeof m === "string") return message(m, "error");
+  const to = splitArgs(args).length === 2 ? m.to : renameTarget(m.from, m.to);
+  await fileOps([{ op: "move", from: m.from, to }]);
+}
+
+/** :Delete [path] (the current file when left out). */
+async function deleteFile(args: string, bang: boolean) {
+  const path = cleanPath(splitArgs(args)[0] ?? "") || S.current?.path;
+  if (!S.doc || !path) return message("No file to delete");
+  if (path === S.doc.main) return message(`${path} is the main file: make another file the main file before deleting it`, "error");
+  const inside = path.endsWith("/") ? Object.keys(S.texts).concat(S.binary).filter((p) => p.startsWith(path)) : [];
+  if (inside.length > 10 && !bang) return message(`${path} holds ${inside.length} files: :Delete! ${path} deletes them all`, "error");
+  const open = [path, ...inside].map((p) => S.files.get(p)).filter((f): f is OpenFile => !!f);
+  if (!bang && !autosaveOn() && open.some((f) => f.editor.text !== f.saved)) return message(`${path} has unsaved edits: :w saves them first, :Delete! drops them`, "error");
+  if (bang) for (const f of open) f.editor.setText(f.saved);
+  await fileOps([{ op: "delete", path }]);
+}
+
+/** :NewFile path — opens it, ready to type. */
+async function newFile(args: string) {
+  const path = cleanPath(splitArgs(args)[0] ?? "");
+  if (!path || path.endsWith("/")) return startEx(`NewFile ${path || folderOf(S.current?.path ?? null)}`);
+  const r = await fileOps([{ op: "create", path }]);
+  if (r?.created.includes(path) && S.texts[path] !== undefined) {
+    await openFile(path);
+    setFocus("source");
+  }
+}
+
+/** :Mkdir path — git keeps no empty folders, so it asks for the folder's first file. */
+function newFolder(args: string) {
+  const path = cleanPath(splitArgs(args)[0] ?? "");
+  if (!path) return startEx("Mkdir ");
+  startEx(`NewFile ${path.replace(/\/?$/, "/")}`);
+  message("A folder is kept once a file is in it: name its first file");
+}
+
+/** File mode's keys in the files list: a prompt on the ex line, filled in. */
+function fileKey(key: "rename" | "delete" | "new-file" | "new-folder", path: string | null) {
+  const q = (p: string) => (/\s/.test(p) ? `"${p}"` : p);
+  if (key === "rename") {
+    if (!path) return message("No file under the cursor");
+    closeOutline();
+    return startEx(`Move ${q(path)} ${q(path)}`);
+  }
+  if (key === "delete") {
+    if (!path) return message("No file under the cursor");
+    return void deleteFile(path, false);
+  }
+  closeOutline();
+  startEx(`${key === "new-file" ? "NewFile" : "Mkdir"} ${q(folderOf(path))}`);
+}
+
+/** :UndoFile — puts back what the last rename, delete or new file did. */
+async function undoFileOp() {
+  if (!lastFileOp || lastFileOp.doc !== S.doc?.id) return message("No rename, delete or new file to undo");
+  const ops = undoOps(lastFileOp.r);
+  const r = await fileOps(ops, { undo: true, quiet: true });
+  if (r) message(`Undone: ${describeFileOps(r)}`);
 }
 
 /** Keeps one side (or both) of the reload conflict under the cursor, or the next one. */
@@ -1488,6 +1661,15 @@ const RUN: Record<string, (args: string, from: { visual?: boolean; bang?: boolea
     if (S.current && !home.visible) search.show(S.current.editor, true);
   },
   "add-files": () => addFilesDialog(),
+  "file-mode": () => {
+    if (!S.doc) return message("Open a document first");
+    if (!(outline.open && outline.tab === "files")) outline.show("files");
+  },
+  "new-file": (args) => void newFile(args),
+  "new-folder": (args) => newFolder(args),
+  "move-file": (args) => void moveFile(args),
+  "delete-file": (args, from) => void deleteFile(args, !!from.bang),
+  "undo-file-op": () => void undoFileOp(),
   attach: () => attachVolume(),
   comment: (args, from) => newComment(!!from.visual, args.trim() || undefined),
   "next-comment": () => nextThread(1),
@@ -2827,6 +3009,7 @@ async function closeTab(path: string, force = false) {
   f.editor.view.destroy();
   f.el.remove();
   S.files.delete(path);
+  S.goneOnServer.delete(path);
   if (S.current === f) {
     S.current = null;
     const next = list[at + 1] ?? list[at - 1];

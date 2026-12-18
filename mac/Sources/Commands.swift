@@ -10,6 +10,7 @@ extension DocumentWindow {
     nonisolated static let inEditor = Set([
         "save-build", "pull", "find", "normal-mode", "close", "forward-sync", "next-problem", "prev-problem", "close-tab", "next-tab", "prev-tab",
         "conflict-ours", "conflict-theirs", "conflict-both", "resolve-with-claude", "unwrap", "comment", "next-comment", "prev-comment", "palette-ex",
+        "new-file", "new-folder", "move-file", "delete-file", "undo-file-op",
     ]).union(snippets)
     private nonisolated static let snippets: Set = [
         "new-snippet", "copy-snippet", "copy-snippet-image", "export-snippet", "send-snippet", "snippet-this", "boards", "board", "board-back", "dup-snippet",
@@ -24,6 +25,7 @@ extension DocumentWindow {
     private nonisolated static let native: Set = [
         "focus-editor", "focus-pdf", "focus-chat", "claude", "comments", "sidebar", "build", "latch", "log", "follow-claude", "claude-page", "history", "problems",
         "new-chat", "chats", "rename-chat", "accept", "review-resolution", "undo-resolution", "files", "palette-commands", "palette-outline", "outline", "add-files", "attach",
+        "file-mode",
         "specimen", "build-specimens", "class-variant", "compare", "class-problem", "class-github", "class-release", "use-class", "class-update", "class-usage",
     ]
     /// Every command this app has, for the check that none of the table is missing.
@@ -40,7 +42,7 @@ extension DocumentWindow {
     }
 
     func run(_ id: String) { run(id, "") }
-    func run(_ id: String, _ args: String) {
+    func run(_ id: String, _ args: String, bang: Bool = false) {
         guard canRun(id) else {
             // a menu item is off then; a ␣ key says why nothing happened
             if window?.attachedSheet == nil { say(model.page.doc == nil ? "Open a document first" : "No PDF yet: ⌘S builds", false) }
@@ -58,6 +60,7 @@ extension DocumentWindow {
         }
         if ["find", "palette-ex", "comment"].contains(id) { window?.makeFirstResponder(bridge.webView) }
         var event: [String: Any] = ["id": id, "args": args]
+        if bang { event["bang"] = true }
         if focusedPane == "pdf", model.tab.isPages { event["pdfPage"] = model.pdf.page }
         bridge.send("command", event)
     }
@@ -118,6 +121,7 @@ extension DocumentWindow {
         case "outline": toggleSidebar(arg)
         case "add-files": addFiles()
         case "attach": attachFolder()
+        case "file-mode": toggleFileMode()
 
         case "claude": toggleSide(.claude)
         case "comments": toggleSide(.comments)
@@ -253,6 +257,21 @@ extension DocumentWindow {
         sidebarItem.isCollapsed = false
         if sidebar.selection == nil { sidebar.selection = sidebar.rows.first?.id }
         window?.makeFirstResponder(sidebarItem.viewController.view)
+    }
+
+    /// ␣x: the files list takes the keys, with an overlay of what they do (r, dd, n, N); ␣x or
+    /// esc leaves.
+    private func toggleFileMode() {
+        if model.fileMode, sidebarHasKeys {
+            model.fileMode = false
+            return focusEditor()
+        }
+        sidebar.tab = .files
+        sidebarItem.isCollapsed = false
+        if let at = model.page.current, sidebar.rows.contains(where: { $0.id == at }) { sidebar.selection = at }
+        if sidebar.selection == nil { sidebar.selection = sidebar.rows.first?.id }
+        window?.makeFirstResponder(sidebarItem.viewController.view)
+        model.fileMode = true
     }
 
     private func openPalette(_ text: String) { if let window { palette.open(text, over: window) } }

@@ -748,3 +748,7 @@ body.construction.on-specimen .pdf-page::before { content: "SPECIMEN"; position:
 .agent-pill .pill .txt { overflow: hidden; text-overflow: ellipsis; }
 @keyframes agent-pulse { 50% { opacity: .25; } }
 .msg-note .fix-btn { margin-left: 8px; }
+
+/* file mode's keys under the files list */
+.ol-keys { padding: 4px 10px; line-height: 1.7; }
+.ol-keys kbd { font: 11px var(--mono, ui-monospace, monospace); padding: 0 4px; border-radius: 4px; background: var(--chip, rgba(127,127,127,.15)); }

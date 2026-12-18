@@ -103,6 +103,12 @@ export const COMMANDS: CommandDef[] = [
   { id: "unwrap", label: "Join hard-wrapped prose lines in the file (:'<,'>Unwrap for a range or the selection; the PDF stays the same)", group: "Files", ex: ["Unwrap"], panes: ["source"] },
   { id: "find", title: "Find and Replace", label: "Find and replace", group: "Files", ex: ["Find"], accel: "CmdOrCtrl+F" },
   { id: "add-files", title: "Add Files…", label: "Add files to the document", group: "Files", ex: ["AddFiles"] },
+  { id: "file-mode", short: "File mode", title: "File Mode", label: "File mode: rename, delete and make files from the sidebar (r, dd, n, N)", group: "Files", ex: ["FileMode"], leader: "x" },
+  { id: "new-file", title: "New File…", label: "New file (:NewFile path)", group: "Files", ex: ["NewFile"], args: "path" },
+  { id: "new-folder", title: "New Folder…", label: "New folder (:Mkdir path); it is kept once a file is in it", group: "Files", ex: ["Mkdir"], args: "path" },
+  { id: "move-file", title: "Rename File…", label: "Rename or move the file (:Move to, or :Move from to; folders end in /)", group: "Files", ex: ["Move", "Mv"], args: "[from] to" },
+  { id: "delete-file", title: "Delete File", label: "Delete the file (:Delete, or :Delete path; :Delete! drops unsaved edits)", group: "Files", ex: ["Delete", "Rm"], args: "[path]" },
+  { id: "undo-file-op", label: "Undo the last rename, delete or new file", group: "Files", ex: ["UndoFile"] },
   { id: "attach", short: "Attach a folder", title: "Attach Folder Read-Only…", label: "Attach a folder read-only", group: "Files", ex: ["Attach"], leader: "v", accel: "CmdOrCtrl+Shift+O" },
 
   // comments

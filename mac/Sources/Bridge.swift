@@ -6,7 +6,7 @@ import WebKit
 
 /// The methods the page may call: NATIVE_METHODS in src/web/bridge.ts, in the same order.
 enum BridgeMethod: String, CaseIterable {
-    case connection, listDocuments, open, pull, save, boards, newBoard, deleteBoard, promote, unwrap, appendToDocument, exportSnippet
+    case connection, listDocuments, open, pull, save, boards, newBoard, deleteBoard, promote, unwrap, appendToDocument, exportSnippet, fileOps, fileChanges
 }
 
 /// What the native chrome shows: PageState in src/web/bridge.ts.
@@ -380,6 +380,12 @@ final class EditorBridge: WebPane, WKScriptMessageHandlerWithReply {
                 let deleted = args.indices.contains(2) ? args[2] as? [String] ?? [] : []
                 let options = args.indices.contains(4) ? args[4] as? [String: Any] : nil
                 json = try await Server.shared.save(id, files: files, deleted: deleted, message: string(3), autosave: options?["autosave"] as? Bool ?? false)
+            case .fileOps:
+                guard let id = string(0), args.indices.contains(1), let req = args[1] as? [String: Any] else { return (nil, "No file operation") }
+                json = try await Server.shared.send("/documents/\(API.escape(id))/files/ops", json: JSONSerialization.data(withJSONObject: req))
+            case .fileChanges:
+                guard let id = string(0), let since = string(1) else { return (nil, "No version named") }
+                json = try await Server.shared.raw("/documents/\(API.escape(id))/files?since=\(API.escape(since))")
             case .boards, .newBoard, .deleteBoard, .promote, .unwrap, .appendToDocument, .exportSnippet:
                 guard let id = string(0) else { return (nil, "No document named") }
                 let doc = "/documents/\(API.escape(id))", board = string(1).map { "\(doc)/boards/\(API.escape($0))" }

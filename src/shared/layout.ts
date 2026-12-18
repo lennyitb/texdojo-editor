@@ -86,7 +86,7 @@ export const LAYOUT: Layout = {
         "home", "documents", "new-document", "new-snippets", "classes", "new-from-folder", "rename-document", "-",
         "export-pdf", "print", "export-zip", "export-folder", "-",
         "close", "-",
-        "save-build", "pull", "find", "add-files", "attach", "new-class", "-",
+        "save-build", "pull", "find", "add-files", "new-file", "new-folder", "move-file", "delete-file", "attach", "new-class", "-",
         { special: "close-window" },
       ],
     },
@@ -94,7 +94,7 @@ export const LAYOUT: Layout = {
     {
       title: "View",
       items: [
-        "claude", "comments", "sidebar", "latch", "log", "follow-claude", "history", "problems", "outline", "-",
+        "claude", "comments", "sidebar", "latch", "log", "follow-claude", "history", "problems", "outline", "file-mode", "-",
         "theme", "-",
         { special: "reload" }, { special: "devtools" }, { role: "togglefullscreen" },
       ],
