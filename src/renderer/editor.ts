@@ -25,6 +25,8 @@ export interface EditorCallbacks {
   onCursor(): void;
   /** Every text change, with the document before it, for moving comment anchors. */
   onEdit?(changes: ChangeSet, before: Text): void;
+  /** n, N, * or the search form moved the cursor to a match: highlight it in the PDF. */
+  onSearchJump?(): void;
   /** "/" and "?" in normal and visual mode: the app's search form. Return true when shown. */
   openSearch?(forward: boolean): boolean;
   clipboardRead(): string;
@@ -199,6 +201,7 @@ export class SourceEditor implements VimHost {
     // "/" and "?" open the search tab when the app has one (d/pat and friends stay vim's)
     for (const [k, fwd] of [["/", true], ["?", false]] as const) this.vim.defineAction(k, () => void this.cb.openSearch?.(fwd));
     this.vim.events.onChange = () => this.render();
+    this.vim.events.onSearchJump = () => this.jumpedToMatch();
     this.applyVimrc(vimrc);
   }
 
@@ -616,6 +619,11 @@ export class SourceEditor implements VimHost {
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
+  }
+
+  /** The cursor is on a search match now (n, N, *, or the search form). */
+  jumpedToMatch() {
+    this.cb.onSearchJump?.();
   }
 
   /** After the user scrolls with the wheel, keep the cursor on screen (vim moves it too). */

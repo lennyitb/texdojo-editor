@@ -112,7 +112,7 @@ onPdf("source", ({ path, text }) => void live.set(path, text));
 onPdf("latch-file", ({ path }) => (pdf.latchFile = path));
 onPdf("latch", ({ on }) => (pdf.latched = on));
 onPdf("follow", ({ file, line }) => pdf.glideFollow(file, line));
-onPdf("forward-sync", ({ file, line, col }) => void pdf.forwardSync(file, line, col));
+onPdf("forward-sync", ({ file, line, col, quiet }) => void pdf.forwardSync(file, line, col, quiet));
 let followFrom = 0;
 onPdf("claude-build", () => {
   followFrom = performance.now();

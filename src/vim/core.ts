@@ -316,6 +316,7 @@ function motions(e: VimEngine) {
     const fwd = e.lastSearch.forward !== reverse;
     const p = e.searchFrom(e.lastSearch.pattern, cur(), fwd, c.count);
     e.hlsearch = true;
+    if (p && !c.op) e.searchJumped = true;
     return p ? { pos: p, jump: true } : null;
   };
   e.defineMotion("n", nextMatch(false));
@@ -332,6 +333,7 @@ function motions(e: VimEngine) {
     e.hlsearch = true;
     const from = forward ? cur() : P(cur().line, w.start);
     const p = e.searchFrom(pat, from, forward, c.count);
+    if (p && !c.op) e.searchJumped = true;
     return p ? { pos: p, jump: true } : null;
   };
   e.defineMotion("*", star(true, true));

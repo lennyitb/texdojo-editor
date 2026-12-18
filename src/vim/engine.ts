@@ -105,6 +105,8 @@ interface Mapping {
 export interface EngineEvents {
   /** Called after each key with any state change (mode, cursor, cmdline). */
   onChange?(): void;
+  /** n, N, *, # and friends moved the cursor to a match (not under an operator); after onChange. */
+  onSearchJump?(): void;
 }
 
 type LastChange =
@@ -172,6 +174,8 @@ export class VimEngine {
   /** Status message the UI can show. */
   message = "";
   events: EngineEvents = {};
+  /** Set by a search motion that moved the cursor; handleKey reports it once the key is done. */
+  searchJumped = false;
 
   // tables
   readonly normal: Table = new Map();
@@ -291,6 +295,10 @@ export class VimEngine {
       this.resetPending();
     }
     this.events.onChange?.();
+    if (this.searchJumped) {
+      this.searchJumped = false;
+      this.events.onSearchJump?.();
+    }
   }
 
   /** Flushes keys held for an ambiguous mapping (call on a timeout). */

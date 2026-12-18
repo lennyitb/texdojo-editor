@@ -513,9 +513,13 @@ final class KeyWindow: NSWindow {
             preview.pane.send("show-page", ["page": page])
         case .copyPage(let page): preview.copy(page: page)
         case .source(let path, let text): preview.pane.send("source", ["path": path, "text": text])
-        case .forwardSync(let file, let line, let col):
-            guard model.hasPDF else { return say("No PDF to show it in: ⌘S builds", false) }
-            model.tab = .pdf
+        case .forwardSync(let file, let line, let col, let quiet):
+            if quiet {
+                guard model.hasPDF, case .pdf = model.tab else { return }
+            } else {
+                guard model.hasPDF else { return say("No PDF to show it in: ⌘S builds", false) }
+                model.tab = .pdf
+            }
             preview.pane.send("forward-sync", ["file": file, "line": line, "col": col])
         case .sourceScroll(let file, let line): if model.latch { preview.pane.send("follow", ["file": file, "line": line]) }
         case .problems(let list): model.problems = list

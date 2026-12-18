@@ -838,10 +838,12 @@ export class PdfPane {
   }
 
   /** Forward search: highlight the word at (line, col) of file and bring it into view. */
-  async forwardSync(file: string, line: number, col: number): Promise<boolean> {
+  /** `quiet`: a search step asked, so a line with nothing typeset says nothing. */
+  async forwardSync(file: string, line: number, col: number, quiet = false): Promise<boolean> {
     if (!this.st || !this.idx) return false;
     const tag = findTag(this.st, file);
     if (tag === undefined) {
+      if (quiet) return false;
       this.message = `${file} is not in this PDF`;
       this.cb.onStatus();
       return false;
@@ -849,6 +851,7 @@ export class PdfPane {
     const built = this.toBuilt(file, line);
     const hit = forward(this.idx, tag, built);
     if (!hit || !hit.rects.length) {
+      if (quiet) return false;
       this.message = "Nothing on the page for this line";
       this.cb.onStatus();
       return false;

@@ -154,7 +154,7 @@ export interface PdfEvents {
   /** A file's text as it is in the editor now. */
   source: { path: string; text: string };
   /** Forward search: highlight the word at this place in the source. */
-  "forward-sync": { file: string; line: number; col: number };
+  "forward-sync": { file: string; line: number; col: number; quiet?: boolean };
   /** The source was scrolled: show the same place (a fractional line). */
   follow: { file: string; line: number };
   /** A command id from commands.ts, or a pane action from layout.ts (zoom-in, zoom-fit…). */
@@ -204,7 +204,8 @@ export type PageMessage =
   /** The open file's text, after a pause in typing (the PDF page matches words against it). */
   | { type: "source"; path: string; text: string }
   /** ␣j: show this place in the PDF. */
-  | { type: "forward-sync"; file: string; line: number; col: number }
+  /** quiet: a search step; only when the PDF is already showing, and no message when it has no PDF */
+  | { type: "forward-sync"; file: string; line: number; col: number; quiet?: boolean }
   | { type: "source-scroll"; file: string; line: number }
   | { type: "problems"; problems: Diagnostic[] }
   | { type: "registers"; registers: Registers }
