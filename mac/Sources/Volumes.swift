@@ -95,12 +95,18 @@ struct FolderStamps: Equatable, Sendable {
         }
     }
 
-    func attach(_ root: URL) async throws -> Volume? {
-        guard let doc else { return nil }
+    /// Every way it can stop says why: a folder that seemed to attach and then showed nothing
+    /// left no clue at all.
+    func attach(_ root: URL) async throws -> Volume {
+        guard let doc else { throw AttachError("no document is open in this window") }
         let name = FolderStamps.name(for: root, taken: list.map(\.name))
-        let at = Attached(root: root, stamps: await Task.detached { FolderStamps(root) }.value)
-        try await Server.shared.putVolume(doc, name, Self.read(root, at.stamps.files.keys.sorted()))
-        guard self.doc == doc else { return nil }
+        let stamps = await Task.detached { FolderStamps(root) }.value
+        guard !stamps.files.isEmpty else { throw AttachError("\(root.lastPathComponent) has no files to share (hidden files and node_modules stay behind)") }
+        let at = Attached(root: root, stamps: stamps)
+        // reading and packing a big folder must not hold up the window
+        let files = await Task.detached { Self.read(root, stamps.files.keys.sorted()) }.value
+        try await Server.shared.putVolume(doc, name, files)
+        guard self.doc == doc else { throw AttachError("the window went to another document") }
         attached[name] = at
         at.watch = FolderWatch(root) { [weak self] in self?.sync(name) }
         if beat == nil {
@@ -115,7 +121,13 @@ struct FolderStamps: Equatable, Sendable {
             }
         }
         await load()
-        return list.first { $0.name == name }
+        guard let v = list.first(where: { $0.name == name }) else { throw AttachError("the server took /volumes/\(name) but doesn't list it") }
+        return v
+    }
+
+    struct AttachError: LocalizedError {
+        let errorDescription: String?
+        init(_ why: String) { errorDescription = why }
     }
 
     /// Sends what changed since the last upload, one upload at a time.
@@ -161,7 +173,7 @@ struct FolderStamps: Equatable, Sendable {
     /// Quitting waits for them, but not long: the server ejects by itself after three minutes.
     static func left() async { for _ in 0..<30 where leaving > 0 { try? await Task.sleep(for: .milliseconds(100)) } }
 
-    private static func read(_ root: URL, _ paths: [String]) -> [TarEntry] {
+    nonisolated private static func read(_ root: URL, _ paths: [String]) -> [TarEntry] {
         paths.compactMap { p in (try? Data(contentsOf: root.appending(path: p))).map { TarEntry(path: p, data: $0) } }
     }
 }

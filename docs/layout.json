@@ -136,7 +136,7 @@
     "home": {
       "title": "Home",
       "label": "Welcome screen",
-      "leader": "w",
+      "leader": null,
       "key": "⌘⇧H",
       "accel": "CmdOrCtrl+Shift+H"
     },
@@ -303,7 +303,7 @@
     }
   },
   "tooltips": {
-    "brand-btn": "Home (␣ w, ⌘⇧H)",
+    "brand-btn": "Home (⌘⇧H)",
     "doc-btn": "Documents (␣ d, ⌘O)",
     "class-badge": "A document class: edit the .cls, try it on specimens in the preview",
     "commit": "",
@@ -827,14 +827,6 @@
         "selection": false
       },
       {
-        "id": "home",
-        "key": "w",
-        "label": "Welcome screen",
-        "group": "Documents",
-        "panes": null,
-        "selection": false
-      },
-      {
         "id": "documents",
         "key": "d",
         "label": "All documents",
@@ -1247,7 +1239,6 @@
       ],
       "args": null,
       "keys": [
-        "␣w",
         "⌘⇧H"
       ]
     },

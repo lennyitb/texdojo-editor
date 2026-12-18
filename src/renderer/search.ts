@@ -14,6 +14,8 @@ export interface Searchable {
   vim: VimEngine;
   render(scroll?: "center" | "none"): void;
   focus(): void;
+  /** The cursor is on a match now: the PDF highlights it. */
+  jumpedToMatch?(): void;
 }
 
 /** What the form shows beside the field: "3 of 12", "No results" or nothing, and whether it is red. */
@@ -92,6 +94,7 @@ export class FindSession {
       }
       ed.render();
       ed.focus();
+      if (commit && pat && this.current(this.matches()) >= 0) ed.jumpedToMatch?.();
     }
     return ed;
   }
@@ -196,6 +199,7 @@ export class FindSession {
     ed.vim.curswant = ms[j].ch;
     this.origin = { ...ed.vim.cursor };
     ed.render("center");
+    ed.jumpedToMatch?.();
     return this.say(`${j + 1} of ${ms.length}`);
   }
 

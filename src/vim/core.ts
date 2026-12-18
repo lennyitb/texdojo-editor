@@ -67,7 +67,8 @@ function motions(e: VimEngine) {
   const jk = (dir: 1 | -1) => (c: MotionCtx): MotionResult | null => (e.displayJk && !c.hasCount && !c.op ? dvert(dir)(c) : vert(dir)(c));
   const gjk = (dir: 1 | -1) => (c: MotionCtx): MotionResult | null => (e.displayJk ? vert(dir)(c) : dvert(dir)(c));
   e.defineMotion("j", jk(1));
-  e.defineMotion("<Down>", vert(1));
+  // the arrow keys follow the same setting as j/k
+  e.defineMotion("<Down>", jk(1));
   e.defineMotion("<C-j>", vert(1));
   e.defineMotion("<C-n>", vert(1));
   // gj/gk: screen lines when the host wraps, else the same as j/k
@@ -86,7 +87,7 @@ function motions(e: VimEngine) {
   e.defineMotion("gj", gjk(1));
   e.defineMotion("g<Down>", dvert(1));
   e.defineMotion("k", jk(-1));
-  e.defineMotion("<Up>", vert(-1));
+  e.defineMotion("<Up>", jk(-1));
   e.defineMotion("<C-p>", vert(-1));
   e.defineMotion("gk", gjk(-1));
   e.defineMotion("g<Up>", dvert(-1));
@@ -315,6 +316,7 @@ function motions(e: VimEngine) {
     const fwd = e.lastSearch.forward !== reverse;
     const p = e.searchFrom(e.lastSearch.pattern, cur(), fwd, c.count);
     e.hlsearch = true;
+    if (p && !c.op) e.searchJumped = true;
     return p ? { pos: p, jump: true } : null;
   };
   e.defineMotion("n", nextMatch(false));
@@ -331,6 +333,7 @@ function motions(e: VimEngine) {
     e.hlsearch = true;
     const from = forward ? cur() : P(cur().line, w.start);
     const p = e.searchFrom(pat, from, forward, c.count);
+    if (p && !c.op) e.searchJumped = true;
     return p ? { pos: p, jump: true } : null;
   };
   e.defineMotion("*", star(true, true));
@@ -1675,8 +1678,17 @@ function insertKeys(e: VimEngine) {
   };
   K.set("<Left>", move(0, -1));
   K.set("<Right>", move(0, 1));
-  K.set("<Up>", move(-1, 0));
-  K.set("<Down>", move(1, 0));
+  // insert mode: by screen lines too when displayJk is on
+  const arrow = (dir: 1 | -1) => (e2: VimEngine) => {
+    const q = e2.displayJk && e2.host.moveDisplayLine ? e2.host.moveDisplayLine(e2.cursor, dir) : null;
+    if (!q) return move(dir, 0)(e2);
+    e2.cursor = P(q.line, Math.min(q.ch, e2.doc.len(q.line)));
+    const st = e2.insertState!;
+    st.start = { ...e2.cursor };
+    st.count = 1;
+  };
+  K.set("<Up>", arrow(-1));
+  K.set("<Down>", arrow(1));
   K.set("<Home>", (e2) => (e2.cursor = P(e2.cursor.line, 0)));
   K.set("<End>", (e2) => (e2.cursor = P(e2.cursor.line, e2.doc.len(e2.cursor.line))));
   K.set("<C-r>", (e2) => {

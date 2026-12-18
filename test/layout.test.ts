@@ -36,7 +36,7 @@ describe("layout", () => {
   });
 
   it("writes tooltips with the command's keys", () => {
-    expect(tooltip(LAYOUT.toolbar.find((i) => i.id === "brand-btn")!)).toBe("Home (␣ w, ⌘⇧H)");
+    expect(tooltip(LAYOUT.toolbar.find((i) => i.id === "brand-btn")!)).toBe("Home (⌘⇧H)");
     expect(tooltip(LAYOUT.toolbar.find((i) => i.id === "doc-btn")!)).toBe("Documents (␣ d, ⌘O)");
     expect(tooltip(LAYOUT.pdfTools.find((i) => i.id === "zoom-out")!)).toBe("Zoom out (-)");
   });

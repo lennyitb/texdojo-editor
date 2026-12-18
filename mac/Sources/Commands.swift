@@ -420,7 +420,7 @@ extension DocumentWindow {
         say("Attaching \(url.lastPathComponent)…", false)
         Task {
             do {
-                guard let v = try await volumes.attach(url) else { return }
+                let v = try await volumes.attach(url)
                 say("Attached \(v.name) read-only at /volumes/\(v.name) (\(v.files) files). It stays in step while this window is open.", false)
             } catch { say("Attaching failed: \(error.localizedDescription)", true) }
         }

@@ -11,6 +11,12 @@ import { actionPage, destPoint, JumpList, pageLinks, type LinkAnnotation, type L
 import { contextAt, locateWord, refineWithWords, runsToWords, sourceContextAt, type PdfWord, type TextRun } from "../synctex/words.js";
 import { agreement, copyText, endColumn, endContext, wordAtCaret, type SelRun } from "../synctex/selection.js";
 
+/**
+ * Where latching holds the PDF: this far down the view. The editor holds its line a third of the
+ * way down; the PDF's spot is near the top, where people keep what they are reading.
+ */
+const LATCH_FRAC = 0.1;
+
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("./pdf.worker.min.mjs", import.meta.url).toString();
 
 export interface ReverseTarget {
@@ -701,8 +707,15 @@ export class PdfPane {
     if (!v) return;
     this.quiet();
     const d = toView(v, x ?? v.pw / 2, y);
-    const top = v.div.offsetTop + d.y * this.scale - this.scroller.clientHeight * frac;
-    this.scroller.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
+    const s = this.scroller;
+    const top = v.div.offsetTop + d.y * this.scale - s.clientHeight * frac;
+    // zoomed in past the width: bring the point into view sideways too, when it is off screen
+    let left: number | undefined;
+    if (x != null && s.scrollWidth > s.clientWidth) {
+      const px = v.div.getBoundingClientRect().left - s.getBoundingClientRect().left + s.scrollLeft + d.x * this.scale;
+      if (px < s.scrollLeft + 24 || px > s.scrollLeft + s.clientWidth - 24) left = px - s.clientWidth / 2;
+    }
+    s.scrollTo({ top, left, behavior: smooth ? "smooth" : "auto" });
   }
 
   private quiet(ms = 120) {
@@ -767,7 +780,7 @@ export class PdfPane {
     const a = this.anchorMap(file);
     if (!a) return;
     const p = a.toPdf(this.toBuilt(file, Math.floor(line)) + (line % 1));
-    if (p) this.scrollToPoint(p.page, null, p.y, 0.3);
+    if (p) this.scrollToPoint(p.page, null, p.y, LATCH_FRAC);
   }
 
   /** The scrollTop that latching wants for a source line, or null when it has no place. */
@@ -777,7 +790,7 @@ export class PdfPane {
     const v = p && this.pages[p.page - 1];
     if (!p || !v) return null;
     const s = this.scroller;
-    const top = v.div.offsetTop + toView(v, v.pw / 2, p.y).y * this.scale - s.clientHeight * 0.3;
+    const top = v.div.offsetTop + toView(v, v.pw / 2, p.y).y * this.scale - s.clientHeight * LATCH_FRAC;
     return Math.max(0, Math.min(s.scrollHeight - s.clientHeight, top));
   }
 
@@ -816,7 +829,7 @@ export class PdfPane {
   private lineAtView(file: string): number | null {
     const a = this.anchorMap(file);
     if (!a) return null;
-    const top = this.scroller.scrollTop + this.scroller.clientHeight * 0.3;
+    const top = this.scroller.scrollTop + this.scroller.clientHeight * LATCH_FRAC;
     const v = this.pages.find((pv) => pv.div.offsetTop + pv.div.offsetHeight > top);
     if (!v) return null;
     const l = a.toLine({ page: v.n, y: fromView(v, v.width / 2, (top - v.div.offsetTop) / this.scale).y });
@@ -832,10 +845,12 @@ export class PdfPane {
   }
 
   /** Forward search: highlight the word at (line, col) of file and bring it into view. */
-  async forwardSync(file: string, line: number, col: number): Promise<boolean> {
+  /** `quiet`: a search step asked, so a line with nothing typeset says nothing. */
+  async forwardSync(file: string, line: number, col: number, quiet = false): Promise<boolean> {
     if (!this.st || !this.idx) return false;
     const tag = findTag(this.st, file);
     if (tag === undefined) {
+      if (quiet) return false;
       this.message = `${file} is not in this PDF`;
       this.cb.onStatus();
       return false;
@@ -843,6 +858,7 @@ export class PdfPane {
     const built = this.toBuilt(file, line);
     const hit = forward(this.idx, tag, built);
     if (!hit || !hit.rects.length) {
+      if (quiet) return false;
       this.message = "Nothing on the page for this line";
       this.cb.onStatus();
       return false;

@@ -108,6 +108,7 @@ struct ShownVersion: Equatable {
         (shown, onPage, board, live) = ([:], .doc, nil, nil)
         claudePage = nil
         (buildAgain, liveAgain) = (false, false)
+        model.serverBuilding = false
         (versionFiles, versionEvent) = ([:], nil)
         pane.files.build = [:]
         pane.send("clear")
@@ -440,6 +441,7 @@ struct ShownVersion: Equatable {
             if let commit { toEditor("remote-head", ["commit": commit, "who": editor as Any? ?? NSNull()]) }
         case .build(let b):
             if b.by?.agent == true { claudeBuilt(b) }
+            if b.on_main != false { model.serverBuilding = b.status == "running" }
             // this window's own build loads its PDF itself; after a pull the page asks for one
             guard b.status != "running", model.build != .running, b.commit == model.page.commit else { return }
             model.build = b.status == "ok" ? .ok : .failed
@@ -721,7 +723,10 @@ struct BuildStatus: View {
     let model: WindowModel
     let press: () -> Void
 
+    private var running: Bool { model.build == .running || model.serverBuilding }
+
     private var text: String {
+        if model.serverBuilding, model.build != .running { return "Building…" }
         switch model.build {
         case .none: return "Not built"
         case .running: return "Building…"
@@ -738,7 +743,7 @@ struct BuildStatus: View {
         Group {
             Button(action: press) {
                 HStack(spacing: 6) {
-                    if model.build == .running { ProgressView().controlSize(.mini) } else {
+                    if running { ProgressView().controlSize(.mini) } else {
                         Circle().fill(model.build == .ok ? .green : model.build == .failed ? .red : .secondary).frame(width: 7, height: 7)
                     }
                     Text(text).font(.callout).fixedSize()

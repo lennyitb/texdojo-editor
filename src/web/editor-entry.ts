@@ -270,6 +270,12 @@ function makeFile(path: string, text: string): OpenFile {
       autosave.schedule();
       report();
     },
+    onSearchJump: () => {
+      if (!f || f !== current) return;
+      const c = f.editor.vim.cursor;
+      tellSource(f);
+      tell({ type: "forward-sync", file: f.path, line: c.line + 1, col: c.ch, quiet: true });
+    },
     openSearch: (forward) => {
       if (!current) return false;
       startFind(current.editor, forward);

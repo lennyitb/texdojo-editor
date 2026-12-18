@@ -685,6 +685,12 @@ function editorCallbacks(file: () => OpenFile) {
       comments.edited(f.path, changes, before);
       markComments();
     },
+    onSearchJump: () => {
+      const f = file();
+      if (!f || S.current !== f) return;
+      const c = f.editor.vim.cursor;
+      void pdf.forwardSync(f.path, c.line + 1, c.ch, true);
+    },
     openSearch: (forward: boolean) => {
       const f = file();
       if (!f) return false;

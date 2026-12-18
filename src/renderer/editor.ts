@@ -25,6 +25,8 @@ export interface EditorCallbacks {
   onCursor(): void;
   /** Every text change, with the document before it, for moving comment anchors. */
   onEdit?(changes: ChangeSet, before: Text): void;
+  /** n, N, * or the search form moved the cursor to a match: highlight it in the PDF. */
+  onSearchJump?(): void;
   /** "/" and "?" in normal and visual mode: the app's search form. Return true when shown. */
   openSearch?(forward: boolean): boolean;
   clipboardRead(): string;
@@ -50,11 +52,16 @@ class LabelWidget extends WidgetType {
   override eq(o: LabelWidget) {
     return o.label === this.label;
   }
+  // a zero-width anchor with the label floating over the top of the target, so the text neither
+  // reflows nor hides the characters being jumped to
   toDOM() {
+    const a = document.createElement("span");
+    a.className = "cm-vim-label-at";
     const s = document.createElement("span");
     s.className = "cm-vim-label";
     s.textContent = this.label;
-    return s;
+    a.append(s);
+    return a;
   }
 }
 
@@ -184,16 +191,22 @@ export class SourceEditor implements VimHost {
       }),
     });
     const sd = this.view.scrollDOM;
-    sd.addEventListener("wheel", () => (this.inputAt = performance.now()), { passive: true });
-    sd.addEventListener("pointerdown", () => (this.inputAt = performance.now()));
+    const scrolled = () => (this.inputAt = this.scrollInputAt = performance.now());
+    sd.addEventListener("wheel", scrolled, { passive: true });
+    sd.addEventListener("pointerdown", scrolled);
+    // only a scroll the user made with the wheel or the scroll bar pulls the cursor along: the
+    // scrolls that follow a jump (n, a search, a goto) can land frames later, while CodeMirror
+    // measures wrapped lines, and pulling the cursor then left it a line short of the jump
     sd.addEventListener("scroll", () => {
-      if (performance.now() - this.inputAt < 400 && !this.keyDriven) this.keepCursorVisible();
+      const now = performance.now();
+      if (now - this.scrollInputAt < 400 && this.scrollInputAt > this.jumpAt && !this.keyDriven) this.keepCursorVisible();
     });
     this.vim = new VimEngine(this, { leader: " ", shiftwidth: 2, expandtab: true, tabstop: 8 });
     installPlugins(this.vim);
     // "/" and "?" open the search tab when the app has one (d/pat and friends stay vim's)
     for (const [k, fwd] of [["/", true], ["?", false]] as const) this.vim.defineAction(k, () => void this.cb.openSearch?.(fwd));
     this.vim.events.onChange = () => this.render();
+    this.vim.events.onSearchJump = () => this.jumpedToMatch();
     this.applyVimrc(vimrc);
   }
 
@@ -390,6 +403,8 @@ export class SourceEditor implements VimHost {
     this.vim.cursor = this.vim.doc.clip({ line, ch });
     this.vim.curswant = this.vim.cursor.ch;
     if (flash) this.flash = { line, until: Date.now() + 900 };
+    this.glide = null; // a latched glide still under way would pull the view back off the line
+    this.gotoAt = performance.now();
     this.render("center");
     if (flash) setTimeout(() => this.decorate(), 950);
   }
@@ -408,6 +423,9 @@ export class SourceEditor implements VimHost {
   /** Last wheel, pointer or key input: scrolls soon after it are the user's. */
   inputAt = 0;
   private keyDriven = false;
+  /** Last wheel or scroll bar input, and the last scroll the editor asked for itself. */
+  private scrollInputAt = 0;
+  private jumpAt = 0;
   userDriven() {
     return performance.now() - this.inputAt < 400;
   }
@@ -438,6 +456,9 @@ export class SourceEditor implements VimHost {
    * line heights as they scroll into view.
    */
   glideToLine(line: number, frac = 0.3) {
+    // the PDF's latch still sending after a reverse sync (a trackpad's momentum) must not pull
+    // the view, and then the cursor, away from the line that was asked for
+    if (performance.now() - this.gotoAt < 800) return;
     const first = !this.glide;
     this.glide = { line, frac };
     if (!first) return;
@@ -466,6 +487,7 @@ export class SourceEditor implements VimHost {
     requestAnimationFrame(step);
   }
   private glide: { line: number; frac: number } | null = null;
+  private gotoAt = 0;
 
   /**
    * Text an input method is composing (Japanese, or é typed with ⌥E). The browser shows it in
@@ -536,6 +558,7 @@ export class SourceEditor implements VimHost {
       v.cursor = v.doc.clip(p);
       v.feed(e.detail === 2 ? "viw" : "V");
       this.render();
+      this.dragBy(view, e.detail === 2 ? "word" : "line");
       return true;
     } else if (v.mode.startsWith("visual")) v.feed("<Esc>");
     const start = v.doc.clip(p);
@@ -565,6 +588,47 @@ export class SourceEditor implements VimHost {
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
     return true;
+  }
+
+  /**
+   * A drag after a double or triple click grows the selection by whole words or lines, from the
+   * word or line that was clicked, the way text views do.
+   */
+  private dragBy(view: EditorView, unit: "word" | "line") {
+    const v = this.vim;
+    const first = { from: { ...v.anchor }, to: { ...v.cursor } };
+    const before = (a: Pos, b: Pos) => a.line < b.line || (a.line === b.line && a.ch < b.ch);
+    const move = (ev: MouseEvent) => {
+      const q = view.posAtCoords({ x: ev.clientX, y: ev.clientY });
+      if (q == null || !v.mode.startsWith("visual")) return;
+      const pos = v.doc.clip(this.toPos(q));
+      if (unit === "line") {
+        v.anchor = { line: pos.line < first.from.line ? first.to.line : first.from.line, ch: 0 };
+        v.cursor = { line: pos.line, ch: Math.min(v.curswant, v.doc.maxCol(pos.line)) };
+      } else {
+        const w = wordAt(v.doc.line(pos.line), pos.ch, (c) => v.doc.cls(c));
+        if (before(pos, first.from)) {
+          v.anchor = { ...first.to };
+          v.cursor = { line: pos.line, ch: w.from };
+        } else {
+          v.anchor = { ...first.from };
+          v.cursor = before(first.to, pos) ? { line: pos.line, ch: w.to } : { ...first.to };
+        }
+        v.curswant = v.cursor.ch;
+      }
+      this.render();
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  }
+
+  /** The cursor is on a search match now (n, N, *, or the search form). */
+  jumpedToMatch() {
+    this.cb.onSearchJump?.();
   }
 
   /** After the user scrolls with the wheel, keep the cursor on screen (vim moves it too). */
@@ -629,7 +693,10 @@ export class SourceEditor implements VimHost {
     const effects: StateEffect<unknown>[] = [];
     // scroll only when the cursor or the text moved; otherwise a wheel scroll would snap back
     const moved = head !== this.lastHead || this.view.state.doc.length !== this.lastDocLen;
-    if (scroll === "center" || (scroll === "nearest" && moved)) effects.push(EditorView.scrollIntoView(head, { y: scroll, yMargin: 40 }));
+    if (scroll === "center" || (scroll === "nearest" && moved)) {
+      effects.push(EditorView.scrollIntoView(head, { y: scroll, yMargin: 40 }));
+      this.jumpAt = performance.now();
+    }
     this.lastHead = head;
     this.lastDocLen = this.view.state.doc.length;
     if (v.cursor.line !== this.numberedLine) {
@@ -727,11 +794,9 @@ export class SourceEditor implements VimHost {
       for (const lb of this.labels) {
         const l = d.line(Math.min(d.lines, lb.pos.line + 1));
         const at = l.from + Math.min(l.length, lb.pos.ch);
-        const end = Math.min(l.to, at + lb.label.length);
-        // on an empty line (or past its end) there is no character to cover: draw the label as a
-        // widget instead, as a zero-length replace is an invalid range and throws, losing every label
-        if (end > at) add(at, end, Decoration.replace({ widget: new LabelWidget(lb.label) }));
-        else add(at, at, Decoration.widget({ widget: new LabelWidget(lb.label), side: 1 }));
+        add(at, at, Decoration.widget({ widget: new LabelWidget(lb.label), side: -1 }));
+        // the character jumped to stands out under its label
+        if (at < l.to) add(at, at + 1, Decoration.mark({ class: "cm-vim-label-target" }));
       }
     }
 
@@ -753,4 +818,15 @@ export class SourceEditor implements VimHost {
     this.view.dispatch({ effects: setDecos.of(set) });
     this.applying = false;
   }
+}
+
+/** The run of characters of one class around column `ch` (inclusive bounds), as vim's iw sees it. */
+export function wordAt(line: string, ch: number, cls: (c: string) => number): { from: number; to: number } {
+  if (!line.length) return { from: 0, to: 0 };
+  const at = Math.min(ch, line.length - 1);
+  const k = cls(line[at]);
+  let from = at, to = at;
+  while (from > 0 && cls(line[from - 1]) === k) from--;
+  while (to < line.length - 1 && cls(line[to + 1]) === k) to++;
+  return { from, to };
 }

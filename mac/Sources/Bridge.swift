@@ -140,7 +140,8 @@ enum PageMessage: Decodable {
     case command(String, args: String)
     case pulled
     case source(path: String, text: String)
-    case forwardSync(file: String, line: Int, col: Int)
+    /// quiet: a search step, shown only when the PDF already is, with nothing said when there is none.
+    case forwardSync(file: String, line: Int, col: Int, quiet: Bool)
     case sourceScroll(file: String, line: Double)
     case problems([Problem])
     case goto(file: String, line: Int, col: Int?, approximate: Bool)
@@ -170,7 +171,7 @@ enum PageMessage: Decodable {
     /// Where the search is, and the query from the history when ↑ or ↓ picked one.
     case findState(count: String, bad: Bool, query: String?)
 
-    private enum Keys: CodingKey { case type, state, text, kind, id, args, path, file, line, col, approximate, problems, commit, entries, binary, threads, active, at, board, live, page, forward, matchCase, regex, count, bad, query }
+    private enum Keys: CodingKey { case type, state, text, kind, id, args, path, file, line, col, approximate, problems, commit, entries, binary, threads, active, at, board, live, page, forward, matchCase, regex, count, bad, query, quiet }
     private struct Board: Decodable { var name: String }
 
     init(from decoder: Decoder) throws {
@@ -185,7 +186,7 @@ enum PageMessage: Decodable {
         case "command": self = .command(try string(.id), args: try string(.args))
         case "pulled": self = .pulled
         case "source": self = .source(path: try string(.path), text: try string(.text))
-        case "forward-sync": self = .forwardSync(file: try string(.file), line: try c.decode(Int.self, forKey: .line), col: try c.decode(Int.self, forKey: .col))
+        case "forward-sync": self = .forwardSync(file: try string(.file), line: try c.decode(Int.self, forKey: .line), col: try c.decode(Int.self, forKey: .col), quiet: try c.decodeIfPresent(Bool.self, forKey: .quiet) ?? false)
         case "source-scroll": self = .sourceScroll(file: try string(.file), line: try c.decode(Double.self, forKey: .line))
         case "problems": self = .problems(try c.decode([Problem].self, forKey: .problems))
         case "goto": self = .goto(file: try string(.file), line: try c.decode(Int.self, forKey: .line), col: try c.decodeIfPresent(Int.self, forKey: .col), approximate: try c.decode(Bool.self, forKey: .approximate))

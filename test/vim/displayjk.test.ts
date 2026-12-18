@@ -61,4 +61,24 @@ describe("displayJk: j/k by screen lines, gj/gk by file lines", () => {
     e.feed("ggdj");
     expect(host.text).toBe("b".repeat(25));
   });
+
+  it("on: the arrow keys move by screen lines, in normal and insert mode", () => {
+    const { e } = engine(true);
+    e.feed("<Down>");
+    expect(e.cursor).toEqual({ line: 0, ch: 10 });
+    e.feed("<Up>");
+    expect(e.cursor).toEqual({ line: 0, ch: 0 });
+    e.feed("i<Down><Down>");
+    expect(e.cursor).toEqual({ line: 0, ch: 20 });
+    e.feed("<Up><Esc>");
+    expect(e.cursor.line).toBe(0);
+  });
+
+  it("off: the arrow keys move by file lines", () => {
+    const { e } = engine(false);
+    e.feed("<Down>");
+    expect(e.cursor.line).toBe(1);
+    e.feed("i<Down>");
+    expect(e.cursor.line).toBe(2);
+  });
 });
