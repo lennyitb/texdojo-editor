@@ -396,6 +396,7 @@ export class SourceEditor implements VimHost {
     this.vim.curswant = this.vim.cursor.ch;
     if (flash) this.flash = { line, until: Date.now() + 900 };
     this.glide = null; // a latched glide still under way would pull the view back off the line
+    this.gotoAt = performance.now();
     this.render("center");
     if (flash) setTimeout(() => this.decorate(), 950);
   }
@@ -447,6 +448,9 @@ export class SourceEditor implements VimHost {
    * line heights as they scroll into view.
    */
   glideToLine(line: number, frac = 0.3) {
+    // the PDF's latch still sending after a reverse sync (a trackpad's momentum) must not pull
+    // the view, and then the cursor, away from the line that was asked for
+    if (performance.now() - this.gotoAt < 800) return;
     const first = !this.glide;
     this.glide = { line, frac };
     if (!first) return;
@@ -475,6 +479,7 @@ export class SourceEditor implements VimHost {
     requestAnimationFrame(step);
   }
   private glide: { line: number; frac: number } | null = null;
+  private gotoAt = 0;
 
   /**
    * Text an input method is composing (Japanese, or é typed with ⌥E). The browser shows it in
