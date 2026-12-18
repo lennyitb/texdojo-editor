@@ -380,32 +380,51 @@ func age(_ iso: String) -> String {
 }
 
 /// The editor's visual selection, which goes ahead of a message in an <editor_selection> block
-/// (withSelection and splitSelection in src/renderer/chat.ts). Lines are 1-based.
+/// (withSelection and splitSelection in src/renderer/chat.ts). Lines are 1-based. A range picked
+/// in the PDF and placed only approximately says approximate="true", and a <preview_text> block
+/// after it carries the text selected in the PDF.
 struct SourceSelection: Decodable, Equatable {
     var file: String
     var from: Int
     var to: Int
     var text: String
     var unsaved: Bool
+    var approximate: Bool? = nil
+    var pdfText: String? = nil
 
-    static func label(_ file: String, _ from: Int, _ to: Int) -> String {
-        to > from ? "\(file) · lines \(from)–\(to)" : "\(file) · line \(from)"
+    static func label(_ file: String, _ from: Int, _ to: Int, approximate: Bool = false) -> String {
+        (to > from ? "\(file) · lines \(from)–\(to)" : "\(file) · line \(from)") + (approximate ? " (approximate)" : "")
     }
 
     private static let close = "\n</editor_selection>\n\n"
+    private static let pdfOpen = "<preview_text>\n"
+    private static let pdfClose = "\n</preview_text>\n\n"
 
     func ahead(of message: String) -> String {
         let name = file.reduce(into: "") { out, c in
             if "&\"<>".contains(c), let v = c.asciiValue { out += "&#\(v);" } else { out.append(c) }
         }
-        return "<editor_selection file=\"\(name)\" lines=\"\(from)-\(to)\"\(unsaved ? " unsaved=\"true\"" : "")>\n\(text.hasSuffix("\n") ? String(text.dropLast()) : text)\(Self.close)\(message)"
+        let rough = approximate == true
+        let trim = { (t: String) in t.hasSuffix("\n") ? String(t.dropLast()) : t }
+        let pdf = rough && !(pdfText ?? "").isEmpty ? Self.pdfOpen + trim(pdfText!) + Self.pdfClose : ""
+        return "<editor_selection file=\"\(name)\" lines=\"\(from)-\(to)\"\(unsaved ? " unsaved=\"true\"" : "")\(rough ? " approximate=\"true\"" : "")>\n\(trim(text))\(Self.close)\(pdf)\(message)"
     }
 
     static func split(_ message: String) -> (selection: SourceSelection?, text: String) {
-        guard let open = message.prefixMatch(of: /<editor_selection file="([^"]*)" lines="(\d+)-(\d+)"( unsaved="true")?>\n/),
+        guard let open = message.prefixMatch(of: /<editor_selection file="([^"]*)" lines="(\d+)-(\d+)"( unsaved="true")?( approximate="true")?>\n/),
               let end = message.range(of: close, range: message.index(before: open.range.upperBound)..<message.endIndex) else { return (nil, message) }
         let file = String(open.1).replacing(/&#(\d+);/) { UInt32($0.1).flatMap(Unicode.Scalar.init).map(String.init) ?? "" }
         let body = end.lowerBound < open.range.upperBound ? "" : String(message[open.range.upperBound..<end.lowerBound])
-        return (SourceSelection(file: file, from: Int(open.2) ?? 0, to: Int(open.3) ?? 0, text: body, unsaved: open.4 != nil), String(message[end.upperBound...]))
+        var sel = SourceSelection(file: file, from: Int(open.2) ?? 0, to: Int(open.3) ?? 0, text: body, unsaved: open.4 != nil)
+        var rest = String(message[end.upperBound...])
+        if open.5 != nil {
+            sel.approximate = true
+            if rest.hasPrefix(pdfOpen), let e = rest.range(of: pdfClose, range: rest.index(rest.startIndex, offsetBy: pdfOpen.count - 1)..<rest.endIndex) {
+                let start = rest.index(rest.startIndex, offsetBy: pdfOpen.count)
+                sel.pdfText = e.lowerBound < start ? "" : String(rest[start..<e.lowerBound])
+                rest = String(rest[e.upperBound...])
+            }
+        }
+        return (sel, rest)
     }
 }

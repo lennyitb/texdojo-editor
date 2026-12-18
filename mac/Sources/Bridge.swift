@@ -28,6 +28,8 @@ struct PageState: Decodable, Equatable {
         var file: String
         var from: Int
         var to: Int
+        /// Picked in the PDF and placed in the source only approximately.
+        var approximate: Bool?
     }
     var doc: Doc?
     var commit = ""
@@ -147,7 +149,10 @@ enum PageMessage: Decodable {
     case sourceScroll(file: String, line: Double)
     case problems([Problem])
     case goto(file: String, line: Int, col: Int?, approximate: Bool)
-    case selectSource
+    /// A selection in the PDF for the editor (the body has it); focus false keeps focus where it is.
+    case selectSource(focus: Bool)
+    /// The PDF's selection that went to the editor without focus is gone.
+    case selectionCleared
     case latchScroll(file: String, line: Double)
     case menu(String)
     /// Vim registers written in one page, for the other; the body has them.
@@ -173,7 +178,7 @@ enum PageMessage: Decodable {
     /// Where the search is, and the query from the history when ↑ or ↓ picked one.
     case findState(count: String, bad: Bool, query: String?)
 
-    private enum Keys: CodingKey { case type, state, text, kind, id, args, path, file, line, col, approximate, problems, commit, entries, binary, threads, active, at, board, live, page, forward, matchCase, regex, count, bad, query, quiet }
+    private enum Keys: CodingKey { case type, state, text, kind, id, args, path, file, line, col, approximate, problems, commit, entries, binary, threads, active, at, board, live, page, forward, matchCase, regex, count, bad, query, quiet, focus }
     private struct Board: Decodable { var name: String }
 
     init(from decoder: Decoder) throws {
@@ -192,7 +197,8 @@ enum PageMessage: Decodable {
         case "source-scroll": self = .sourceScroll(file: try string(.file), line: try c.decode(Double.self, forKey: .line))
         case "problems": self = .problems(try c.decode([Problem].self, forKey: .problems))
         case "goto": self = .goto(file: try string(.file), line: try c.decode(Int.self, forKey: .line), col: try c.decodeIfPresent(Int.self, forKey: .col), approximate: try c.decode(Bool.self, forKey: .approximate))
-        case "select-source": self = .selectSource
+        case "select-source": self = .selectSource(focus: try c.decodeIfPresent(Bool.self, forKey: .focus) ?? true)
+        case "selection-cleared": self = .selectionCleared
         case "latch-scroll": self = .latchScroll(file: try string(.file), line: try c.decode(Double.self, forKey: .line))
         case "menu": self = .menu(try string(.text))
         case "registers": self = .registers

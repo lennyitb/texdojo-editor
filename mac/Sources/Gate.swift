@@ -227,6 +227,28 @@ import WebKit
         model.tab = .pdf
         pass("␣q shows the problems, and ␣e comes back from them")
 
+        // a selection made in the PDF shows in the editor at once, and the keys stay in the PDF
+        press(" p")
+        try await until("␣p focuses the PDF") { w.window?.firstResponder === pdf && model.overlay == nil }
+        _ = try await inPdf("""
+            const span = [...document.querySelectorAll(".textLayer span")].find((s) => s.textContent.includes("\(word)")), r = span.getBoundingClientRect();
+            const at = { bubbles: true, cancelable: true, detail: 1, button: 0, clientX: r.left + 2, clientY: r.top + r.height / 2 };
+            span.dispatchEvent(new MouseEvent("mousedown", at));
+            const t = span.firstChild, i = t.textContent.indexOf("\(word)"), range = document.createRange();
+            range.setStart(t, i);
+            range.setEnd(t, i + \(word.count));
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+            span.dispatchEvent(new MouseEvent("mouseup", at));
+            """)
+        try await until("the PDF selection shows in the editor") { model.page.visual && model.page.selection != nil }
+        guard w.window?.firstResponder === pdf else { throw Failure(description: "a selection in the PDF took the keys") }
+        let picked = await w.sourceSelection()
+        guard picked?.text.contains(word) == true else { throw Failure(description: "the chat would send \(String(describing: picked))") }
+        press("\u{1b}")
+        try await until("⎋ in the PDF drops it from the editor too") { !model.page.visual && model.page.selection == nil }
+        pass("a selection in the PDF is the editor's visual selection at once, the keys staying in the PDF")
+
         // a pinch as WebKit reports it, and back
         let scale = model.pdf.scale
         _ = try await inPdf("""

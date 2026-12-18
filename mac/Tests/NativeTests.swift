@@ -286,6 +286,15 @@ struct UpdateTests {
         #expect(SourceSelection.split("plain").selection == nil)
         #expect(firstLine(sent) == "Shorten this")
     }
+
+    @Test func approximateSelectionsCarryThePdfText() {
+        let s = SourceSelection(file: "main.tex", from: 2, to: 2, text: "$x$", unsaved: false, approximate: true, pdfText: "x squared")
+        let sent = s.ahead(of: "Why?")
+        #expect(sent == "<editor_selection file=\"main.tex\" lines=\"2-2\" approximate=\"true\">\n$x$\n</editor_selection>\n\n<preview_text>\nx squared\n</preview_text>\n\nWhy?")
+        let back = SourceSelection.split(sent)
+        #expect(back.text == "Why?" && back.selection?.approximate == true && back.selection?.pdfText == "x squared")
+        #expect(firstLine(sent) == "Why?")
+    }
 }
 
 struct DiffTests {

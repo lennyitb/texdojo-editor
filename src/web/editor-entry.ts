@@ -8,6 +8,8 @@ import { Comments, COMMENTS_PATH, type Thread } from "../renderer/comments.js";
 import { SourceEditor } from "../renderer/editor.js";
 import { parseLog, relPath, type Diagnostic } from "../renderer/log.js";
 import { buildOutline } from "../renderer/outline.js";
+import { canMirror, chatSelection, markOf, stillMirrored, type MirrorMark } from "../renderer/mirror.js";
+import type { SourceSelection } from "../renderer/pdf.js";
 import { FindSession, type FindStatus } from "../renderer/search.js";
 import { Snippets } from "../renderer/snippets.js";
 import { isBoardPath } from "../shared/boards.js";
@@ -147,8 +149,12 @@ function tellBoard() {
 
 function selection(): PageState["selection"] {
   const v = current?.editor.vim;
-  if (!current || !v?.mode.startsWith("visual")) return null;
-  return { file: current.path, from: Math.min(v.anchor.line, v.cursor.line) + 1, to: Math.max(v.anchor.line, v.cursor.line) + 1 };
+  if (!current || !v?.mode.startsWith("visual")) {
+    const t = pdfPending;
+    return t && { file: t.file, from: t.from.line, to: t.to.line, approximate: t.approximate || undefined };
+  }
+  const rough = stillMirrored(mirror, current.path, v) && mirror.sel.approximate;
+  return { file: current.path, from: Math.min(v.anchor.line, v.cursor.line) + 1, to: Math.max(v.anchor.line, v.cursor.line) + 1, approximate: rough || undefined };
 }
 
 // ------------------------------------------------------------------ documents and files
@@ -192,7 +198,8 @@ function drop(f: OpenFile) {
   f.el.remove();
 }
 
-function openFile(name: string) {
+/** `focus` false: shown without taking the keys (a selection made in the PDF). */
+function openFile(name: string, focus = true) {
   const path = relPath(name);
   if (current && current.path !== path) void autosave.flush();
   let f = files.get(path);
@@ -205,7 +212,7 @@ function openFile(name: string) {
   if (current && current !== f) current.el.hidden = true;
   f.el.hidden = false;
   current = f;
-  f.editor.focus();
+  if (focus) f.editor.focus();
   f.editor.render("center");
   tellSource(f);
   tellBoard();
@@ -838,10 +845,42 @@ on("build-log", ({ log }) => {
 });
 on("goto", ({ file, line, col }) => goTo(file, line, col));
 on("select-source", (t) => {
+  pdfPending = null;
   openFile(t.file);
   if (current?.path !== t.file) return;
   current.editor.selectVisual({ line: t.from.line - 1, ch: t.from.col }, { line: t.to.line - 1, ch: t.to.col }, t.mode);
+  mirror = markOf(t.file, current.editor.vim, t);
   if (t.note) message(t.note);
+  report();
+});
+
+// ------------------------------------------------------------------ a selection made in the PDF
+
+/** The visual selection the PDF put here, to drop it with the PDF's if nobody touched it. */
+let mirror: MirrorMark | null = null;
+/** A PDF selection the editor couldn't show (insert mode, a : line): the chat still sends it. */
+let pdfPending: SourceSelection | null = null;
+
+on("mirror-source", (t) => {
+  const v = current?.editor.vim;
+  if (v && !canMirror(v)) {
+    pdfPending = t;
+    mirror = null;
+    return report();
+  }
+  pdfPending = null;
+  openFile(t.file, false);
+  if (current?.path !== t.file) return report();
+  current.editor.selectVisual({ line: t.from.line - 1, ch: t.from.col }, { line: t.to.line - 1, ch: t.to.col }, t.mode);
+  mirror = markOf(t.file, current.editor.vim, t);
+  report();
+});
+on("selection-cleared", () => {
+  pdfPending = null;
+  const v = current?.editor.vim;
+  if (stillMirrored(mirror, current?.path, v)) v!.feed("<Esc>");
+  mirror = null;
+  report();
 });
 on("find", (op) => {
   if (op.op === "close") return void search.end(op.commit);
@@ -901,9 +940,15 @@ async function saveAll(auto = false): Promise<string[]> {
 }
 /** The selected text and where it is, for a message to Claude. */
 function selected() {
-  const at = selection();
   const v = current?.editor.vim;
-  return at && v && current ? { ...at, text: v.rangeText(v.visualRange()).text, unsaved: isDirty(current) } : null;
+  if (!v?.mode.startsWith("visual") && pdfPending) {
+    const f = files.get(pdfPending.file);
+    return chatSelection(pdfPending, textOf(pdfPending.file) ?? null, !!f && isDirty(f));
+  }
+  const at = selection();
+  if (!at || !v || !current) return null;
+  const pdfText = at.approximate && stillMirrored(mirror, current.path, v) ? mirror.sel.pdfText : undefined;
+  return { ...at, text: v.rangeText(v.visualRange()).text, unsaved: isDirty(current), pdfText };
 }
 /** `_text` is for mac/Sources/Gate.swift, which checks what typing did. */
 Object.assign((window as unknown as { texdojo: object }).texdojo, { _saveAll: saveAll, _selected: selected, _pull: () => pull(true), _search: searchAll, _excerpt: excerpt, _unsavedTexts: () => Object.fromEntries(dirtyFiles().map((f) => [f.path, f.editor.text])), _text: () => current?.editor.text ?? "" });

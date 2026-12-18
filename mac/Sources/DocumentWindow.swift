@@ -587,9 +587,15 @@ final class KeyWindow: NSWindow {
             bridge.send("goto", ["file": file, "line": line, "col": col as Any? ?? NSNull()])
             focusEditor()
             if approximate { say("Approximate: no word spacing to read here", false) }
-        case .selectSource:
-            bridge.send("select-source", body["selection"] ?? NSNull())
-            focusEditor()
+        case .selectSource(let focus):
+            // made in the PDF just now: the editor shows it, and the keys stay in the PDF
+            if focus {
+                bridge.send("select-source", body["selection"] ?? NSNull())
+                focusEditor()
+            } else {
+                bridge.send("mirror-source", body["selection"] ?? NSNull())
+            }
+        case .selectionCleared: bridge.send("selection-cleared")
         case .latchScroll(let file, let line): bridge.send("latch-scroll", ["file": file, "line": line])
         case .menu(let text): showPdfMenu(text)
         case .ask(let text):

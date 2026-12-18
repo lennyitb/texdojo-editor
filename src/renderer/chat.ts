@@ -1038,25 +1038,34 @@ export interface EditorSelection {
   to: number;
   text: string;
   unsaved?: boolean;
+  /** Picked in the PDF, and placed in the source only approximately. */
+  approximate?: boolean;
+  /** The text selected in the PDF, sent beside an approximate range. */
+  pdfText?: string;
 }
 
 export function selectionLabel(s: EditorSelection): string {
   const n = s.to - s.from + 1;
-  return `${s.file}:${s.from}${s.to > s.from ? "–" + s.to : ""} · ${n} line${n > 1 ? "s" : ""} selected`;
+  return `${s.file}:${s.from}${s.to > s.from ? "–" + s.to : ""} · ${n} line${n > 1 ? "s" : ""} selected${s.approximate ? " (approximate)" : ""}`;
 }
 
-const SEL_OPEN = /^<editor_selection file="([^"]*)" lines="(\d+)-(\d+)"( unsaved="true")?>\n/;
+const SEL_OPEN = /^<editor_selection file="([^"]*)" lines="(\d+)-(\d+)"( unsaved="true")?( approximate="true")?>\n/;
 const SEL_CLOSE = "\n</editor_selection>\n\n";
+const PDF_OPEN = "<preview_text>\n";
+const PDF_CLOSE = "\n</preview_text>\n\n";
 
 /**
  * A message with the editor selection ahead of it, as Claude gets it: the selected text in an
  * <editor_selection> block naming the file and lines (unsaved="true" when the editor has edits
- * the server's copy doesn't). The chat shows the block as a chip, not as text.
+ * the server's copy doesn't). A range picked in the PDF and matched only approximately says
+ * approximate="true", and a <preview_text> block after it has the text selected in the PDF.
+ * The chat shows the blocks as a chip, not as text. mac/Sources/Chat.swift writes the same.
  */
 export function withSelection(text: string, sel: EditorSelection | null): string {
   if (!sel) return text;
   const attr = (v: string) => v.replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
-  return `<editor_selection file="${attr(sel.file)}" lines="${sel.from}-${sel.to}"${sel.unsaved ? ' unsaved="true"' : ""}>\n${sel.text.replace(/\n$/, "")}${SEL_CLOSE}${text}`;
+  const pdf = sel.approximate && sel.pdfText ? `${PDF_OPEN}${sel.pdfText.replace(/\n$/, "")}${PDF_CLOSE}` : "";
+  return `<editor_selection file="${attr(sel.file)}" lines="${sel.from}-${sel.to}"${sel.unsaved ? ' unsaved="true"' : ""}${sel.approximate ? ' approximate="true"' : ""}>\n${sel.text.replace(/\n$/, "")}${SEL_CLOSE}${pdf}${text}`;
 }
 
 /** Splits a message sent with withSelection back into the selection and what was typed. */
@@ -1066,5 +1075,15 @@ export function splitSelection(msg: string): { sel: EditorSelection | null; text
   if (!m || end < 0) return { sel: null, text: msg };
   const file = m[1].replace(/&#(\d+);/g, (_, d) => String.fromCharCode(+d));
   const body = end < m[0].length ? "" : msg.slice(m[0].length, end);
-  return { sel: { file, from: +m[2], to: +m[3], text: body, unsaved: !!m[4] }, text: msg.slice(end + SEL_CLOSE.length) };
+  const sel: EditorSelection = { file, from: +m[2], to: +m[3], text: body, unsaved: !!m[4] };
+  let rest = msg.slice(end + SEL_CLOSE.length);
+  if (m[5]) {
+    sel.approximate = true;
+    const pdfEnd = rest.startsWith(PDF_OPEN) ? rest.indexOf(PDF_CLOSE, PDF_OPEN.length - 1) : -1;
+    if (pdfEnd >= 0) {
+      sel.pdfText = pdfEnd < PDF_OPEN.length ? "" : rest.slice(PDF_OPEN.length, pdfEnd);
+      rest = rest.slice(pdfEnd + PDF_CLOSE.length);
+    }
+  }
+  return { sel, text: rest };
 }

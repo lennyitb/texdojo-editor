@@ -55,8 +55,12 @@ export interface NativeEvents {
   "build-log": { log: string };
   /** Put the cursor there (1-based line, 0-based column or null), opening the file. */
   goto: { file: string; line: number; col: number | null };
-  /** Select this range in visual mode. */
+  /** Select this range in visual mode (the editor takes focus: native gives it). */
   "select-source": SourceSelection;
+  /** A selection just made in the PDF: show it in visual mode, keys staying in the PDF. */
+  "mirror-source": SourceSelection;
+  /** The PDF's selection sent with mirror-source is gone: drop it here too, if untouched. */
+  "selection-cleared": null;
   /** The PDF was scrolled while latched: show this line, if the file is on screen. */
   "latch-scroll": { file: string; line: number };
   /** Registers written in the chat box. */
@@ -175,7 +179,9 @@ export type PdfMessage =
   | { type: "clipboard"; text: string }
   | { type: "command"; id: string; args: string }
   | { type: "goto"; file: string; line: number; col: number | null; approximate: boolean }
-  | { type: "select-source"; selection: SourceSelection }
+  /** focus false: just selected, the keys stay in the PDF; true: clicked, the editor takes them. */
+  | { type: "select-source"; selection: SourceSelection; focus: boolean }
+  | { type: "selection-cleared" }
   | { type: "latch-scroll"; file: string; line: number }
   | { type: "menu"; text: string }
   /** Ask Claude About This: the selection quoted, with its place in the source. */
@@ -255,7 +261,7 @@ export interface PageState {
   leader: string | null;
   visual: boolean;
   /** The lines selected in visual mode, which the next message to Claude takes along. */
-  selection: { file: string; from: number; to: number } | null;
+  selection: { file: string; from: number; to: number; approximate?: boolean } | null;
   saving: boolean;
   /** Why edits are still here, when that is news: no autosave, a failed save, conflict markers. */
   unsaved: string;
