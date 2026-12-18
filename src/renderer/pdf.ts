@@ -707,8 +707,15 @@ export class PdfPane {
     if (!v) return;
     this.quiet();
     const d = toView(v, x ?? v.pw / 2, y);
-    const top = v.div.offsetTop + d.y * this.scale - this.scroller.clientHeight * frac;
-    this.scroller.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
+    const s = this.scroller;
+    const top = v.div.offsetTop + d.y * this.scale - s.clientHeight * frac;
+    // zoomed in past the width: bring the point into view sideways too, when it is off screen
+    let left: number | undefined;
+    if (x != null && s.scrollWidth > s.clientWidth) {
+      const px = v.div.getBoundingClientRect().left - s.getBoundingClientRect().left + s.scrollLeft + d.x * this.scale;
+      if (px < s.scrollLeft + 24 || px > s.scrollLeft + s.clientWidth - 24) left = px - s.clientWidth / 2;
+    }
+    s.scrollTo({ top, left, behavior: smooth ? "smooth" : "auto" });
   }
 
   private quiet(ms = 120) {
