@@ -1,7 +1,7 @@
 // Electron main process: the window, the server connection and every network call.
 
 import { pdfFileName } from "../shared/names.js";
-import { app, BrowserWindow, clipboard, type WebContents, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, systemPreferences, clipboard, type WebContents, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { homedir, tmpdir } from "node:os";
@@ -765,6 +765,8 @@ async function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  // Holding a key repeats it (vim's normal mode needs that) instead of opening the accent picker.
+  if (process.platform === "darwin") systemPreferences.setUserDefault("ApplePressAndHoldEnabled", "boolean", false);
   setupIpc();
   menu();
   await connect(process.env.TEXDOJO_URL && process.env.TEXDOJO_TOKEN ? { url: process.env.TEXDOJO_URL, token: process.env.TEXDOJO_TOKEN } : (savedLogin() ?? cliLogin()));
