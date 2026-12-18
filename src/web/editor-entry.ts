@@ -98,6 +98,7 @@ function pageState(): PageState {
     saving: savesRunning > 0,
     unsaved: unsaved(),
     dirty: hasUnsaved(),
+    editedAt: Math.max(0, ...[...files.values()].map((f) => f.editor.editedAt)),
   };
 }
 

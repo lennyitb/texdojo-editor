@@ -261,6 +261,8 @@ export interface PageState {
   unsaved: string;
   /** Something is not on the server yet, the comments included. */
   dirty: boolean;
+  /** When the owner last changed text here (ms since 1970, 0 never): Claude's draft shows after that. */
+  editedAt: number;
 }
 
 /** A vim mode as the status line names it. */

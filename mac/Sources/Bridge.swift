@@ -47,6 +47,8 @@ struct PageState: Decodable, Equatable {
     /// Why edits are still here, when that is news.
     var unsaved = ""
     var dirty = false
+    /// When the owner last changed text in the editor (ms since 1970, 0 never).
+    var editedAt: Double?
 }
 
 /// vim's : line and what can follow it.
