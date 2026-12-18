@@ -137,7 +137,9 @@ input, textarea { font: inherit; color: inherit; background: var(--panel); borde
 .cm-vim-visual-line { background: var(--sel); }
 .cm-vim-search { background: var(--search); border-radius: 2px; }
 .cm-vim-dim { opacity: .45; }
-.cm-vim-label { background: var(--cmt); color: #fff; font-weight: 600; border-radius: 2px; padding: 0 1px; opacity: 1; }
+.cm-vim-label-at { position: relative; display: inline-block; width: 0; height: 1em; vertical-align: baseline; }
+.cm-vim-label { position: absolute; left: -1px; bottom: 0.55em; z-index: 3; pointer-events: none; white-space: nowrap; background: var(--cmt); color: #fff; font: 600 0.72em/1.15 "IBM Plex Mono", monospace; border-radius: 3px; padding: 0 2px; box-shadow: 0 0 0 1px var(--panel); opacity: 1; }
+.cm-vim-label-target { box-shadow: inset 0 -2px 0 var(--cmt); }
 .cm-diag-error { background: color-mix(in srgb, var(--err) 12%, transparent); box-shadow: inset 3px 0 0 var(--err); }
 .cm-diag-warning { box-shadow: inset 3px 0 0 var(--warn); }
 .cm-sync-flash { animation: flash 900ms ease-out; }

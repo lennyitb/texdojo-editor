@@ -52,11 +52,16 @@ class LabelWidget extends WidgetType {
   override eq(o: LabelWidget) {
     return o.label === this.label;
   }
+  // a zero-width anchor with the label floating over the top of the target, so the text neither
+  // reflows nor hides the characters being jumped to
   toDOM() {
+    const a = document.createElement("span");
+    a.className = "cm-vim-label-at";
     const s = document.createElement("span");
     s.className = "cm-vim-label";
     s.textContent = this.label;
-    return s;
+    a.append(s);
+    return a;
   }
 }
 
@@ -789,11 +794,9 @@ export class SourceEditor implements VimHost {
       for (const lb of this.labels) {
         const l = d.line(Math.min(d.lines, lb.pos.line + 1));
         const at = l.from + Math.min(l.length, lb.pos.ch);
-        const end = Math.min(l.to, at + lb.label.length);
-        // on an empty line (or past its end) there is no character to cover: draw the label as a
-        // widget instead, as a zero-length replace is an invalid range and throws, losing every label
-        if (end > at) add(at, end, Decoration.replace({ widget: new LabelWidget(lb.label) }));
-        else add(at, at, Decoration.widget({ widget: new LabelWidget(lb.label), side: 1 }));
+        add(at, at, Decoration.widget({ widget: new LabelWidget(lb.label), side: -1 }));
+        // the character jumped to stands out under its label
+        if (at < l.to) add(at, at + 1, Decoration.mark({ class: "cm-vim-label-target" }));
       }
     }
 
