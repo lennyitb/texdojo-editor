@@ -536,6 +536,7 @@ export class SourceEditor implements VimHost {
       v.cursor = v.doc.clip(p);
       v.feed(e.detail === 2 ? "viw" : "V");
       this.render();
+      this.dragBy(view, e.detail === 2 ? "word" : "line");
       return true;
     } else if (v.mode.startsWith("visual")) v.feed("<Esc>");
     const start = v.doc.clip(p);
@@ -565,6 +566,42 @@ export class SourceEditor implements VimHost {
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
     return true;
+  }
+
+  /**
+   * A drag after a double or triple click grows the selection by whole words or lines, from the
+   * word or line that was clicked, the way text views do.
+   */
+  private dragBy(view: EditorView, unit: "word" | "line") {
+    const v = this.vim;
+    const first = { from: { ...v.anchor }, to: { ...v.cursor } };
+    const before = (a: Pos, b: Pos) => a.line < b.line || (a.line === b.line && a.ch < b.ch);
+    const move = (ev: MouseEvent) => {
+      const q = view.posAtCoords({ x: ev.clientX, y: ev.clientY });
+      if (q == null || !v.mode.startsWith("visual")) return;
+      const pos = v.doc.clip(this.toPos(q));
+      if (unit === "line") {
+        v.anchor = { line: pos.line < first.from.line ? first.to.line : first.from.line, ch: 0 };
+        v.cursor = { line: pos.line, ch: Math.min(v.curswant, v.doc.maxCol(pos.line)) };
+      } else {
+        const w = wordAt(v.doc.line(pos.line), pos.ch, (c) => v.doc.cls(c));
+        if (before(pos, first.from)) {
+          v.anchor = { ...first.to };
+          v.cursor = { line: pos.line, ch: w.from };
+        } else {
+          v.anchor = { ...first.from };
+          v.cursor = before(first.to, pos) ? { line: pos.line, ch: w.to } : { ...first.to };
+        }
+        v.curswant = v.cursor.ch;
+      }
+      this.render();
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
   }
 
   /** After the user scrolls with the wheel, keep the cursor on screen (vim moves it too). */
@@ -753,4 +790,15 @@ export class SourceEditor implements VimHost {
     this.view.dispatch({ effects: setDecos.of(set) });
     this.applying = false;
   }
+}
+
+/** The run of characters of one class around column `ch` (inclusive bounds), as vim's iw sees it. */
+export function wordAt(line: string, ch: number, cls: (c: string) => number): { from: number; to: number } {
+  if (!line.length) return { from: 0, to: 0 };
+  const at = Math.min(ch, line.length - 1);
+  const k = cls(line[at]);
+  let from = at, to = at;
+  while (from > 0 && cls(line[from - 1]) === k) from--;
+  while (to < line.length - 1 && cls(line[to + 1]) === k) to++;
+  return { from, to };
 }
