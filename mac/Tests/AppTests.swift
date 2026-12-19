@@ -102,18 +102,22 @@ struct LocalFileTests {
         #expect(try LocalFiles.write(files, named: "doc", in: dir).lastPathComponent == "doc-2")
     }
 
-    @Test func attachedFoldersSendOnlyChanges() throws {
-        let dir = try scratch()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        try put("1", "a.csv", in: dir)
-        try put("2", "b.csv", in: dir)
+    @Test func attachedFoldersAnswerFromTheFolderOnly() throws {
+        let dir = try scratch(), outside = try scratch()
+        defer { for d in [dir, outside] { try? FileManager.default.removeItem(at: d) } }
+        try put("hello world", "a.csv", in: dir)
         try put("x", ".hidden", in: dir)
-        let before = FolderStamps(dir)
-        try put("longer", "a.csv", in: dir)
-        try FileManager.default.removeItem(at: dir.appending(path: "b.csv"))
-        let (changed, deleted) = FolderStamps(dir).changes(from: before)
-        #expect(changed == ["a.csv"] && deleted == ["b.csv"])
-        #expect(FolderStamps.name(for: URL(filePath: "/x/My data (1)"), taken: ["My-data-1-"]) == "My-data-1--2")
+        try put("no", "secret", in: outside)
+        try FileManager.default.createDirectory(at: dir.appending(path: "sub"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: dir.appending(path: "leak"), withDestinationURL: outside.appending(path: "secret"))
+        let f = FolderServer(dir)
+        func ask(_ op: String, _ path: String, _ offset: Int? = nil, _ length: Int? = nil) -> FolderServer.Answer { f.answer(VolumeAsk(op: op, id: 1, path: path, offset: offset, length: length)) }
+        #expect(ask("read", "a.csv", 6, 100) == .bytes(Data("world".utf8)))
+        guard case .json(let stat) = ask("stat", "a.csv") else { Issue.record("no stat"); return }
+        #expect(String(decoding: stat, as: UTF8.self).contains("\"size\":11"))
+        for p in ["leak", ".hidden", "../x", "sub/../a.csv", "nope"] { #expect(ask("stat", p) == .error("ENOENT")) }
+        #expect(f.top() == ["a.csv", "sub/"])
+        #expect(FolderServer.name(for: URL(filePath: "/x/My data (1)"), taken: ["My-data-1-"]) == "My-data-1--2")
     }
 }
 

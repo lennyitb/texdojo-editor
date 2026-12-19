@@ -150,7 +150,7 @@ and the chat box's normal mode, except where a command only makes sense in the e
 | ⏎, ⇧⏎ in the chat box | Send; new line. The box is vim: it opens in insert mode, Esc gives normal mode, a second Esc goes back to the source |
 | ⌘. (or ⌃C while Claude works) | Stop Claude's current turn. Escape never does |
 | Drop files on the window | Copied into the document as one commit. Dropped on a chat, they go into that chat's workspace only. ⌥-drop a folder to attach it instead |
-| `attach folder` under Files (`␣o`) | Attach a local folder read-only at `/volumes/<name>` for Claude and builds. It stays in step while the editor runs, is never committed, and ejects (⏏) when the editor closes |
+| `attach folder` under Files (`␣o`) | Attach a local folder read-only at `/volumes/<name>` for Claude and builds, as a network drive: nothing is copied up front, and a file is read from this Mac when something opens it. It works while the editor runs, is never committed, and ejects (⏏) when the editor closes |
 | `␣␣w` `␣␣b` `␣␣e`, `␣␣j` `␣␣k`, `␣␣f`/`F`/`t`/`T`/`s` + a character | Easymotion: labels on the visible targets, nearest first; type a label to jump (also after an operator, `d␣␣w`). The letters are a setting (Settings › Jump label letters, default `aoeuidhtnspyfgcrlqjkxbmwvz`) |
 | In Settings | `j`/`k` move, `h`/`l` change, Enter edits text, Esc goes back |
 

@@ -441,7 +441,7 @@ extension DocumentWindow {
         Task {
             do {
                 let v = try await volumes.attach(url)
-                say("Attached \(v.name) read-only at /volumes/\(v.name) (\(v.files) files). It stays in step while this window is open.", false)
+                say("Attached \(v.name) read-only at /volumes/\(v.name). Files are read from this Mac when something opens them, while this window is open.", false)
             } catch { say("Attaching failed: \(error.localizedDescription)", true) }
         }
     }

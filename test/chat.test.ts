@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { applyEvent, firstLine, toolSummary, type Chat } from "../src/renderer/chat.js";
-import { changes, scan, skipped, volumeName } from "../src/main/volumes.js";
+import { FolderServer, scan, skipped, volumeName } from "../src/main/volumes.js";
 
 const chat = (): Chat => ({ session: "s1", runs: [], items: [], seq: new Map(), turnsSeen: new Map(), busy: false, model: "", effort: "", accept: "auto", resolving: null, touched: new Set() });
 
@@ -59,18 +59,25 @@ describe("volumes", () => {
     expect(skipped("plots/a.csv")).toBe(false);
   });
 
-  it("finds changed, new and deleted files between scans", () => {
+  it("answers the server from the folder, and nothing outside it", async () => {
     const d = mkdtempSync(join(tmpdir(), "vol-"));
+    const outside = mkdtempSync(join(tmpdir(), "out-"));
+    writeFileSync(join(outside, "secret"), "no");
     mkdirSync(join(d, "sub"));
-    writeFileSync(join(d, "a.csv"), "1");
+    writeFileSync(join(d, "a.csv"), "hello world");
     writeFileSync(join(d, "sub/b.csv"), "2");
     writeFileSync(join(d, ".DS_Store"), "x");
-    const before = scan(d);
-    expect([...before.keys()].sort()).toEqual(["a.csv", "sub/b.csv"]);
-    writeFileSync(join(d, "a.csv"), "11");
-    utimesSync(join(d, "a.csv"), new Date(), new Date(Date.now() + 5000));
-    writeFileSync(join(d, "c.csv"), "3");
-    rmSync(join(d, "sub/b.csv"));
-    expect(changes(before, scan(d))).toEqual({ changed: ["a.csv", "c.csv"], deleted: ["sub/b.csv"] });
+    symlinkSync(join(outside, "secret"), join(d, "leak"));
+    symlinkSync(join(d, "a.csv"), join(d, "alias.csv"));
+    const f = new FolderServer(d);
+    expect(await f.answer({ op: "stat", id: 1, path: "" })).toMatchObject({ json: { kind: "dir" } });
+    expect(await f.answer({ op: "stat", id: 1, path: "a.csv" })).toMatchObject({ json: { kind: "file", size: 11 } });
+    const list = (await f.answer({ op: "list", id: 1, path: "" })) as { json: { entries: { name: string }[] } };
+    expect(list.json.entries.map((e) => e.name)).toEqual(["a.csv", "alias.csv", "sub"]);
+    expect(await f.answer({ op: "read", id: 1, path: "a.csv", offset: 6, length: 100 })).toEqual({ bytes: Buffer.from("world") });
+    expect(await f.answer({ op: "read", id: 1, path: "alias.csv", offset: 0, length: 5 })).toEqual({ bytes: Buffer.from("hello") });
+    for (const path of ["leak", "../" + outside, "sub/../a.csv", ".DS_Store", "nope"]) expect(await f.answer({ op: "stat", id: 1, path })).toEqual({ error: "ENOENT" });
+    expect(await f.top()).toEqual(["a.csv", "alias.csv", "sub/"]);
+    expect([...scan(d).keys()].sort()).toEqual(["a.csv", "alias.csv", "leak", "sub/b.csv"]);
   });
 });

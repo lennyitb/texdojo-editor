@@ -545,7 +545,7 @@ import WebKit
         guard w.dropped([folder], attach: true, onChat: false) else { throw Failure(description: "the window refused a folder") }
         try await until("⌥-drop attaches a folder", 20) { !w.volumes.list.isEmpty }
         try Data("3,4\n".utf8).write(to: folder.appending(path: "more.csv"))
-        try await until("the folder stays in step", 20) { w.volumes.list.first?.files == 2 }
+        try await until("the folder's top shows its new file", 20) { await w.volumes.load(); return w.volumes.list.first?.paths?.contains("more.csv") == true }
         w.eject(w.volumes.list[0].name)
         try await until("eject", 20) { w.volumes.list.isEmpty }
         try FileManager.default.removeItem(at: folder)

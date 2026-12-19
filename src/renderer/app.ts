@@ -516,7 +516,7 @@ async function attachVolume(path?: string) {
   try {
     const v = await td.attachVolume(S.doc.id, path);
     if (!v) return;
-    message(`Attached ${v.name} read-only at /volumes/${v.name} (${v.files} files). It stays in step while the editor is open.`);
+    message(`Attached ${v.name} read-only at /volumes/${v.name}. Files are read from this Mac when something opens them, while the editor is open.`);
     await loadVolumes();
   } catch (e) {
     message(`Attach failed: ${(e as Error).message}`, "error");
