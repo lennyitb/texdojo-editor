@@ -1,13 +1,16 @@
-// Read-only folders attached to a document as volumes. The server mounts them at
-// /volumes/<name> in the document's session and build containers; this side uploads the
-// folder, keeps it in step as files change, keeps it alive with a heartbeat, and ejects it
-// when the window closes. Volumes are never committed.
+// Read-only folders attached to a document as volumes: a network drive the server mounts at
+// /volumes/<name> in the document's session and build containers. Nothing is uploaded when a
+// folder attaches. This side keeps a connection open to the server, which asks it for what
+// something in the document's containers is reading (what is at a path, what a folder holds,
+// a range of a file's bytes), and answers from the folder on disk. The volume stays attached
+// while the connection is up (it reconnects after a drop) and is ejected when the window
+// closes. Volumes are never committed.
 
-import { readdirSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
+import { open, readdir, realpath, stat } from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
 import type { Volume } from "../shared/types.js";
-import type { Api } from "./api.js";
-import type { TarEntry } from "./tar.js";
+import type { Api, VolumeAsk } from "./api.js";
 
 /** Same rule as the server: hidden files and node_modules stay behind. */
 export function skipped(rel: string): boolean {
@@ -26,14 +29,9 @@ export function volumeName(folder: string, taken: string[]): string {
   return name;
 }
 
-interface Stamp {
-  size: number;
-  mtime: number;
-}
-
-/** Every file under `root` that is uploaded, by relative path (always `/`). */
-export function scan(root: string): Map<string, Stamp> {
-  const out = new Map<string, Stamp>();
+/** Every file under `root` but those left out, by relative path (always `/`), with its size. */
+export function scan(root: string): Map<string, number> {
+  const out = new Map<string, number>();
   const walk = (dir: string) => {
     let names: string[];
     try {
@@ -45,130 +43,210 @@ export function scan(root: string): Map<string, Stamp> {
       const full = join(dir, n);
       const rel = relative(root, full).split(sep).join("/");
       if (skipped(rel)) continue;
-      let st;
       try {
-        st = statSync(full);
+        const st = statSync(full);
+        if (st.isDirectory()) walk(full);
+        else if (st.isFile()) out.set(rel, st.size);
       } catch {
-        continue;
+        /* gone, or a broken link */
       }
-      if (st.isDirectory()) walk(full);
-      else if (st.isFile()) out.set(rel, { size: st.size, mtime: st.mtimeMs });
     }
   };
   walk(root);
   return out;
 }
 
-/** What changed between two scans. */
-export function changes(before: Map<string, Stamp>, after: Map<string, Stamp>): { changed: string[]; deleted: string[] } {
-  const changed: string[] = [];
-  const deleted: string[] = [];
-  for (const [p, s] of after) {
-    const b = before.get(p);
-    if (!b || b.size !== s.size || b.mtime !== s.mtime) changed.push(p);
-  }
-  for (const p of before.keys()) if (!after.has(p)) deleted.push(p);
-  return { changed, deleted };
+/** The most a `read` may ask for at once (the server asks for 1 MiB blocks). */
+const MAX_READ = 8 << 20;
+
+export type Answer = { json: unknown } | { bytes: Buffer } | { error: string };
+
+interface Entry {
+  name: string;
+  kind: "file" | "dir";
+  size: number;
+  mtime: number;
 }
 
-function read(root: string, paths: string[]): TarEntry[] {
-  const out: TarEntry[] = [];
-  for (const p of paths) {
+function errnoOf(e: unknown): string {
+  const code = (e as { code?: string }).code;
+  return code === "ENOENT" || code === "ENOTDIR" || code === "EISDIR" || code === "EACCES" || code === "EPERM" ? code : "EIO";
+}
+
+/**
+ * Answers the server's requests from one folder. Paths are relative to it, `/`-separated;
+ * nothing outside it is ever read, links included.
+ */
+export class FolderServer {
+  private real: Promise<string>;
+
+  constructor(public root: string) {
+    this.real = realpath(root);
+  }
+
+  /** The file a request means, or null when it is outside the folder or left out. */
+  private async resolve(rel: string): Promise<string | null> {
+    const parts = rel ? rel.split("/") : [];
+    if (parts.some((p) => !p || p === "." || p === ".." || p.includes("\\")) || skipped(rel)) return null;
+    const root = await this.real;
+    const full = await realpath(join(root, ...parts));
+    return full === root || full.startsWith(root + sep) ? full : null;
+  }
+
+  private static entry(name: string, s: { isDirectory(): boolean; size: number; mtimeMs: number }): Entry {
+    return { name, kind: s.isDirectory() ? "dir" : "file", size: s.isDirectory() ? 0 : s.size, mtime: Math.floor(s.mtimeMs) };
+  }
+
+  async answer(a: VolumeAsk): Promise<Answer> {
     try {
-      out.push({ path: p, data: readFileSync(join(root, p)) });
-    } catch {
-      /* gone since the scan */
+      const full = await this.resolve(a.path ?? "");
+      if (full === null) return { error: "ENOENT" };
+      if (a.op === "stat") {
+        const s = await stat(full);
+        if (!s.isDirectory() && !s.isFile()) return { error: "ENOENT" };
+        const { name: _, ...rest } = FolderServer.entry("", s);
+        return { json: rest };
+      }
+      if (a.op === "list") return { json: { entries: await this.list(full) } };
+      if (a.op === "read") {
+        const length = Math.max(0, Math.min(a.length ?? 0, MAX_READ));
+        const f = await open(full, "r");
+        try {
+          const buf = Buffer.alloc(length);
+          const { bytesRead } = await f.read(buf, 0, length, a.offset ?? 0);
+          return { bytes: buf.subarray(0, bytesRead) };
+        } finally {
+          await f.close();
+        }
+      }
+      return { error: "EIO" };
+    } catch (e) {
+      return { error: errnoOf(e) };
     }
   }
-  return out;
+
+  /** What a folder holds: files and folders (links followed, if they stay inside). */
+  async list(full: string): Promise<Entry[]> {
+    const names = (await readdir(full)).filter((n) => !skipped(n));
+    const root = await this.real;
+    const out: (Entry | null)[] = await Promise.all(
+      names.map(async (n) => {
+        try {
+          const p = join(full, n);
+          const real = await realpath(p);
+          if (real !== root && !real.startsWith(root + sep)) return null;
+          const s = await stat(real);
+          return s.isDirectory() || s.isFile() ? FolderServer.entry(n, s) : null;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    return out.filter((e): e is Entry => e !== null).sort((x, y) => (x.name < y.name ? -1 : 1));
+  }
+
+  /** The top folder's entries for the sidebar: folders end in `/`. */
+  async top(): Promise<string[]> {
+    try {
+      return (await this.list(await this.real)).map((e) => (e.kind === "dir" ? e.name + "/" : e.name));
+    } catch {
+      return [];
+    }
+  }
 }
 
 interface Attached {
   doc: string;
   name: string;
-  root: string;
-  files: Map<string, Stamp>;
-  watcher: FSWatcher | null;
-  timer: NodeJS.Timeout | null;
-  syncing: Promise<void>;
+  folder: FolderServer;
+  stop: AbortController;
+  paths: string[];
 }
 
-/** Heartbeats go out well inside the server's 3-minute eject window. */
-const HEARTBEAT_MS = 60_000;
-const DEBOUNCE_MS = 400;
+/** Waits after a dropped connection, growing to this. */
+const RETRY_MAX_MS = 10_000;
 
 export class Volumes {
   private list: Attached[] = [];
-  private beat: NodeJS.Timeout;
 
   constructor(
     private api: () => Api | null,
     private changed: (doc: string, vols: Volume[]) => void,
-  ) {
-    this.beat = setInterval(() => this.heartbeat(), HEARTBEAT_MS);
-    this.beat.unref();
-  }
+  ) {}
 
   private async refresh(doc: string) {
-    const a = this.api();
-    if (!a) return;
     try {
-      const vols = await a.volumes(doc);
-      for (const v of vols) {
-        const att = this.list.find((x) => x.doc === doc && x.name === v.name);
-        if (att) v.paths = [...att.files.keys()].sort();
-      }
-      this.changed(doc, vols);
+      this.changed(doc, await this.listed(doc));
     } catch {
       /* the next change tells again */
     }
   }
 
+  /** Attaches a folder: resolves once the server has the volume, without reading any file. */
   async attach(doc: string, root: string, taken: string[]): Promise<Volume> {
-    const a = this.api();
-    if (!a) throw new Error("Not connected");
+    if (!this.api()) throw new Error("Not connected");
     const name = volumeName(root, taken);
-    const files = scan(root);
-    const v = await a.putVolume(doc, name, read(root, [...files.keys()]));
-    const att: Attached = { doc, name, root, files, watcher: null, timer: null, syncing: Promise.resolve() };
-    try {
-      att.watcher = watch(root, { recursive: true }, (_ev, f) => {
-        if (f && skipped(String(f))) return;
-        if (att.timer) clearTimeout(att.timer);
-        att.timer = setTimeout(() => this.sync(att), DEBOUNCE_MS);
-      });
-    } catch {
-      /* no recursive watch here: the folder uploads once */
-    }
+    const folder = new FolderServer(root);
+    const s = await stat(root);
+    if (!s.isDirectory()) throw new Error(`${basename(root)} is not a folder`);
+    const att: Attached = { doc, name, folder, stop: new AbortController(), paths: await folder.top() };
+    await new Promise<void>((ready, fail) => this.serve(att, ready, fail));
     this.list.push(att);
     this.refresh(doc);
-    return v;
+    return (await this.listed(doc)).find((v) => v.name === name) ?? { name, connected: true, idle_secs: 0, paths: att.paths };
   }
 
-  /** Sends what changed since the last upload. */
-  private sync(att: Attached) {
-    att.syncing = att.syncing.then(async () => {
-      const a = this.api();
-      if (!a || !this.list.includes(att)) return;
-      const now = scan(att.root);
-      const { changed, deleted } = changes(att.files, now);
-      if (!changed.length && !deleted.length) return;
-      try {
-        await a.patchVolume(att.doc, att.name, read(att.root, changed), deleted);
-        att.files = now;
-        this.refresh(att.doc);
-      } catch {
-        /* retried with the next change or heartbeat */
+  /**
+   * Keeps the volume's connection up until it is ejected. `ready` runs once the server says
+   * hello; `fail` if the first try fails (later drops reconnect quietly).
+   */
+  private serve(att: Attached, ready: () => void, fail: (e: unknown) => void) {
+    let first = true;
+    let wait = 500;
+    const loop = async () => {
+      while (!att.stop.signal.aborted) {
+        const a = this.api();
+        try {
+          if (!a) throw new Error("Not connected");
+          await a.serveVolume(
+            att.doc,
+            att.name,
+            (ask) => {
+              if (ask.op === "hello") {
+                wait = 500;
+                if (first) {
+                  first = false;
+                  ready();
+                } else this.refresh(att.doc);
+                return;
+              }
+              if (ask.id === undefined) return;
+              void att.folder.answer(ask).then((ans) => a.answerVolume(att.doc, att.name, ask.id!, ans).catch(() => {}));
+            },
+            att.stop.signal,
+          );
+        } catch (e) {
+          if (first) {
+            first = false;
+            att.stop.abort();
+            fail(e);
+            return;
+          }
+          if (att.stop.signal.aborted) return;
+        }
+        if (att.stop.signal.aborted) return;
+        await new Promise((r) => setTimeout(r, wait));
+        wait = Math.min(wait * 2, RETRY_MAX_MS);
       }
-    });
+    };
+    void loop();
   }
 
   async eject(doc: string, name: string) {
     const i = this.list.findIndex((v) => v.doc === doc && v.name === name);
     if (i >= 0) {
       const [att] = this.list.splice(i, 1);
-      att.watcher?.close();
-      if (att.timer) clearTimeout(att.timer);
+      att.stop.abort();
     }
     await this.api()?.ejectVolume(doc, name);
     this.refresh(doc);
@@ -193,27 +271,19 @@ export class Volumes {
     return this.pending;
   }
 
-  private heartbeat() {
-    const a = this.api();
-    if (!a) return;
-    for (const doc of new Set(this.list.map((v) => v.doc))) a.volumeHeartbeat(doc).catch(() => {});
-    // catch up with anything a missed watch event left behind
-    for (const att of this.list) this.sync(att);
-  }
-
-  /** The document's volumes, with file lists for the ones attached here. */
+  /** The document's volumes, with the top folder's entries for the ones attached here. */
   async listed(doc: string): Promise<Volume[]> {
     const a = this.api();
     if (!a) return [];
     const vols = await a.volumes(doc);
     for (const v of vols) {
       const att = this.list.find((x) => x.doc === doc && x.name === v.name);
-      if (att) v.paths = [...att.files.keys()].sort();
+      if (att) v.paths = att.paths = await att.folder.top();
     }
     return vols;
   }
 
-  /** Volumes this window attached and is keeping in step. */
+  /** Volumes this window attached and is serving. */
   local(doc: string): string[] {
     return this.list.filter((v) => v.doc === doc).map((v) => v.name);
   }

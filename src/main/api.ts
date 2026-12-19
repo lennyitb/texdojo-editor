@@ -338,20 +338,34 @@ export class Api {
   volumes(docId: string) {
     return this.json<Volume[]>(`/documents/${enc(docId)}/volumes`);
   }
-  putVolume(docId: string, name: string, files: TarEntry[]) {
-    return this.json<Volume>(`/documents/${enc(docId)}/volumes/${enc(name)}`, { method: "PUT", headers: { "Content-Type": "application/gzip" }, body: gzipSync(writeTar(files)) });
+  /**
+   * Attaches a volume for as long as this stream is open: the server sends what it needs
+   * from the folder (`stat`, `list`, `read`) as ndjson, and `answerVolume` answers each.
+   * Resolves when the stream ends.
+   */
+  async serveVolume(docId: string, name: string, onAsk: (a: VolumeAsk) => void, signal: AbortSignal): Promise<void> {
+    const r = await this.req(`/documents/${enc(docId)}/volumes/${enc(name)}/serve`, { signal });
+    await readLines(r, (l) => onAsk(JSON.parse(l) as VolumeAsk));
   }
-  /** Changed files, plus the paths deleted since the last upload. */
-  patchVolume(docId: string, name: string, files: TarEntry[], deleted: string[]) {
-    const all = deleted.length ? [...files, { path: ".texdojo-deleted", data: Buffer.from(JSON.stringify(deleted)) }] : files;
-    return this.json<Volume>(`/documents/${enc(docId)}/volumes/${enc(name)}`, { method: "PATCH", headers: { "Content-Type": "application/gzip" }, body: gzipSync(writeTar(all)) });
+  /** JSON for `stat` and `list`, the bytes for `read`, or an errno name such as ENOENT. */
+  async answerVolume(docId: string, name: string, id: number, answer: { json: unknown } | { bytes: Buffer } | { error: string }) {
+    const path = `/documents/${enc(docId)}/volumes/${enc(name)}/answers/${id}`;
+    if ("error" in answer) await this.req(`${path}?error=${enc(answer.error)}`, { method: "POST" });
+    else if ("json" in answer) await this.req(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(answer.json) });
+    else await this.req(path, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: new Uint8Array(answer.bytes) });
   }
   async ejectVolume(docId: string, name: string) {
     await this.req(`/documents/${enc(docId)}/volumes/${enc(name)}`, { method: "DELETE" });
   }
-  async volumeHeartbeat(docId: string) {
-    await this.req(`/documents/${enc(docId)}/volumes/heartbeat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-  }
+}
+
+/** A request from the server for something in an attached folder. */
+export interface VolumeAsk {
+  op: "hello" | "ping" | "stat" | "list" | "read";
+  id?: number;
+  path?: string;
+  offset?: number;
+  length?: number;
 }
 
 const enc = encodeURIComponent;

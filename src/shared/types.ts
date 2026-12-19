@@ -248,10 +248,11 @@ export interface StartRun {
 
 export interface Volume {
   name: string;
-  files: number;
-  bytes: number;
+  /** Whether the editor serving it is connected now. */
+  connected: boolean;
+  /** Seconds since its editor went away (0 while connected). */
   idle_secs: number;
-  /** Its files, for folders this window attached (the server lists only counts). */
+  /** What its top folder holds (folders end in `/`), for folders this window attached. */
   paths?: string[];
 }
 

@@ -429,7 +429,7 @@ export class OutlinePanel {
       rows.push({
         el: h(
           "div",
-          { class: "ol-file dir vol" + (open ? " open" : ""), style: pad(0), title: `Read-only at /volumes/${v.name} · ${v.files} files · not committed` },
+          { class: "ol-file dir vol" + (open ? " open" : ""), style: pad(0), title: `Read-only at /volumes/${v.name} · read from the computer that attached it${v.connected ? "" : " (not connected)"} · not committed` },
           h("button", { class: "vol-toggle", tabindex: "-1", "aria-expanded": String(open), onclick: toggle }, h("span", { class: "twisty", "aria-hidden": "true" }), h("span", { class: "drive", "aria-hidden": "true", text: "⛁" }), v.name),
           h("button", { class: "eject", title: "Eject", "aria-label": `Eject ${v.name}`, onclick: () => this.host.ejectVolume(v.name), text: "⏏" }),
         ),
@@ -439,20 +439,11 @@ export class OutlinePanel {
       });
       if (!open) continue;
       if (!v.paths) {
-        rows.push({ el: h("div", { class: "ol-file ro", style: pad(1), text: `${v.files} files (attached elsewhere)` }), parent: key });
+        rows.push({ el: h("div", { class: "ol-file ro", style: pad(1), text: "(attached from another window)" }), parent: key });
         continue;
       }
-      const seen = new Set<string>();
-      for (const p of v.paths) {
-        const parts = p.split("/");
-        for (let i = 1; i < parts.length; i++) {
-          const d = parts.slice(0, i).join("/");
-          if (seen.has(d)) continue;
-          seen.add(d);
-          rows.push({ el: h("div", { class: "ol-file ro", style: pad(i), text: parts[i - 1] + "/" }), parent: key });
-        }
-        rows.push({ el: h("div", { class: "ol-file ro", style: pad(parts.length), text: parts[parts.length - 1] }), parent: key });
-      }
+      // its top folder only: what is further down is read when something asks for it
+      for (const p of v.paths) rows.push({ el: h("div", { class: "ol-file ro", style: pad(1), text: p }), parent: key });
     }
     return rows;
   }
