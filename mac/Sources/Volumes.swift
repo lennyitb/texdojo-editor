@@ -165,7 +165,7 @@ struct FolderServer: Sendable {
         guard let doc, let found = try? await Server.shared.volumes(doc), self.doc == doc else { return }
         var out: [Volume] = []
         for var v in found {
-            if let at = attached[v.name] { v.paths = await Task.detached { at.folder.top() }.value }
+            if let folder = attached[v.name]?.folder { v.paths = await Task.detached { folder.top() }.value }
             out.append(v)
         }
         guard self.doc == doc else { return }
