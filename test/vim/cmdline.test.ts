@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { VimEngine } from "../../src/vim/engine";
 import { MemoryHost } from "../../src/vim/memhost";
+import { byEx } from "../../src/shared/commands";
 
 function engine() {
   const e = new VimEngine(new MemoryHost("one\ntwo"), { leader: " " });
@@ -53,5 +54,30 @@ describe("easymotion label letters", () => {
     e.feed("  w");
     e.feed("hj"); // 29 targets but 16 labels, all two-letter: hh, hj, …
     expect(e.cursor).toEqual({ line: 0, ch: 6 }); // the second-nearest word
+  });
+});
+
+describe(":spell and other app commands that look like :s with flags", () => {
+  it("goes to the app, not to :substitute (no E35)", () => {
+    const host = new MemoryHost("one\ntwo");
+    const e = new VimEngine(host, { leader: " " });
+    e.isAppEx = (n) => byEx(n) !== undefined;
+    e.feed(":spell<CR>");
+    expect(host.exCalls.map((c) => c.cmd)).toEqual(["spell"]);
+    expect(host.messages.join(" ")).not.toContain("E35");
+  });
+
+  it("still reads :sg as :s with the g flag", () => {
+    const host = new MemoryHost("a a\nb");
+    const e = new VimEngine(host, { leader: " " });
+    e.isAppEx = (n) => byEx(n) !== undefined;
+    e.feed(":s/a/x/<CR>");
+    e.feed(":sg<CR>");
+    expect(host.text.split("\n")[0]).toBe("x x");
+  });
+
+  it("finds a table command by its lower-case ex name", () => {
+    expect(byEx("spell")?.id).toBe("spell");
+    expect(byEx("Spell")?.id).toBe("spell");
   });
 });

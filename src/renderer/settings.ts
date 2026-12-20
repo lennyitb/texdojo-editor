@@ -129,6 +129,21 @@ const SETTINGS: Setting[] = [
   {
     section: "Editor",
     kind: "choice",
+    key: "scrolloff",
+    label: "Scroll margin",
+    help: "Like vim's scrolloff: the cursor stays this many screen lines away from the top and bottom of the editor, when it moves and when the text scrolls under it (the wheel, or the PDF while latched).",
+    options: [
+      { value: 0, label: "None" },
+      { value: 3, label: "3 lines" },
+      { value: 5, label: "5 lines" },
+      { value: 7, label: "7 lines" },
+      { value: 10, label: "10 lines" },
+      { value: 15, label: "15 lines" },
+    ],
+  },
+  {
+    section: "Editor",
+    kind: "choice",
     key: "spellComments",
     label: "Check comments",
     help: "Spelling is checked in the text a reader sees. On: the words of % comments get red underlines too.",

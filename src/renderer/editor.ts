@@ -147,6 +147,8 @@ export class SourceEditor implements VimHost, SpellEditor {
   private dim: { from: number; to: number } | null = null;
   private applying = false;
   private lastCursor: Pos = { line: 0, ch: 0 };
+  /** vim's scrolloff: screen lines kept between the cursor and the top or bottom of the view. */
+  scrolloff = 7;
   private numberedLine = -1;
   /** Error and warning lines from the last build, 0-based, for the gutter marks. */
   diagnostics: { line: number; kind: "error" | "warning"; text: string }[] = [];
@@ -224,6 +226,9 @@ export class SourceEditor implements VimHost, SpellEditor {
     sd.addEventListener("scroll", () => {
       const now = performance.now();
       if (now - this.scrollInputAt < 400 && this.scrollInputAt > this.jumpAt && !this.keyDriven) this.keepCursorVisible();
+      // the PDF's latch scrolling here carries the cursor along too (CodeMirror may still shift
+      // the text as it measures wrapped lines, so this runs on each scroll, not once per frame)
+      else if (now - this.glideAt < 400 && this.glideAt > this.jumpAt) this.keepCursorVisible();
     });
     this.vim = new VimEngine(this, { leader: " ", shiftwidth: 2, expandtab: true, tabstop: 8 });
     installPlugins(this.vim);
@@ -541,6 +546,7 @@ export class SourceEditor implements VimHost, SpellEditor {
     if (!first) return;
     const sd = this.view.scrollDOM;
     if (Math.abs(this.scrollTopFor(line, frac) - sd.scrollTop) > sd.clientHeight * 2) {
+      this.glideAt = performance.now();
       this.scrollLineTo(line, frac);
       return;
     }
@@ -554,16 +560,20 @@ export class SourceEditor implements VimHost, SpellEditor {
       const cur = sd.scrollTop;
       const diff = target - cur;
       if (Math.abs(diff) < 0.5) {
+        this.glideAt = performance.now();
         sd.scrollTop = target;
         this.glide = null;
         return;
       }
+      this.glideAt = performance.now();
       sd.scrollTop = cur + diff * 0.3;
       requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
   }
   private glide: { line: number; frac: number } | null = null;
+  /** The last scroll the latch made, which pulls the cursor along like a wheel scroll. */
+  private glideAt = 0;
   private gotoAt = 0;
 
   /**
@@ -711,15 +721,42 @@ export class SourceEditor implements VimHost, SpellEditor {
     this.cb.onSearchJump?.();
   }
 
-  /** After the user scrolls with the wheel, keep the cursor on screen (vim moves it too). */
+  /** The scrolloff margin in pixels, never more than leaves one screen line between the margins. */
+  private scrolloffPx() {
+    const lh = this.view.defaultLineHeight;
+    const room = Math.max(0, (this.view.scrollDOM.clientHeight - lh) / 2);
+    return Math.min(Math.max(0, this.scrolloff) * lh, room);
+  }
+
+  /**
+   * After the view scrolls (the wheel, the scroll bar, or the PDF's latch), keeps the cursor on
+   * screen and `scrolloff` screen lines from the edges, as vim does. It moves by screen lines,
+   * so a long wrapped paragraph keeps the cursor near the margin, not at the paragraph's start.
+   */
   keepCursorVisible() {
     const v = this.vim;
     if (v.mode === "insert" || v.mode === "replace" || v.cmdline) return;
-    const { top, bottom } = this.visibleLines();
-    const l = v.cursor.line;
-    if (l >= top && l <= bottom) return;
-    const line = l < top ? top : bottom;
-    v.cursor = v.doc.clip({ line, ch: Math.min(v.curswant, v.doc.maxCol(line)) });
+    const view = this.view;
+    const sd = view.scrollDOM;
+    const rect = sd.getBoundingClientRect();
+    const lh = view.defaultLineHeight;
+    const margin = this.scrolloffPx();
+    // at the very top or bottom of the file there is nothing left to scroll: no margin there
+    const minY = rect.top + (sd.scrollTop > 1 ? margin : 0);
+    const maxY = rect.bottom - (sd.scrollTop < sd.scrollHeight - sd.clientHeight - 1 ? margin : 0);
+    const head = this.toOffset(v.cursor);
+    const at = view.coordsAtPos(head);
+    let y: number;
+    if (!at) y = head < view.viewport.from ? minY + lh / 2 : maxY - lh / 2;
+    else if (at.top < minY - 1) y = minY + lh / 2;
+    else if (at.bottom > maxY + 1) y = maxY - lh / 2;
+    else return;
+    const content = view.contentDOM.getBoundingClientRect();
+    const x = at ? at.left : content.left + view.defaultCharacterWidth * v.curswant;
+    const off = view.posAtCoords({ x: Math.max(content.left + 1, x), y }, false);
+    const p = v.doc.clip(this.toPos(off));
+    if (cmpPos(p, v.cursor) === 0) return;
+    v.cursor = p;
     this.render("none");
   }
 
@@ -774,7 +811,7 @@ export class SourceEditor implements VimHost, SpellEditor {
     // scroll only when the cursor or the text moved; otherwise a wheel scroll would snap back
     const moved = head !== this.lastHead || this.view.state.doc.length !== this.lastDocLen;
     if (scroll === "center" || (scroll === "nearest" && moved)) {
-      effects.push(EditorView.scrollIntoView(head, { y: scroll, yMargin: 40 }));
+      effects.push(EditorView.scrollIntoView(head, { y: scroll, yMargin: scroll === "center" ? 40 : this.scrolloffPx() }));
       this.jumpAt = performance.now();
     }
     this.lastHead = head;

@@ -367,7 +367,8 @@ function parse(e: VimEngine, line: string): Parsed | null {
   // a name like "s" may have been followed by digits/flags, e.g. :s2 — leave to args
   const full = fullName(name);
   // :substitute with alphabetic suffix like :sno, :smagic: not supported; treat ":sg" etc. as s + flags
-  if (full === name && /^s[gcieInp#lr&]+$/.test(name) && name !== "set" && name !== "sort") {
+  // a command the app or a plugin knows (:spell) is never read that way
+  if (full === name && /^s[gcieInp#lr&]+$/.test(name) && name !== "set" && name !== "sort" && !e.exCommands.has(name) && !e.isAppEx?.(name)) {
     args = name.slice(1) + args;
     name = "substitute";
   } else name = full;

@@ -238,6 +238,8 @@ export class VimEngine {
     for (const m of o.modes ?? ["n"]) (m === "n" ? this.normal : this.visual).set(k, def);
     if (o.afterOp) this.opPending.set(k, def);
   }
+  /** Whether the app runs this ex name (host.exCommand), so the parser doesn't read it as :s + flags. */
+  isAppEx: ((name: string) => boolean) | null = null;
   defineEx(name: string, fn: (e: VimEngine, range: [number, number] | null, args: string, bang: boolean, hasRange: boolean) => void) {
     this.exCommands.set(name, fn);
   }

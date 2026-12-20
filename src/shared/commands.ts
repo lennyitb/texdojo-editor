@@ -164,7 +164,9 @@ export const byId = new Map(COMMANDS.map((c) => [c.id, c]));
 
 /** The command an ex name runs, if any. */
 export function byEx(name: string): CommandDef | undefined {
-  return COMMANDS.find((c) => c.ex?.includes(name));
+  // vim wants user commands capitalized, but :spell for :Spell is what people type
+  const lower = name.toLowerCase();
+  return COMMANDS.find((c) => c.ex?.includes(name)) ?? COMMANDS.find((c) => c.ex?.some((x) => x.toLowerCase() === lower));
 }
 
 /** The command a ␣ key runs in a pane, if any. */

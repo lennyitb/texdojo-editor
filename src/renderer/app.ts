@@ -180,6 +180,7 @@ async function boot() {
       if (p.leaderDelay !== undefined) leader.delay = p.leaderDelay;
       if (p.labelKeys) for (const v of [chatBox.vim, ...[...S.files.values()].map((f) => f.editor.vim)]) v.labelKeys = p.labelKeys;
       if (p.displayJk !== undefined) for (const v of [chatBox.vim, ...[...S.files.values()].map((f) => f.editor.vim)]) v.displayJk = p.displayJk;
+      if (p.scrolloff !== undefined) for (const f of S.files.values()) f.editor.scrolloff = p.scrolloff;
       if (p.spellComments !== undefined) spell.forget();
       if (p.latch !== undefined && pdf.latched !== p.latch) {
         pdf.latched = p.latch;
@@ -651,6 +652,7 @@ async function openFile(path: string, cursor?: { line: number; ch: number }, foc
     $("editors").appendChild(el);
     const editor = new SourceEditor(el, editorCallbacks(() => f!), S.prefs.vimrc);
     editor.vim.registers = sharedRegisters;
+    editor.scrolloff = S.prefs.scrolloff ?? 7;
     editor.setText(text, cursor);
     if (/\.(tex|ltx|bib)$/.test(path)) spell.attach(editor, path);
     editor.view.scrollDOM.addEventListener("scroll", () => onSourceScroll(f!));
@@ -2002,6 +2004,7 @@ function exCommand(cmd: string, args: string, bang: boolean): boolean {
 /** The table's ␣ keys and other keys, as vim actions in an engine (an editor or the chat box). */
 function installCommandKeys(e: VimEngine, pane: Pane) {
   e.completer = (text) => completeEx(text, Object.keys(S.texts));
+  e.isAppEx = (name) => !!byEx(name);
   e.labelKeys = S.prefs.labelKeys;
   e.displayJk = S.prefs.displayJk ?? true;
   for (const c of COMMANDS) {

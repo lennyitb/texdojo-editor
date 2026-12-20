@@ -48,7 +48,7 @@ let current: OpenFile | null = null;
 let clipboard = "";
 let savesRunning = 0;
 let saveFailed = false;
-let prefs: PagePrefs = { vimrc: "", labelKeys: "", displayJk: true, autosave: true, spellComments: false };
+let prefs: PagePrefs = { vimrc: "", labelKeys: "", displayJk: true, scrolloff: 7, autosave: true, spellComments: false };
 /** Spell mode's panel, drawn by native over the preview. */
 let spellView: SpellView | null = null;
 /** Documents with `:set noautosave`. */
@@ -315,6 +315,7 @@ function makeFile(path: string, text: string): OpenFile {
   }, prefs.vimrc);
   editor.vim.registers = registers;
   installKeys(editor.vim);
+  editor.scrolloff = prefs.scrolloff ?? 7;
   editor.setText(text);
   if (/\.(tex|ltx|bib)$/.test(path)) spell.attach(editor, path);
   // ⌘C and ⌘X with a vim selection: the page has no DOM selection of its own to copy
@@ -970,6 +971,7 @@ function applyPrefs(v: VimEngine) {
 /** The command table's ␣ keys and other normal-mode keys. */
 function installKeys(v: VimEngine) {
   v.completer = (text) => completeEx(text, Object.keys(texts));
+  v.isAppEx = (name) => !!byEx(name);
   applyPrefs(v);
   // :Unwrap takes a range (:'<,'>Unwrap, :%Unwrap, :10,20Unwrap); the table's entry has none
   v.defineEx("Unwrap", (_e, range) => void unwrap(range));
@@ -1006,7 +1008,10 @@ on("prefs", (p) => {
   const commentsWere = prefs.spellComments;
   prefs = p;
   if (!!p.spellComments !== !!commentsWere) spell.forget();
-  for (const f of files.values()) applyPrefs(f.editor.vim);
+  for (const f of files.values()) {
+    applyPrefs(f.editor.vim);
+    f.editor.scrolloff = p.scrolloff ?? 7;
+  }
   autosave.schedule();
   report();
 });

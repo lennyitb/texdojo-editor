@@ -86,6 +86,8 @@ export interface PagePrefs {
   vimrc: string;
   labelKeys: string;
   displayJk: boolean;
+  /** Screen lines kept between the cursor and the edges of the view (vim's scrolloff). */
+  scrolloff: number;
   autosave: boolean;
   /** Spell checking reads % comments too. */
   spellComments: boolean;
