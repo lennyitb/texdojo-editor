@@ -2002,6 +2002,7 @@ function exCommand(cmd: string, args: string, bang: boolean): boolean {
 /** The table's ␣ keys and other keys, as vim actions in an engine (an editor or the chat box). */
 function installCommandKeys(e: VimEngine, pane: Pane) {
   e.completer = (text) => completeEx(text, Object.keys(S.texts));
+  e.isAppEx = (name) => !!byEx(name);
   e.labelKeys = S.prefs.labelKeys;
   e.displayJk = S.prefs.displayJk ?? true;
   for (const c of COMMANDS) {

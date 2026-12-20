@@ -970,6 +970,7 @@ function applyPrefs(v: VimEngine) {
 /** The command table's ␣ keys and other normal-mode keys. */
 function installKeys(v: VimEngine) {
   v.completer = (text) => completeEx(text, Object.keys(texts));
+  v.isAppEx = (name) => !!byEx(name);
   applyPrefs(v);
   // :Unwrap takes a range (:'<,'>Unwrap, :%Unwrap, :10,20Unwrap); the table's entry has none
   v.defineEx("Unwrap", (_e, range) => void unwrap(range));
