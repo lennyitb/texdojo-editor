@@ -584,6 +584,8 @@ export interface Prefs {
   leaderDelay: number;
   /** j/k move by screen lines and gj/gk by file lines (a count or an operator keeps j/k on file lines). */
   displayJk: boolean;
+  /** vim's scrolloff: screen lines kept between the cursor and the edges of the view. */
+  scrolloff: number;
   /** Spell checking reads the words of % comments too. */
   spellComments: boolean;
 }
