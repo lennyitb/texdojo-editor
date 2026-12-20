@@ -225,6 +225,37 @@ enum PageMessage: Decodable {
     }
 }
 
+/// The app's web views. WebKit's right-click menu offers Look Up, Translate, Search with
+/// Google, Share, Services, Speech, Writing Tools and the like on any text; in the editor and
+/// the chat box only Cut, Copy and Paste are kept. (The PDF and a misspelled word open the
+/// app's own menus, so WebKit's never shows there.)
+final class PageWebView: WKWebView {
+    private static let kept: Set<String> = ["WKMenuItemIdentifierCut", "WKMenuItemIdentifierCopy", "WKMenuItemIdentifierPaste"]
+    private static let keptActions: Set<Selector> = [#selector(NSText.cut(_:)), #selector(NSText.copy(_:)), #selector(NSText.paste(_:))]
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        for item in menu.items.reversed() where !item.isSeparatorItem && !Self.keeps(item) {
+            menu.removeItem(item)
+        }
+        // no separator at either end or two in a row
+        var lastWasSeparator = true
+        for item in menu.items {
+            if item.isSeparatorItem, lastWasSeparator { menu.removeItem(item) } else { lastWasSeparator = item.isSeparatorItem }
+        }
+        if let last = menu.items.last, last.isSeparatorItem { menu.removeItem(last) }
+    }
+
+    private static func keeps(_ item: NSMenuItem) -> Bool {
+        if let id = item.identifier?.rawValue, kept.contains(id) { return true }
+        if let action = item.action, keptActions.contains(action) { return true }
+        #if DEBUG
+        if item.identifier?.rawValue == "WKMenuItemIdentifierInspectElement" { return true }
+        #endif
+        return false
+    }
+}
+
 /// A web view showing one of the app's own pages, with its one-way messages and events.
 @MainActor class WebPane: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     let webView: WKWebView
@@ -240,7 +271,7 @@ enum PageMessage: Decodable {
         self.page = page
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(files, forURLScheme: AppFiles.scheme)
-        webView = WKWebView(frame: .zero, configuration: config)
+        webView = PageWebView(frame: .zero, configuration: config)
         super.init()
         config.userContentController.add(WeakHandler(self), name: "texdojoPage")
         webView.navigationDelegate = self
