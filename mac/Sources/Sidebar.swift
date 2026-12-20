@@ -417,7 +417,7 @@ private struct SidebarRow: View {
             HStack {
                 Label(v.name, systemImage: "externaldrive")
                 Spacer(minLength: 0)
-                Text("\(v.files)").font(.caption).foregroundStyle(.secondary).accessibilityLabel("\(v.files) files")
+                if !v.connected { Image(systemName: "wifi.slash").font(.caption).foregroundStyle(.secondary).help("The computer serving it is not connected").accessibilityLabel("Not connected") }
                 Button { eject(v.name) } label: { Image(systemName: "eject.fill") }.buttonStyle(.borderless).help("Eject \(v.name)").accessibilityLabel("Eject \(v.name)")
             }
             .help("Read-only, at /volumes/\(v.name)")
